@@ -463,9 +463,12 @@ export interface OperatorHistoryItem { title: string; detail: string; timestamp:
 ### 6.2 Explicit Wiring for `v5.html` Operator Flows (`A08` & 4-Part Alert)
 1. **`Add simulated independent inspection report` (`A08` Reassessment):**
    - Calls `POST /api/v1/industrial/authority/evaluate` (or `/pipeline/execute`) **3 times** (for `INSPECT_PUMP`, `REPLACE_PUMP`, `CONTINUE_OPERATION`) at `cutoff_cycle: 1812` with `independent_inspection_present: true` and `inspection_provenance_group: "INDEPENDENT_INSPECTION_01"`.
-   - `REPLACE_PUMP` flips `GET_MORE_EVIDENCE` ➔ `ACT`. Previous Cycle `1811` evaluations remain in `liveHistory` marked **`Superseded (kept)`** (never overwritten).
+   - **Important `REPLACE_PUMP` 4-Cycle Rule:** In `authority_engine.py`, `REPLACE_PUMP` requires **4 degraded causal cycles** (`PS1 < 146.0` AND `FS1 < 18.0`) in `observations[]` in addition to the independent inspection. Always pass the 4 degraded cycles (`1809, 1810, 1811, 1812`) in `observations[]` so `REPLACE_PUMP` flips `GET_MORE_EVIDENCE` ➔ `ACT` (instead of `WAIT`).
+   - Previous Cycle `1811` evaluations remain in `liveHistory` marked **`Superseded (kept)`** (never overwritten).
 2. **`Record confirmed execution (simulated)` & `Record outcome (simulated)`:**
-   - Call `POST /api/v1/industrial/records/{record_id}/outcomes` with `event_type: "EXECUTION_CONFIRMED"` and `event_type: "OUTCOME_OBSERVED"`, respectively, so they persist as linked events on the live chain.
+   - Call `POST /api/v1/industrial/records/{record_id}/outcomes` with `event_type: "EXECUTION_CONFIRMED"` and `event_type: "OUTCOME_OBSERVED"`, respectively, so they persist as linked events on the live chain. (`POST /authority/evaluate` automatically stores issued records in `sealed_records`, and `DR-LIVE-1811-*` records are pre-seeded at startup so `GET /records` and `POST /records/{id}/outcomes` never return 404).
+3. **In-Memory Sprint 2 Demo Note:**
+   - `workspace.py`, `replay_service.py`, and `pipeline.sealed_records` currently run in-memory (`@lru_cache()` singletons) until `database/migrations/002_industrial_pipeline_and_ledger.sql` is wired to Postgres/Supabase. Server restarts reset created tenants/assets/users/claims/outcomes back to seed defaults.
 
 ### 6.3 Required Tamper & Verification Modes (`VerifyIntegrityPage`)
 Must preserve all 4 modes from `v5.html` (`A09`):

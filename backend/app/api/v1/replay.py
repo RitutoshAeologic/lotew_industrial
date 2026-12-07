@@ -54,12 +54,16 @@ def get_pipeline_service() -> IndustrialPipelineService:
 async def evaluate_action_authority(
     req: ActionEvaluationRequest,
     engine: AuthorityEngine = Depends(get_authority_engine),
+    pipeline: IndustrialPipelineService = Depends(get_pipeline_service),
 ):
     """
     Evaluates causal observations (available_time <= cutoff_time) for a specific proposed action:
     returns ACT, WAIT, GET_MORE_EVIDENCE, or ENGINE_ERROR with 8 semantic fields & SHA-256 chain.
+    Stores the issued record in pipeline.sealed_records for immediate GET /records & outcome linking.
     """
-    return engine.evaluate(req)
+    rec = engine.evaluate(req)
+    pipeline.sealed_records[rec.record_id] = rec
+    return rec
 
 
 @router.get("/authority/standards", summary="List Frozen Action Standards")

@@ -375,5 +375,32 @@ def test_workspace_crud_and_scenarios_b_c(client: TestClient):
     assert sc.status_code == 200
     assert sc.json()["verdict"] == "ACT"
 
+    # Pre-seeded records available immediately & /authority/evaluate -> /records/{id}/outcomes works without 404
+    recs = client.get("/api/v1/industrial/records")
+    assert recs.status_code == 200
+    assert len(recs.json()) >= 3
+
+    t0 = datetime(2024, 1, 1, 10, 0, 0, tzinfo=timezone.utc)
+    obs_4 = [_obs(1809 + i, t0 + timedelta(minutes=i), ps1=145.0, fs1=17.5, inspection=True) for i in range(4)]
+    ev_resp = client.post("/api/v1/industrial/authority/evaluate", json={
+        "tenant_id": "TEN-DEMO-YARD-01",
+        "asset_id": "EX-204",
+        "proposed_action": "REPLACE_PUMP",
+        "cutoff_cycle": 1812,
+        "cutoff_time": (t0 + timedelta(minutes=4)).isoformat(),
+        "observations": [o.model_dump(mode="json") for o in obs_4],
+    })
+    assert ev_resp.status_code == 200
+    assert ev_resp.json()["verdict"] == "ACT"
+    rec_id = ev_resp.json()["record_id"]
+
+    out_resp = client.post(f"/api/v1/industrial/records/{rec_id}/outcomes", json={
+        "event_type": "EXECUTION_CONFIRMED",
+        "detail": "Service visit confirmed.",
+        "recorded_by": "operator@contractor.example.test",
+    })
+    assert out_resp.status_code == 200
+    assert "EXECUTION_CONFIRMED" in out_resp.json()["later_outcome"]
+
 
 

@@ -102,6 +102,39 @@ class IndustrialPipelineService:
         self.backbone_events: List[BackboneEventRecord] = []
         self.isolated_outcomes: Dict[str, List[LaterOutcomeEvent]] = {}
         self.sealed_records: Dict[str, DecisionRecord8Field] = {}
+        self._seed_initial_records()
+
+    def _seed_initial_records(self) -> None:
+        """Pre-seed initial demo records so GET /records and POST /records/{id}/outcomes work immediately on startup."""
+        from datetime import timedelta
+        anchor = datetime(2024, 1, 1, 9, 0, 0, tzinfo=timezone.utc)
+        t_1811 = anchor + timedelta(minutes=146)
+        obs_1811 = CausalObservationInput(
+            tenant_id="TEN-DEMO-YARD-01",
+            asset_id="EX-204",
+            cycle_id=1811,
+            event_time=t_1811,
+            ingestion_time=t_1811 + timedelta(seconds=2),
+            available_time=t_1811 + timedelta(seconds=5),
+            channels=[
+                ChannelReading(channel="PS1", value=145.0, unit="bar", provenance_group="PLC_GATEWAY_01"),
+                ChannelReading(channel="FS1", value=17.5, unit="L/min", provenance_group="PLC_GATEWAY_01"),
+                ChannelReading(channel="TS1", value=37.5, unit="degC", provenance_group="PLC_GATEWAY_01"),
+            ],
+        )
+        for act in (ProposedActionType.INSPECT_PUMP, ProposedActionType.REPLACE_PUMP, ProposedActionType.CONTINUE_OPERATION):
+            rec = self.authority_engine.evaluate(
+                ActionEvaluationRequest(
+                    tenant_id="TEN-DEMO-YARD-01",
+                    asset_id="EX-204",
+                    proposed_action=act,
+                    cutoff_time=t_1811 + timedelta(seconds=10),
+                    cutoff_cycle=1811,
+                    observations=[obs_1811],
+                ),
+                record_id=f"DR-LIVE-1811-{act.value[:4]}",
+            )
+            self.sealed_records[rec.record_id] = rec
 
     def _payload_hash(self, tenant_id: str, asset_id: str, cycle_id: int, channels: List[ChannelReading]) -> str:
         raw = json.dumps(
