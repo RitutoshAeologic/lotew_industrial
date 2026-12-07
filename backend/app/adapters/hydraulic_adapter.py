@@ -192,15 +192,13 @@ class HydraulicRigAdapter(BaseIndustryAdapter):
                     raw_arr = np.array(parsed_list, dtype=np.float32)
                     if len(raw_arr) > 0 and np.isnan(raw_arr).any():
                         nans = np.isnan(raw_arr)
-                        x_fn = lambda z: z.nonzero()[0]
-                        if not np.all(nans):
-                            raw_arr[nans] = np.interp(x_fn(nans), x_fn(~nans), raw_arr[~nans])
+                        if np.all(nans):
+                            # A02: Confirmed channel disconnect/corruption must stay visible; never synthesize fake valid wave
+                            anomalies_detected.append(f"{sensor_id}: Confirmed channel fault/disconnect (all samples invalid)")
                         else:
-                            raw_arr = self._generate_synthetic_sensor_wave(sensor_id, cycle_id, expected_samples)
-                            is_synthetic = True
-                    raw_vals = raw_arr if len(raw_arr) > 0 else self._generate_synthetic_sensor_wave(sensor_id, cycle_id, expected_samples)
-                    if len(raw_arr) == 0:
-                        is_synthetic = True
+                            # A02: Preserve gap visibility without silently interpolating corrupt tokens into valid stats
+                            anomalies_detected.append(f"{sensor_id}: {int(nans.sum())} corrupt/disconnect tokens preserved as gaps")
+                    raw_vals = raw_arr if len(raw_arr) > 0 else np.full(expected_samples, np.nan, dtype=np.float32)
                 else:
                     raw_vals = self._generate_synthetic_sensor_wave(sensor_id, cycle_id, expected_samples)
                     is_synthetic = True
@@ -241,25 +239,41 @@ class HydraulicRigAdapter(BaseIndustryAdapter):
             elif n_received > expected_samples:
                 raw_vals = raw_vals[:expected_samples]
 
-            # 4. Plausibility Bounds & Stiction Checking
+            # 4. Plausibility Bounds & Stiction Checking (exclude NaN/fault gaps from numeric stats)
+            valid_mask = ~np.isnan(raw_vals)
+            valid_vals = raw_vals[valid_mask]
             limits = SENSOR_PLAUSIBILITY_LIMITS.get(sensor_id, {"min": -10.0, "max": 10000.0})
-            oob_mask = (raw_vals < limits["min"]) | (raw_vals > limits["max"])
-            oob_count = int(np.sum(oob_mask))
-            total_out_of_bounds += oob_count
 
-            std_dev = float(np.std(raw_vals))
-            is_flatline = bool(sensor_id in DYNAMIC_SENSORS and std_dev < 1e-4)
+            if len(valid_vals) == 0:
+                oob_count = 0
+                std_dev = 0.0
+                ch_status = "FAULT_EXCLUDED"
+                med = mad = min_val = max_val = None
+            else:
+                oob_mask = (valid_vals < limits["min"]) | (valid_vals > limits["max"])
+                oob_count = int(np.sum(oob_mask))
+                total_out_of_bounds += oob_count
 
-            ch_status = "HEALTHY"
-            if oob_count > 0:
-                ch_status = "OUT_OF_BOUNDS_SPIKE"
-                anomalies_detected.append(f"{sensor_id}: {oob_count} samples exceeded limits [{limits['min']}, {limits['max']}]")
-            elif is_flatline:
-                ch_status = "FLATLINE_STICTION"
-                anomalies_detected.append(f"{sensor_id}: Stiction detected (0.0 variance / dead sensor)")
-            elif imputed_for_ch > 0:
-                ch_status = f"PACKET_LOSS_{imputed_for_ch}_IMPUTED"
-                anomalies_detected.append(f"{sensor_id}: {imputed_for_ch} missing samples linearly imputed")
+                std_dev = float(np.std(valid_vals))
+                is_flatline = bool(sensor_id in DYNAMIC_SENSORS and std_dev < 1e-4)
+
+                ch_status = "HEALTHY"
+                if not np.all(valid_mask):
+                    ch_status = "PARTIAL_FAULT_GAP_PRESERVED"
+                elif oob_count > 0:
+                    ch_status = "OUT_OF_BOUNDS_SPIKE"
+                    anomalies_detected.append(f"{sensor_id}: {oob_count} samples exceeded limits [{limits['min']}, {limits['max']}]")
+                elif is_flatline:
+                    ch_status = "FLATLINE_STICTION"
+                    anomalies_detected.append(f"{sensor_id}: Stiction detected (0.0 variance / dead sensor)")
+                elif imputed_for_ch > 0:
+                    ch_status = f"PACKET_LOSS_{imputed_for_ch}_IMPUTED"
+                    anomalies_detected.append(f"{sensor_id}: {imputed_for_ch} missing samples linearly imputed")
+
+                med = round(float(np.median(valid_vals)), 4)
+                mad = round(float(np.median(np.abs(valid_vals - med))), 4)
+                min_val = round(float(np.min(valid_vals)), 4)
+                max_val = round(float(np.max(valid_vals)), 4)
 
             channel_health_map[sensor_id] = {
                 "component": comp,
@@ -267,28 +281,24 @@ class HydraulicRigAdapter(BaseIndustryAdapter):
                 "rate_hz": rate,
                 "expected_samples": expected_samples,
                 "received_samples": n_received,
+                "valid_samples": int(len(valid_vals)),
                 "imputed_samples": imputed_for_ch,
                 "out_of_bounds_count": oob_count,
                 "std_dev": round(std_dev, 4),
             }
 
-            # 5. Robust statistical features
-            med = float(np.median(raw_vals))
-            mad = float(np.median(np.abs(raw_vals - med)))
-            min_val = float(np.min(raw_vals))
-            max_val = float(np.max(raw_vals))
-
             if comp not in measurements_dict["components"]:
                 measurements_dict["components"][comp] = {}
 
             measurements_dict["components"][comp][sensor_id] = {
-                "median": round(med, 4),
-                "mad": round(mad, 4),
-                "min": round(min_val, 4),
-                "max": round(max_val, 4),
+                "median": med,
+                "mad": mad,
+                "min": min_val,
+                "max": max_val,
                 "rate_hz": rate,
                 "unit": unit,
                 "samples_count": len(raw_vals),
+                "valid_samples_count": int(len(valid_vals)),
                 "std_dev": round(std_dev, 4),
                 "channel_status": ch_status,
             }
@@ -338,8 +348,8 @@ class HydraulicRigAdapter(BaseIndustryAdapter):
         if ps1_raw is not None and fs1_raw is not None:
             measurements_dict["waveform_downsampled_60s"] = {
                 "time_sec": list(range(1, 61)),
-                "PS1_pressure_bar": [round(float(v), 2) for v in ps1_raw[::100][:60]],
-                "FS1_flow_lmin": [round(float(v), 2) for v in fs1_raw[::100][:60]],
+                "PS1_pressure_bar": [None if np.isnan(v) else round(float(v), 2) for v in ps1_raw[::100][:60]],
+                "FS1_flow_lmin": [None if np.isnan(v) else round(float(v), 2) for v in fs1_raw[::100][:60]],
             }
 
         # Step 2: Build Polars DataFrame and compress to Parquet (ZSTD)

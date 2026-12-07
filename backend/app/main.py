@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .api.v1.evidence import router as evidence_router
 from .api.v1.replay import router as replay_router
+from .api.v1.workspace import router as workspace_router
 from .core.config import get_settings
 from .models.canonical import HealthResponse
 
@@ -68,6 +69,7 @@ app.add_middleware(
 # ── Routers ───────────────────────────────────────────────────────────────────
 app.include_router(evidence_router)
 app.include_router(replay_router)
+app.include_router(workspace_router)
 
 
 # ── Health Endpoints ──────────────────────────────────────────────────────────

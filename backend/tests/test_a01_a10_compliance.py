@@ -1,0 +1,379 @@
+"""
+Appendix A (A01-A10) Compliance & Workflow Realignment Test Suite.
+Verifies causal evidence, channel fault preservation, baseline validity,
+provenance-group dependency, action-specific verdicts, time-expiry reassessment,
+RFC 8785 SHA-256 chain tamper detection, and tenant/error isolation.
+"""
+
+from datetime import datetime, timedelta, timezone
+from fastapi.testclient import TestClient
+
+from app.models.authority import (
+    ActionEvaluationRequest,
+    AuthorityVerdict,
+    BaselineRecord,
+    BaselineValidityStatus,
+    CausalObservationInput,
+    ChainVerificationRequest,
+    ChannelReading,
+    ProposedActionType,
+)
+from app.services.authority_engine import AuthorityEngine, evaluate_baseline_validity
+
+
+def _obs(
+    cycle_id: int,
+    t: datetime,
+    ps1: float = 145.0,
+    fs1: float = 17.5,
+    ts1: float = 37.5,
+    tenant_id: str = "TEN-DEMO-YARD-01",
+    asset_id: str = "EX-204",
+    ps1_fault: bool = False,
+    provenance_group: str = "PLC_GATEWAY_01",
+    inspection: bool = False,
+    inspection_group: str = "INDEPENDENT_TECH_01",
+) -> CausalObservationInput:
+    return CausalObservationInput(
+        tenant_id=tenant_id,
+        asset_id=asset_id,
+        cycle_id=cycle_id,
+        event_time=t,
+        ingestion_time=t + timedelta(seconds=2),
+        available_time=t + timedelta(seconds=5),
+        channels=[
+            ChannelReading(
+                channel="PS1",
+                value=None if ps1_fault else ps1,
+                unit="bar",
+                provenance_group=provenance_group,
+                is_fault=ps1_fault,
+                fault_code="-999.0_DISCONNECT" if ps1_fault else None,
+            ),
+            ChannelReading(channel="FS1", value=fs1, unit="L/min", provenance_group=provenance_group),
+            ChannelReading(channel="TS1", value=ts1, unit="degC", provenance_group=provenance_group),
+        ],
+        independent_inspection_present=inspection,
+        inspection_provenance_group=inspection_group if inspection else None,
+    )
+
+
+def test_a01_causal_replay_equivalence():
+    """A01: Evaluation at T must be identical when all observations available after T are removed."""
+    engine = AuthorityEngine()
+    t0 = datetime(2024, 1, 1, 10, 0, 0, tzinfo=timezone.utc)
+    cutoff = t0 + timedelta(minutes=10, seconds=10)
+
+    obs_before = [_obs(1810, t0 + timedelta(minutes=9)), _obs(1811, t0 + timedelta(minutes=10))]
+    obs_after = [_obs(1826, t0 + timedelta(minutes=25), ps1=0.0, fs1=0.0)]
+
+    r_with_future = engine.evaluate(
+        ActionEvaluationRequest(
+            proposed_action=ProposedActionType.INSPECT_PUMP,
+            cutoff_time=cutoff,
+            cutoff_cycle=1811,
+            observations=obs_before + obs_after,
+        )
+    )
+    r_without_future = engine.evaluate(
+        ActionEvaluationRequest(
+            proposed_action=ProposedActionType.INSPECT_PUMP,
+            cutoff_time=cutoff,
+            cutoff_cycle=1811,
+            observations=obs_before,
+        )
+    )
+    assert r_with_future.verdict == r_without_future.verdict == AuthorityVerdict.ACT
+    assert r_with_future.canonical_data_sha256 == r_without_future.canonical_data_sha256
+
+
+def test_a02_corrupted_channel_preserves_usable_channels():
+    """A02: Disconnect fault in PS1 preserves FS1 & TS1 and flags missing PS1 rather than crashing or returning ACT."""
+    engine = AuthorityEngine()
+    t0 = datetime(2024, 1, 1, 10, 0, 0, tzinfo=timezone.utc)
+    res = engine.evaluate(
+        ActionEvaluationRequest(
+            proposed_action=ProposedActionType.INSPECT_PUMP,
+            cutoff_time=t0 + timedelta(seconds=10),
+            cutoff_cycle=1811,
+            observations=[_obs(1811, t0, ps1_fault=True, fs1=17.5, ts1=37.5)],
+        )
+    )
+    assert res.verdict == AuthorityVerdict.GET_MORE_EVIDENCE
+    assert "VALID_CHANNEL:PS1" in res.missing_evidence
+    assert "PS1(-999.0_DISCONNECT)" in res.excluded_fault_channels
+    assert any(item.startswith("FS1=17.5") for item in res.evidence_available)
+
+
+def test_a03_baseline_stability_not_verified_health_and_repair_review():
+    """A03: 10 stable unverified cycles != VERIFIED; unknown drift stays UNKNOWN; repair triggers REVIEW_REQUIRED."""
+    b = BaselineRecord(
+        baseline_id="BL-1",
+        asset_id="EX-204",
+        tenant_id="TEN-DEMO-YARD-01",
+        baseline_origin="Bench handover",
+        operating_regime="Standard",
+        drift_status="0.0",
+        stable_cycles_observed=10,
+        independently_verified=False,
+    )
+    checked = evaluate_baseline_validity(b, repair_occurred=False)
+    assert checked.validity_status == BaselineValidityStatus.UNVERIFIED_STABILITY
+    assert checked.drift_status == "UNKNOWN"
+
+    b_verified = checked.model_copy(update={"independently_verified": True})
+    repaired = evaluate_baseline_validity(b_verified, repair_occurred=True)
+    assert repaired.validity_status == BaselineValidityStatus.REVIEW_REQUIRED
+    assert repaired.independently_verified is False
+
+
+def test_a05_provenance_group_dependency():
+    """A05: Multiple sensors on the same PLC_GATEWAY_01 count as 1 source, not independent corroboration."""
+    engine = AuthorityEngine()
+    t0 = datetime(2024, 1, 1, 10, 0, 0, tzinfo=timezone.utc)
+    # Inspection flagged from SAME PLC gateway cannot satisfy independent inspection
+    res = engine.evaluate(
+        ActionEvaluationRequest(
+            proposed_action=ProposedActionType.REPLACE_PUMP,
+            cutoff_time=t0 + timedelta(seconds=10),
+            cutoff_cycle=1811,
+            observations=[
+                _obs(1811, t0, provenance_group="PLC_GATEWAY_01", inspection=True, inspection_group="PLC_GATEWAY_01")
+            ],
+        )
+    )
+    assert res.independent_sources_count == 1
+    assert res.verdict == AuthorityVerdict.GET_MORE_EVIDENCE
+    assert any("INDEPENDENT_PHYSICAL_INSPECTION" in m for m in res.missing_evidence)
+
+
+def test_a06_high_state_confidence_cannot_override_missing_inspection():
+    """A06: High descriptive state_confidence (0.99) cannot produce ACT when mandatory inspection is missing."""
+    engine = AuthorityEngine()
+    t0 = datetime(2024, 1, 1, 10, 0, 0, tzinfo=timezone.utc)
+    obs = [_obs(1808 + i, t0 + timedelta(minutes=i), ps1=144.0, fs1=17.0) for i in range(4)]
+    res = engine.evaluate(
+        ActionEvaluationRequest(
+            proposed_action=ProposedActionType.REPLACE_PUMP,
+            cutoff_time=t0 + timedelta(minutes=4),
+            cutoff_cycle=1811,
+            observations=obs,
+            state_confidence=0.99,
+        )
+    )
+    assert res.verdict == AuthorityVerdict.GET_MORE_EVIDENCE
+    assert any("INDEPENDENT_PHYSICAL_INSPECTION" in m for m in res.missing_evidence)
+
+
+def test_a07_three_verdicts_one_evidence():
+    """A07: Same evidence yields INSPECT=ACT, REPLACE=GET_MORE_EVIDENCE, CONTINUE=WAIT (no permission)."""
+    engine = AuthorityEngine()
+    t0 = datetime(2024, 1, 1, 10, 0, 0, tzinfo=timezone.utc)
+    obs = [_obs(1811, t0, ps1=145.0, fs1=17.5)]
+    verified_baseline = BaselineRecord(
+        baseline_id="BL-V",
+        asset_id="EX-204",
+        tenant_id="TEN-DEMO-YARD-01",
+        baseline_origin="Verified bench",
+        operating_regime="Standard",
+        validity_status=BaselineValidityStatus.VERIFIED,
+        independently_verified=True,
+    )
+
+    r_inspect = engine.evaluate(ActionEvaluationRequest(
+        proposed_action=ProposedActionType.INSPECT_PUMP, cutoff_time=t0 + timedelta(seconds=10), cutoff_cycle=1811, observations=obs
+    ))
+    r_replace = engine.evaluate(ActionEvaluationRequest(
+        proposed_action=ProposedActionType.REPLACE_PUMP, cutoff_time=t0 + timedelta(seconds=10), cutoff_cycle=1811, observations=obs
+    ))
+    r_continue = engine.evaluate(ActionEvaluationRequest(
+        proposed_action=ProposedActionType.CONTINUE_OPERATION,
+        cutoff_time=t0 + timedelta(seconds=10),
+        cutoff_cycle=1811,
+        observations=obs,
+        baseline=verified_baseline,
+    ))
+
+    assert r_inspect.verdict == AuthorityVerdict.ACT
+    assert r_replace.verdict == AuthorityVerdict.GET_MORE_EVIDENCE
+    assert r_continue.verdict == AuthorityVerdict.WAIT
+    assert r_continue.does_not_authorize_operation is True
+
+
+def test_a08_reassessment_and_time_expiry():
+    """A08: ACT -> time expires (no new reading) -> GET_MORE_EVIDENCE -> fresh reading -> new ACT with new ID."""
+    engine = AuthorityEngine()
+    t0 = datetime(2024, 1, 1, 10, 0, 0, tzinfo=timezone.utc)
+    obs1 = [_obs(1811, t0, ps1=145.0, fs1=17.5)]
+
+    r1 = engine.evaluate(ActionEvaluationRequest(
+        proposed_action=ProposedActionType.INSPECT_PUMP, cutoff_time=t0 + timedelta(minutes=5), cutoff_cycle=1811, observations=obs1
+    ))
+    assert r1.verdict == AuthorityVerdict.ACT
+
+    # 2 hours pass without new readings (> 3600s TTL)
+    r2_expired = engine.evaluate(ActionEvaluationRequest(
+        proposed_action=ProposedActionType.INSPECT_PUMP, cutoff_time=t0 + timedelta(hours=2), cutoff_cycle=1811, observations=obs1
+    ))
+    assert r2_expired.verdict == AuthorityVerdict.GET_MORE_EVIDENCE
+
+    # Fresh reading arrives
+    obs2 = obs1 + [_obs(1812, t0 + timedelta(hours=2), ps1=144.5, fs1=17.2)]
+    r3_restored = engine.evaluate(ActionEvaluationRequest(
+        proposed_action=ProposedActionType.INSPECT_PUMP, cutoff_time=t0 + timedelta(hours=2, seconds=10), cutoff_cycle=1812, observations=obs2
+    ))
+    assert r3_restored.verdict == AuthorityVerdict.ACT
+    assert r3_restored.evaluation_id != r1.evaluation_id
+
+
+def test_a09_canonical_hash_chain_and_tamper_detection():
+    """A09: 64-char SHA-256 chain passes intact, and fails on 1-byte tamper, reorder, or removal."""
+    engine = AuthorityEngine()
+    t0 = datetime(2024, 1, 1, 10, 0, 0, tzinfo=timezone.utc)
+    obs = [_obs(1811, t0)]
+
+    r1 = engine.evaluate(ActionEvaluationRequest(
+        proposed_action=ProposedActionType.INSPECT_PUMP, cutoff_time=t0 + timedelta(seconds=10), cutoff_cycle=1811, observations=obs
+    ), block_index=1)
+    r2 = engine.evaluate(ActionEvaluationRequest(
+        proposed_action=ProposedActionType.REPLACE_PUMP, cutoff_time=t0 + timedelta(seconds=10), cutoff_cycle=1811, observations=obs
+    ), previous_hash=r1.block_hash, block_index=2)
+
+    assert len(r1.canonical_data_sha256) == 64
+    assert len(r2.block_hash) == 64
+
+    ok = engine.verify_chain(ChainVerificationRequest(records=[r1, r2], trusted_head_hash=r2.block_hash))
+    assert ok.verified is True
+
+    # 1-byte tamper in rationale
+    r1_tampered = r1.model_copy(update={"rationale": r1.rationale + "!"})
+    fail_tamper = engine.verify_chain(ChainVerificationRequest(records=[r1_tampered, r2], trusted_head_hash=r2.block_hash))
+    assert fail_tamper.verified is False
+
+    # Reorder
+    fail_reorder = engine.verify_chain(ChainVerificationRequest(records=[r2, r1], trusted_head_hash=r2.block_hash))
+    assert fail_reorder.verified is False
+
+    # Remove last entry against trusted head
+    fail_removed = engine.verify_chain(ChainVerificationRequest(records=[r1], trusted_head_hash=r2.block_hash))
+    assert fail_removed.verified is False
+
+
+def test_a10_tenant_isolation_and_engine_error_safety(client: TestClient):
+    """A10: Other tenant data cannot enter evaluation; engine failure returns ENGINE_ERROR (never ACT)."""
+    engine = AuthorityEngine()
+    t0 = datetime(2024, 1, 1, 10, 0, 0, tzinfo=timezone.utc)
+    other_tenant_obs = [_obs(1811, t0, tenant_id="TEN-OTHER-99")]
+
+    res_isolated = engine.evaluate(ActionEvaluationRequest(
+        tenant_id="TEN-DEMO-YARD-01",
+        proposed_action=ProposedActionType.INSPECT_PUMP,
+        cutoff_time=t0 + timedelta(seconds=10),
+        cutoff_cycle=1811,
+        observations=other_tenant_obs,
+    ))
+    assert res_isolated.verdict == AuthorityVerdict.GET_MORE_EVIDENCE
+
+    res_err = engine.evaluate(ActionEvaluationRequest(
+        proposed_action=ProposedActionType.INSPECT_PUMP,
+        cutoff_time=t0 + timedelta(seconds=10),
+        cutoff_cycle=1811,
+        observations=[],
+        simulate_engine_failure=True,
+    ))
+    assert res_err.verdict == AuthorityVerdict.ENGINE_ERROR
+    assert res_err.does_not_authorize_operation is True
+
+    # Verify API endpoints live
+    replay_resp = client.post("/api/v1/industrial/replay/evaluate", json={
+        "tenant_id": "TEN-DEMO-YARD-01",
+        "asset_id": "EX-204",
+        "cutoff_cycle": 1811,
+        "scenario_id": "SCENARIO_A",
+    })
+    assert replay_resp.status_code == 200
+    body = replay_resp.json()
+    assert body["verdict"] == "ACT"
+    assert len(body["evaluations_by_action"]) == 3
+    assert "DENY" not in body["verdict"]
+    assert "Allianz" not in str(body)
+
+
+def test_a02_and_a04_full_8_stage_pipeline_and_outcome_isolation():
+    """End-to-end Quality Gate -> Backbone -> Industrial SPIN -> Authority -> Outcome append without mutating hash."""
+    from app.models.authority import LaterOutcomeEvent
+    from app.services.industrial_pipeline import IndustrialPipelineService
+
+    pipeline = IndustrialPipelineService()
+    t0 = datetime(2024, 1, 1, 10, 0, 0, tzinfo=timezone.utc)
+
+    # 1. Baseline cycle 1665
+    res1 = pipeline.execute_end_to_end(
+        obs=_obs(1665, t0, ps1=155.0, fs1=19.2, ts1=34.0),
+        proposed_action=ProposedActionType.INSPECT_PUMP,
+    )
+    assert res1.quality_gate.status == "ACCEPTED"
+    assert res1.spin_result.measured_state == "STABLE"
+    assert res1.decision_record.verdict == AuthorityVerdict.WAIT
+
+    # 2. A02: Idempotent identical retry vs Conflicting duplicate
+    qg_retry = pipeline.run_quality_gate(
+        "TEN-DEMO-YARD-01", "EX-204", 1665, t0, _obs(1665, t0, ps1=155.0, fs1=19.2, ts1=34.0).channels
+    )
+    assert qg_retry.status == "DUPLICATE_IDEMPOTENT"
+
+    qg_conflict = pipeline.run_quality_gate(
+        "TEN-DEMO-YARD-01", "EX-204", 1665, t0, _obs(1665, t0, ps1=120.0, fs1=19.2, ts1=34.0).channels
+    )
+    assert qg_conflict.status == "CONFLICTING_DUPLICATE"
+    assert qg_conflict.http_status == 409
+
+    # 3. A02: Non-monotonic timestamp dropped at gateway (zero DB write)
+    qg_non_mono = pipeline.run_quality_gate(
+        "TEN-DEMO-YARD-01", "EX-204", 1666, t0 - timedelta(minutes=5),
+        _obs(1666, t0 - timedelta(minutes=5)).channels, last_event_time=t0
+    )
+    assert qg_non_mono.status == "GATEWAY_DROP_422"
+    assert qg_non_mono.db_table is None
+
+    # 4. A04: Abrupt but physically possible drop preserved in Transition & SPIN -> ACT for Inspection
+    res2 = pipeline.execute_end_to_end(
+        obs=_obs(1666, t0 + timedelta(minutes=1), ps1=139.0, fs1=19.2, ts1=34.0),
+        proposed_action=ProposedActionType.INSPECT_PUMP,
+    )
+    assert res2.transition_record.delta_vs_previous["PS1"] == -16.0
+    assert any(e.evaluator == "TransitionPlausibilityEvaluator" and e.status == "WARN" for e in res2.spin_result.evaluator_outputs)
+    assert res2.decision_record.verdict == AuthorityVerdict.ACT
+
+    # 5. A09/A10: Append later outcome without mutating sealed canonical SHA-256
+    orig_sha = res2.decision_record.canonical_data_sha256
+    updated = pipeline.append_later_outcome(
+        res2.decision_record.record_id,
+        LaterOutcomeEvent(event_type="OUTCOME_OBSERVED", detail="Inspection confirmed wear.", recorded_by="TECH-DEMO-1"),
+    )
+    assert updated.canonical_data_sha256 == orig_sha
+    assert "OUTCOME_OBSERVED" in updated.later_outcome
+
+
+def test_workspace_crud_and_scenarios_b_c(client: TestClient):
+    """Verify all new UI domain endpoints and Scenario B / C replay evaluation."""
+    assert client.get("/api/v1/industrial/admin/overview").status_code == 200
+    assert len(client.get("/api/v1/industrial/tenants").json()) >= 4
+    assert client.get("/api/v1/industrial/datasets").json()["pilot_enabled"] == "UCI Hydraulic Systems"
+    assert client.get("/api/v1/industrial/assets/EX-204/baseline").json()["cycle"] == 1665
+    assert client.get("/api/v1/industrial/assets/EX-204/telemetry").json()["source_count"] == 1
+    assert len(client.get("/api/v1/industrial/users").json()) >= 4
+    assert len(client.get("/api/v1/industrial/claims").json()) >= 2
+
+    # Scenario B: cycle 1108 expires -> GET_MORE_EVIDENCE
+    sb = client.post("/api/v1/industrial/replay/evaluate", json={"scenario_id": "SCENARIO_B", "cutoff_cycle": 1108})
+    assert sb.status_code == 200
+    assert sb.json()["verdict"] == "GET_MORE_EVIDENCE"
+
+    # Scenario C: cycle 1903 abrupt drop -> ACT for inspection
+    sc = client.post("/api/v1/industrial/replay/evaluate", json={"scenario_id": "SCENARIO_C", "cutoff_cycle": 1903})
+    assert sc.status_code == 200
+    assert sc.json()["verdict"] == "ACT"
+
+
+

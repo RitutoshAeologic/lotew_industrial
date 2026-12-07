@@ -1,154 +1,68 @@
 # ⚖️ Lotew Industrial Assurance: Commercial Proposal & Product Blueprint
-**Document:** Official Client & Stakeholder Master Proposal (Zero-Loophole Certified)  
-**Target Audience:** Executive Commercial Review, Client Discovery Call & Funding Evaluation  
-**Product Core:** Paid Review of Past Decisions (Read-Only, After-the-Fact Forensic Intelligence)  
-**Target Market:** Heavy Equipment Rental Companies, Dealership Service Centers, Equipment Underwriters  
-**Compliance & Engineering Standards:** ISO 13374 (Condition Monitoring), AEMP 2.0 / ISO 15143-3 (Telematics), DIN EN ISO/IEC 17020 (Forensic Integrity)  
+**Document:** Official Client & Stakeholder Master Proposal (Realigned — December 2026)  
+**Product Core:** Action-Specific Evidentiary Authority (`ACT` / `WAIT` / `GET MORE EVIDENCE`)  
+**Scope:** Prospective Operational Decision Support & Retrospective Replay  
+**Target Market:** Heavy Equipment Fleet Operators, Rental Yards, Dealership Service Centers, Equipment Insurers  
+**Compliance & Engineering Standards:** ISO 13374 (Condition Monitoring), AEMP 2.0 / ISO 15143-3 (Telematics), RFC 8785 (Canonical JSON)
 
 ---
 
-## 🛡️ Executive Zero-Loophole Audit Matrix
+## 1. Executive Context & Product Purpose
 
-In heavy equipment rental, warranty operations, and insurance claims, operators and contractors rely on 5 standard defenses to avoid liability. Lotew's mathematical evidentiary engine defeats every one of them:
+### 1.1 The Core Principle: Prediction Is Not Permission to Act
+Monitoring systems, anomaly detectors, and predictive models estimate **what may be happening** to a machine. Lotew answers a fundamentally different operational and legal question:
+> **"Does the evidence available strictly up to time $T$ justify this specific proposed action under an agreed, versioned Action Standard?"**
 
-| Contractor Defense (Allegation) | Lotew Cryptographic Evidence | Legal Ground & Policy Clause |
-| :--- | :--- | :--- |
-| **1. "Machine was delivered defective from the rental yard."** | **Handover Baseline Certificate (Cycle 1665 / T=166):** Telematics prove 100% nominal state at delivery (Cooler: 100%, Leak: 0.0 L/min, Flow FS1: 19.2 L/min, Pressure PS1: 155.0 bar, Temp: 34.0°C). SHA-256 sealed. | Rental Agreement Handover Clause 1.4 |
-| **2. "Failure was sudden; there was no warning."** | **Live Telematics Telemetry (T=184):** Flow FS1 collapsed from 19.2 to 17.5 L/min (-1.7 L/min internal slippage), PS1 dropped from 155.0 to 145.0 bar, and oil temp rose to 37.5°C. ISO-13374 Level 2 alert triggered. | Clause 4.1 (Active Telematics Monitoring) |
-| **3. "No alert was received in the machine cab."** | **OEM In-Cab Telematics Logger:** Alert delivered to operator cab display (AEMP 2.0 gateway) at 10:42 UTC. Operator badge acknowledged and clicked `[ Dismiss Alert & Continue Operating ]`. | Clause 4.2 (Willful Disregard of Warning) |
-| **4. "We properly maintained and serviced the machine."** | **CMMS / ERP Work Order Cross-Check (T=195):** Query returns **ZERO MAINTENANCE DISPATCH RECORD**. Unit was operated past 2.0-hour SLA unserviced. | **Clause 3.1 (Mandatory Maintenance Compliance)** & **Clause 4.2 (Failure to Mitigate)** |
-| **5. "Telemetry was fabricated or altered after failure occurred."** | **RFC 8785 Canonical JSON & SHA-256 Hash Chain:** Every cycle block is hashed into an immutable linear chain verified by independent Python script (`verify_chain.py`). | ISO/IEC 17020 (Chain of Custody Standard) |
+Lotew operates **alongside** existing monitoring, telematics, and safety controls — never replacing independent safety interlocks or issuing machine-stop commands.
 
----
-
-## 1. Executive Context & Commercial Foundation
-
-### 1.1 The Business Problem
-In heavy machinery leasing and operations, component failures trigger expensive disputes where parties argue over who pays:
-* **Equipment Owner (Titan Rentals) vs. Job-Site Contractor (Apex Excavations):** Machine returned with seized hydraulic pump on Excavator EX-204 (\$18,500 replacement cost); contractor claims pre-existing fatigue, owner alleges operator abuse.
-* **Dealers vs. Manufacturers:** Premature component failure leads to contested warranty claims.
-* **Insurers vs. Claimants:** Large damage claims (\$15,000–\$100,000+) are filed without proof of whether the failure was sudden or caused by unmitigated operation under active warning alarms.
-
-### 1.2 The Commercial Model: Paid Review of Past Decisions
-Lotew provides a legally defensible, mathematically verifiable forensic review:
-* **Read-Only & After-the-Fact:** Evaluates historical decisions using only what was knowable at time $T$.
-* **Zero Edge Hardware / Zero Live Actuation:** Lotew does **not** install proprietary physical sensors or machine shutdown actuators. Instead, Lotew integrates with existing OEM telematics gateways (CAT Product Link, John Deere JDLink, Komatsu KOMTRAX, Siemens PLC HMIs) or runs as an authorized lightweight PWA tablet interface in the cab, ingesting digitally signed telemetry and operator acknowledgments.
-* **Data Sources:** Ingests standard telematics exports (AEMP 2.0 / Parquet) and maintenance work orders (CMMS / PDF / JSON).
+### 1.2 Dual Commercial Value: Operations & Insurance
+* **Before a Failure (Operational Workspace):** Evaluates whether current hydraulic evidence justifies `Inspection` (`ACT`), `Replacement` (`GET MORE EVIDENCE` if independent inspection is missing), or `Operation Continue` (`WAIT` — which never authorizes continued operation).
+* **After a Loss (Retrospective Replay):** Enables an insurer or reviewer to inspect exactly what was knowable at cutoff $T$ (`available_time <= T`), what Lotew evaluated for each action, what the operator actually decided, and whether execution/outcomes were confirmed later — **without Lotew deciding insurance claims or contractual breaches**.
 
 ---
 
-## 2. The 4-Tier Industrial Access & Persona Matrix
+## 2. The 4-Tier Commercial Access & Role Separation (Demonstration Identities)
 
-User access is structured into **4 Dedicated Commercial Workspaces** matching real-world leasing, operational, and claims workflows:
-
-```
-                                👑 1. LOTEW SUPER ADMIN (Lotew Platform)
-                                [Global Multi-Tenant Platform Administration]
-                                                  │
-                 ┌────────────────────────────────┴─────────────────────────────────┐
-                 ▼                                                                   ▼
-       🏗️ 2. RENTAL YARD MANAGER: Titan Rentals                             Rental Yard B: Apex Fleet
-       (Equipment Owner / Lessor • Owns 42 Fleet Assets)
-                 │
-     ┌───────────┴───────────────────────────────────────────┐
-     ▼                                                       ▼
-👷 3. FLEET OPERATOR: Apex Excavations                 Contractor 2: Delta Heavy Works
-(Job-Site Renter / Driver • Excavator EX-204)
-     │
-     ▼ [Policy #POL-ALLZ-8812]
-🛡️ 4. INSURER ADJUSTER: Allianz Claims
-(Adjudicates Claim CLM-204 • $18,500.00 USD)
-     │
-     ▼ [Independent Verification via Decision Record Packs]
-     ✓ CRYPTOGRAPHIC VERIFICATION ENGINE (RFC 8785 Hash Chain & verify_chain.py)
-```
-
-> **Note on Auditor Role:** In enterprise compliance (ISO 17020 / TÜV), external auditors do not hold live operational accounts to click fleet buttons; instead, they audit mathematically sealed **Decision Record Packs** offline. Lotew embeds this capability via the **`Verify Integrity`** console and downloadable standalone Python audit packs.
-
-### Role & Workspace Breakdown:
-
-| Role | Commercial Identity | Workspace Focus | Primary Data & Action Capabilities |
+| Role | Demo Identity | Workspace Focus | Key Capabilities |
 | :--- | :--- | :--- | :--- |
-| **👑 1. Lotew Super Admin** | Lotew Platform (`admin@lotew.io`) | Global Administration | Tenant directory, Dataset imports (UCI 2,205 cycles), Asset register, Versioned action standards, User management, AI settings, Audit log. |
-| **🏗️ 2. Rental Yard Manager** | Titan Rentals (`manager@titanrentals.com`) | Asset Owner Workspace | 42 Fleet assets tracking, Pre-rental baseline verification (EX-204 at Cycle 1665), Damage claims filing (`CLM-204`), Immutable decision records. |
-| **👷 3. Fleet Operator** | Apex Excavations (`operator@dealer.com`) | Job-Site Operations | Live fleet monitoring, Active Level 2 pressure alerts with `[ Dispatch service ]` and `[ Dismiss alert ]`, Operational decisions log. |
-| **🛡️ 4. Insurer Adjuster** | Allianz Claims (`claims@allianz.com`) | Read-Only Claim Review | Claim portfolio (`CLM-204`), Retrospective Time Replay ($T=166$ to $211$), Tri-State Verdict (`WAIT` / `GET MORE EVIDENCE` / `ACT`), `[ Confirm denial ]`, `[ Approve payout ]`, Decision Record Packs export & hash verification. |
+| **👑 1. Lotew Platform Admin** | `admin@lotew.io` | Platform Supervision | Multi-tenant directory, dataset scope (`UCI Hydraulic` active pilot; `SCANIA`, `MetroPT-3`, `Petrobras 3W` deferred), asset registry, versioned `ActionStandards`, user management. |
+| **🏗️ 2. Rental Yard Manager** | `Demo Rental Yard` (`manager@yard.example.test`) | Asset Owner Workspace | Fleet tracking (`EX-204`, `BOB-018`), **Recorded Handover Measurements** (Cycle 1665 — showing observed readings & conditions, not a whole-machine health certification), damage claim submissions, decision records. |
+| **👷 3. Fleet Operator** | `Demo Contractor Ltd` (`operator@contractor.example.test`) | Job-Site Operations | Live telemetry waveform & channel grid, **one evaluation per proposed action**, 4-part alert separation (Observed / Lotew Verdict / Operator Decision / Confirmed Execution & Outcome), engine-failure safe state (`EVALUATION UNAVAILABLE`). |
+| **🛡️ 4. Insurer Reviewer** | `Demo Insurer Co.` (`claims@insurer.example.test`) | Read-Only Evidence Review | Retrospective replay across isolated scenarios (`Scenario A` vs `Scenario A2` vs `Scenario B` vs `Scenario C`), separate **Insurer's Own Note** (outside Lotew Core), 8-field Decision Record export, and SHA-256 chain & tamper verification. |
 
 ---
 
-## 3. The 3-Way Forensic Adjudication Matrix (Defending Against Bad-Faith Claims)
+## 3. Action-Specific 3-Way Authority Model (`ACT` / `WAIT` / `GET MORE EVIDENCE`)
 
-A commercial forensic engine cannot rely on a naive binary choice (Approve vs. Deny). Doing so during incomplete data collection or cold starts exposes insurers to bad-faith litigation. Lotew enforces a rigorous **3-Way Triage Model**:
+On the **same evidence** (e.g., illustrative Cycle `1811`: `PS1 = 145.0 bar`, `FS1 = 17.5 L/min`, `TS1 = 37.5 °C`, `VS1 = 0.75 mm/s` via single gateway `HC-01`), Lotew evaluates each proposed action against its own versioned standard:
 
-```
-                                  EVALUATION AT CUTOFF TIME T
-                                              │
-                      ┌───────────────────────┼───────────────────────┐
-                      ▼                       ▼                       ▼
-                   🟢 ACT                  🟡 WAIT          🔍 GET MORE EVIDENCE
-         (Conclusive Evidence)    (Transient State / SLA)   (Data Gap / Cold Start)
-```
-
-1. **`ACT` (Conclusive Evidentiary Proof):**
-   * **`RECOMMEND CLAIM DENIAL`**: Conclusive proof of operator breach (e.g., alert acknowledged and dismissed, zero CMMS dispatch, continued unserviced operation past 2.0-hr SLA leading to pump seizure).
-   * **`RECOMMEND CLAIM APPROVAL`**: Conclusive proof of operator compliance (e.g., alert triggered, operator dispatched field technician work order #WO-9912, rig parked safely).
-2. **`WAIT` (Monitoring Grace Window):**
-   * Telemetry indicates nominal operation prior to fault ($T < 184$), or active alert is still within the permissible 2.0 operating hours policy SLA.
-3. **`GET MORE EVIDENCE` (Safeguard Against Premature Decisions):**
-   * Triggered when a fault is known ($T \ge 184$), but post-fault inspection or technician verification has not arrived yet. The return-to-service evidence bar is not met.
+1. **`Inspection` (`STD-INSP-v1`) → `ACT`:**
+   * A fresh, qualified pressure deviation (`PS1 < 150.0 bar`) satisfies the inspection standard.
+2. **`Replacement` (`STD-REPL-v1`) → `GET MORE EVIDENCE`:**
+   * Requires sustained degradation **plus** an independent physical inspection (`distinct provenance_group`). Four agreeing sensors behind one gateway (`HC-01`) count as **one source**, and a high descriptive `state_confidence` cannot substitute for the missing inspection.
+3. **`Operation Continue` (`STD-CONT-v1`) → `WAIT`:**
+   * Fresh evidence shows deviation outside the reference band; continuing operation is not justified. **`WAIT` does not authorize continued operation** and is not a machine-control stop command.
+4. **Technical Failure → `ENGINE_ERROR` / `EVALUATION UNAVAILABLE`:**
+   * If the evaluation engine fails, Lotew never fabricates `ACT`.
 
 ---
 
-## 4. Multi-Tenant Enterprise Scalability & Security Architecture
+## 4. 8-Stage Backend Pipeline & Cryptographic Integrity
 
-### 4.1 Enterprise Scalability & Database Partitioning
-In a production deployment, a global platform manages:
-* **50+ Rental Companies** (Titan Rentals, Sunbelt, United Rentals).
-* **500+ Contractors & Lessees** (Apex Excavations, Metro Earthworks, Apex Civil).
-* **10,000+ Heavy Rigs** (Excavators, Cranes, Bulldozers).
-* **Millions of Telematics Cycles** running at 100 Hz.
+Implemented in `lotew_industrial/backend` (Python FastAPI + Polars + Pydantic, **23/23 pytest passing**):
 
-**How Lotew Prevents Database Strain & UI Latency:**
-1. **Composite Hierarchical Partitioning:**
-   Database indexes are strictly partitioned by composite keys: `(tenant_id, contractor_id, asset_id, cycle_id)`. Querying facts for Excavator EX-204 never scans other assets or tenants. Query time remains **< 8 ms** regardless of total database size.
-2. **Columnar Parquet Cold Storage:**
-   Raw 100 Hz vibration and pressure readings are compressed into immutable Parquet chunks on S3/MinIO. Only pre-computed cycle digests (min, max, flow delta, hash) are kept in the hot SQL layer.
-3. **Decoupled Frontend-First Architecture:**
-   The frontend runs on an autonomous reactive state and caching layer with static pre-packaged assets (`dossier_CLM-2026-9042.zip`). Even during network disconnects or server restarts, executive presentations run with zero spinners.
-
-### 4.2 Route-Based Security & API Gateway RBAC Enforcement
-To prevent role bleed (e.g., a contractor attempting to view insurer reserve notes and risk scores), Lotew implements **Cryptographic JWT RBAC Enforcement**:
-* **API Gateway Route Guards:** Every request requires a signed Bearer JWT containing `tenant_id`, `user_role`, and `asset_permissions`.
-* **Zero-Trust Boundary:** If a Job-Site Contractor (`FLEET_OPERATOR`) attempts to access insurer claim replay endpoints, the gateway immediately rejects the request with **`HTTP 403 Forbidden`**.
+1. **Quality Gate (`A02`):** Drops malformed/non-monotonic requests at the gateway (`HTTP 400`/`422`, zero DB write); routes PLC disconnect codes (`-999.0`, `9999.0`, `-32768.0`, `NaN`/`Inf`) to `rejected_artifacts` while preserving usable channels (`FS1`, `TS1`); detects idempotent retries (`200`) vs conflicting duplicates (`409`).
+2. **Cleanup & Raw Transition Survival (`A04`):** Preserves `raw_deltas` and plausible abrupt drops with explicit uncertainty rather than discarding them.
+3. **Append-Only Backbone & Baseline Validity (`A03`):** Maintains `prev_event_id` linked events and `TransitionRecord` deltas. Stability alone (e.g., 10 clean cycles) remains `UNVERIFIED_STABILITY` with `drift_status = "UNKNOWN"` until independently verified; repairs trigger `REVIEW_REQUIRED`.
+4. **Industrial SPIN (`A04`/`A05`):** Runs 4 evaluators (`Integrity`, `TransitionPlausibility`, `TemporalConsistency`, `CrossSourceConsistency` with `provenance_group` tracking) to produce descriptive state (`STABLE`, `STRAIN_LIKE`, `VOLATILE`, `INCONSISTENT`, `INSUFFICIENT_EVIDENCE`).
+5. **Authority & 8-Field Decision Record (`A06`–`A09`):**
+   * Retains all 8 semantic fields: `proposed_action`, `evidence_available`, `missing_evidence`, `required_standard`, `verdict`, `rationale`, `decision_owner` (separating Lotew evaluator from operational owner), and `later_outcome` (`UNKNOWN` initially; appended as linked events without mutating the sealed digest).
+   * Sealed with RFC 8785-style canonical JSON + 64-character SHA-256 chain (`POST /api/v1/industrial/records/verify` + standalone `verify_chain.py`). A matching hash proves the record was not altered — not that the underlying evidence is true or that any party is legally liable.
 
 ---
 
-## 5. Real-World Industrial Edge Cases & Production Resilience
+## 5. Demonstration Walkthrough (Simulated Demo Data)
 
-| Industrial Edge Case | Potential Problem | Lotew Architectural Resolution |
-| :--- | :--- | :--- |
-| **1. Remote Job Site (Offline Rig / No 4G/5G)** | Rig operates in deep excavation pit with zero connectivity. Telematics cannot stream live to cloud. | **Hardware Buffer & Sequential Catch-Up:** In-cab logger buffers cycles locally in non-volatile flash. Upon reconnecting, cycles sync sequentially with cryptographic timestamp receipts. Quarantine engine detects delayed uploads. |
-| **2. Anonymous Cab / Shift Handover** | Operator denies they were driving when alert was dismissed ("It was the night shift driver"). | **Digital Operator ID / RFID Badge Check-In:** In-cab telematics logs operator badge ID with alert acknowledgement. Action record links badge `OP-8821` to alert dismissal at 10:43 UTC. |
-| **3. Pre-Existing Component Wear** | Operator claims the pump was already worn out when delivered by the rental yard. | **Handover Baseline Certification (Cycle 1665):** Handover telemetry proves internal pump leakage was 0.0 L/min, flow was 19.2 L/min, and pressure was 155.0 bar (100% nominal). Eliminates pre-existing wear defense under Clause 1.4. |
-| **4. Sudden Component Destruction (Zero Warning)** | Pump explodes without prior leak warning (e.g., external rock impact or defective casting). | **Dynamic Authority Score & Clause Evaluation:** If telemetry shows nominal pressure up to failure with no precursor alert, system recommends **`APPROVE CLAIM`** (no operator negligence). |
-| **5. Shared Fault / Partial Payout** | 50% operator delay in stopping + 50% manufacturer seal defect. | **Fiduciary Adjuster Override:** The system recommends a baseline score, but the final sign-off allows the adjuster to record a split indemnity settlement with legal rationale. |
-
----
-
-## 6. Executive Presentation Walkthrough Flow
-
-When presenting to clients, insurance partners, or investors, the demo follows a natural, compelling 4-act story:
-
-1. **Act 1 — Platform Overview (`Lotew Super Admin`):**
-   * Show the multi-tenant directory with Titan Rentals (42 assets), Apex Excavations (18 assets), and Allianz Claims.
-2. **Act 2 — Equipment Owner Handover Baseline (`Rental Yard Manager`):**
-   * Open Titan Rentals workspace. Show the certified pre-rental checkout baseline for Excavator EX-204 at Cycle 1665 proving 100% nominal delivery.
-3. **Act 3 — Job-Site In-Cab Negligence (`Fleet Operator`):**
-   * Switch to Apex Excavations. Show the Level 2 hydraulic pressure alarm. Demonstrate clicking `[ ⚠️ Dismiss alert ]`.
-4. **Act 4 — Retrospective Adjudication (`Allianz Claims Adjuster`):**
-   * Open Allianz Claims. Open Claim CLM-204 (\$18,500.00 USD).
-   * Play the timeline slider from $T=166$ to $211$. Notice how at $T=184$, the system dynamically detects the operator's dismissal, verifies zero CMMS dispatch at $T=195$, and outputs **`ACT: RECOMMEND CLAIM DENIAL`**.
-   * Demonstrate clicking `[ Confirm denial ]` and exporting the JSON Decision Record and standalone Python audit ZIP.
-
----
-*Authored by Lead Systems & Software Engineering Architecture Team for the Lotew Executive Board & Commercial Stakeholders.*
+1. **Rental Yard (`Recorded Handover Measurements`):** Inspect `EX-204` at illustrative Cycle `1665` (`PS1 155.0 bar`, `FS1 19.2 L/min`, `TS1 34.0 °C`) — recorded measurements supporting handover scope, not a whole-machine health certification.
+2. **Fleet Operator (`Live Fleet`):** View `EX-204` at Cycle `1811`: `Inspection = ACT`, `Replacement = GET MORE EVIDENCE`, `Operation Continue = WAIT`. Adding a simulated independent inspection issues **new** evaluations at Cycle `1812` while keeping earlier records as superseded.
+3. **Insurer Reviewer (`Claim Replay`):** Scrub the monotonic illustrative timeline (`1665 → 1811 → 1826`) across immutable `Scenario A` (alert dismissed) and `Scenario A2` (service requested). Verify that live operator clicks never mutate issued historical evaluations, and test 1-byte tamper detection on `Verify Integrity`.

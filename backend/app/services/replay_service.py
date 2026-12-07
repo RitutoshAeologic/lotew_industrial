@@ -1,18 +1,26 @@
 """
-Forensic Claim Replay & Adjudication Service.
-Implements the 8-Field Decision Record, lookahead quarantine (knowable_at <= T),
-and RFC 8785 Canonical JSON SHA-256 hash chaining.
+Retrospective Replay & Evidence Evaluation Service.
+Uses AuthorityEngine to evaluate action-specific justification (ACT / WAIT / GET_MORE_EVIDENCE)
+under strict causal quarantine, immutable scenario isolation, and RFC 8785 SHA-256 chaining.
 """
 
-from datetime import datetime, timezone
-import hashlib
+from datetime import datetime, timedelta, timezone
 import io
 import json
 import logging
 from typing import Any, Dict, List, Optional
 import zipfile
 
+from ..models.authority import (
+    ActionEvaluationRequest,
+    BaselineRecord,
+    BaselineValidityStatus,
+    CausalObservationInput,
+    ChannelReading,
+    ProposedActionType,
+)
 from ..models.replay import (
+    ActionVerdictSummary,
     AlertActionRequest,
     AlertActionResponse,
     ClaimDeterminationRequest,
@@ -20,6 +28,7 @@ from ..models.replay import (
     DecisionRecordResponse,
     TrajectoryEvent,
 )
+from .authority_engine import AuthorityEngine, compute_decision_hashes
 
 logger = logging.getLogger("lotew.industrial.service.replay")
 
@@ -34,281 +43,443 @@ class ReplayService:
         return cls._instance
 
     def _init_state(self):
-        # Operational In-Memory State for Live Demo Interactivity
-        self.operator_alert_action: str = "DISMISS_AND_RUN"  # Default: Operator dismissed alarm
-        self.followed: bool = False
-        self.service_missed: bool = True
-        self.determinations: Dict[str, Dict[str, Any]] = {}
-
-        # Cryptographic Chain State
-        self.genesis_prev_hash: str = "7f8b92c48100ae981744bc7a10992381992014ff912a781994cba012a91284ba"
+        self.engine = AuthorityEngine()
+        # Live workspace operator log (isolated from historical immutable replay scenarios)
+        self.live_operator_actions: List[Dict[str, Any]] = []
+        # Independent insurer notes stored separately from Lotew Core records
+        self.insurer_notes: Dict[str, Dict[str, Any]] = {}
+        self.genesis_prev_hash: str = self.engine.genesis_hash
 
     def record_operator_action(self, req: AlertActionRequest) -> AlertActionResponse:
-        self.operator_alert_action = req.action
-        if req.action == "DISPATCH_SERVICE":
-            self.followed = True
-            self.service_missed = False
-            msg = "Maintenance Work Order #WO-9912 Dispatched. Rig parked safely."
+        """
+        Records an operator's decision in the live workspace without mutating issued historical replay records.
+        Note: Raising a service request does NOT confirm physical machine halt or failure prevention.
+        """
+        if req.action in ("RAISE_SERVICE_REQUEST", "DISPATCH_SERVICE"):
+            msg = "Service request logged. Physical execution remains 'Not confirmed' and outcome 'Unknown'."
         else:
-            self.followed = False
-            self.service_missed = True
-            msg = "Alert dismissed by operator. Negligent operation logged to cloud ledger."
+            msg = "Alert dismissed recorded. Operational execution and later outcome remain separate events."
 
-        logger.info(f"Operator action recorded: {req.action} (followed={self.followed}, service_missed={self.service_missed})")
+        self.live_operator_actions.append({
+            "asset_id": req.asset_id,
+            "cycle_id": req.cycle_id,
+            "action": req.action,
+            "operator_user_id": req.operator_user_id,
+            "execution_confirmed": False,
+            "outcome_status": "UNKNOWN",
+            "recorded_at": datetime.now(timezone.utc).isoformat(),
+        })
+        logger.info("Live operator decision logged: %s (isolated from historical replay)", req.action)
         return AlertActionResponse(
-            status="SUCCESS",
+            status="RECORDED",
             action=req.action,
-            followed=self.followed,
-            service_missed=self.service_missed,
+            execution_confirmed=False,
+            outcome_status="UNKNOWN",
             message=msg,
             timestamp=datetime.now(timezone.utc),
         )
 
+    def _build_scenario_observations(self, tenant_id: str, asset_id: str, scenario_id: str) -> List[CausalObservationInput]:
+        """
+        Builds monotonic illustrative cycle observations (1665 -> 1811 -> 1826)
+        grounded in UCI Hydraulic sensor profiles, clearly marked as simulated demo data.
+        """
+        anchor = datetime(2024, 1, 1, 9, 0, 0, tzinfo=timezone.utc)
+        obs_1665 = CausalObservationInput(
+            tenant_id=tenant_id,
+            asset_id=asset_id,
+            cycle_id=1665,
+            event_time=anchor,
+            ingestion_time=anchor + timedelta(seconds=2),
+            available_time=anchor + timedelta(seconds=5),
+            channels=[
+                ChannelReading(channel="PS1", value=155.0, unit="bar", provenance_group="PLC_GATEWAY_01", corroboration_status="UNCONFIRMED"),
+                ChannelReading(channel="FS1", value=19.2, unit="L/min", provenance_group="PLC_GATEWAY_01", corroboration_status="UNCONFIRMED"),
+                ChannelReading(channel="TS1", value=34.0, unit="degC", provenance_group="PLC_GATEWAY_01", corroboration_status="UNCONFIRMED"),
+            ],
+            is_simulated=True,
+        )
+
+        t_1811 = anchor + timedelta(minutes=146)
+        obs_1811 = CausalObservationInput(
+            tenant_id=tenant_id,
+            asset_id=asset_id,
+            cycle_id=1811,
+            event_time=t_1811,
+            ingestion_time=t_1811 + timedelta(seconds=2),
+            available_time=t_1811 + timedelta(seconds=5),
+            channels=[
+                ChannelReading(channel="PS1", value=145.0, unit="bar", provenance_group="PLC_GATEWAY_01", corroboration_status="UNCONFIRMED"),
+                ChannelReading(channel="FS1", value=17.5, unit="L/min", provenance_group="PLC_GATEWAY_01", corroboration_status="UNCONFIRMED"),
+                ChannelReading(channel="TS1", value=37.5, unit="degC", provenance_group="PLC_GATEWAY_01", corroboration_status="UNCONFIRMED"),
+            ],
+            independent_inspection_present=False,
+            is_simulated=True,
+        )
+        return [obs_1665, obs_1811]
+
     def evaluate_replay(
         self,
-        tenant_id: str = "TEN-TITAN-01",
-        asset_id: str = "hydraulic_rig_01",
-        cutoff_cycle: int = 211,
-        user_role: str = "INSURER_ADJUSTER",
-        insurer_id: str = "INS-ALLIANZ-01",
+        tenant_id: str = "TEN-DEMO-YARD-01",
+        asset_id: str = "EX-204",
+        cutoff_cycle: int = 1811,
+        scenario_id: str = "SCENARIO_A",
+        user_role: str = "INSURER_REVIEWER",
+        insurer_id: str = "INS-DEMO-01",
     ) -> DecisionRecordResponse:
         """
-        Reconstructs evidence knowable strictly up to cutoff_cycle (Time T).
-        Strict No-Look-Ahead Rule: Zero data beyond cutoff_cycle is included.
+        Reconstructs evidence knowable strictly up to cutoff_cycle (1665 -> 1811 -> 1826 illustrative monotonic index).
+        Evaluates all 3 proposed actions independently using AuthorityEngine.
+        Scenario A and Scenario A2 are immutable and never altered by live operator clicks.
         """
-        trajectory: List[TrajectoryEvent] = []
+        sc_upper = scenario_id.upper()
+        if sc_upper == "SCENARIO_B":
+            return self._evaluate_scenario_b(tenant_id, asset_id if asset_id != "EX-204" else "EX-117", cutoff_cycle, insurer_id)
+        if sc_upper == "SCENARIO_C":
+            return self._evaluate_scenario_c(tenant_id, asset_id, cutoff_cycle, insurer_id)
 
-        # Event 1: Pre-Rental Handover Baseline (Cycle 1665)
-        trajectory.append(
+        is_alt = sc_upper == "SCENARIO_A2"
+        observations = self._build_scenario_observations(tenant_id, asset_id, scenario_id)
+
+        # Cutoff timestamp derived from monotonic cycle offset
+        anchor = datetime(2024, 1, 1, 9, 0, 0, tzinfo=timezone.utc)
+        cutoff_time = anchor + timedelta(minutes=max(0, cutoff_cycle - 1665)) + timedelta(seconds=10)
+
+        baseline = BaselineRecord(
+            baseline_id="BL-DEMO-1665",
+            asset_id=asset_id,
+            tenant_id=tenant_id,
+            baseline_origin="Handover measurement log (Demo Rental Yard)",
+            operating_regime="Standard cyclic bench test (illustrative)",
+            baseline_version="BL-v1",
+            validity_status=BaselineValidityStatus.UNVERIFIED_STABILITY,
+            drift_status="UNKNOWN",
+            stable_cycles_observed=10,
+            independently_verified=False,
+        )
+
+        trajectory: List[TrajectoryEvent] = [
             TrajectoryEvent(
                 timestamp_utc="2024-01-01T09:00:00Z",
                 cycle_id=1665,
-                event_type="BASELINE_HANDOVER",
-                title="Pre-Rental Handover Baseline Verification",
-                detail="Cooler: 100%, Pump Leak: 0.0, FS1 Flow: 10.1 L/min, PS1: 156 bar. Baseline Certified Nominal.",
-                status="NOMINAL",
+                event_type="HANDOVER_MEASUREMENT",
+                title="Recorded Handover Measurements (Illustrative Cycle 1665)",
+                detail="Observed PS1: 155.0 bar, FS1: 19.2 L/min, TS1: 34.0 °C via single PLC gateway. Not independently verified as full machine health.",
+                status="RECORDED",
                 evidence_sha256="53418536ae968dc51d46b7a0b5a3fa7166113bdf2d0014a4b49195b0042da09c",
-                hardware_origin_id="HW-HYD-RIG-01-PRIMARY-BUS",
+                provenance_group="PLC_GATEWAY_01",
             )
-        )
+        ]
 
-        # If Cutoff >= 211, add Incident Events
-        if cutoff_cycle >= 211:
+        if cutoff_cycle >= 1811:
             trajectory.append(
                 TrajectoryEvent(
-                    timestamp_utc="2024-01-01T14:00:00Z",
-                    cycle_id=211,
-                    event_type="TELEMETRY_ALERT",
-                    title="ISO-13374 Level 2 Alarm: Pump Leak Detected",
-                    detail="Flow FS1 collapsed to 2.15 L/min. PS2 pressure fluctuations detected. 2.0-hr Service SLA triggered.",
-                    status="WARNING",
+                    timestamp_utc="2024-01-01T11:26:00Z",
+                    cycle_id=1811,
+                    event_type="TELEMETRY_DEVIATION",
+                    title="Hydraulic Pressure & Flow Deviation (Illustrative Cycle 1811)",
+                    detail="Observed PS1=145.0 bar, FS1=17.5 L/min, TS1=37.5 °C. Consistent with possible internal leak (unconfirmed; single gateway source).",
+                    status="DEVIATION",
                     evidence_sha256="8f3b1409ae221dc51d46b7a0b5a3fa7166113bdf2d0014a4b49195b0042dc012",
-                    hardware_origin_id="HW-HYD-RIG-01-PRIMARY-BUS",
+                    provenance_group="PLC_GATEWAY_01",
                 )
             )
             trajectory.append(
                 TrajectoryEvent(
-                    timestamp_utc="2024-01-01T14:02:15Z",
-                    cycle_id=211,
-                    event_type="OPERATOR_ACTION",
-                    title="In-Cab Telematics Alert Delivery & Operator Response",
-                    detail="Alert delivered to cab console. Action: Operator clicked [ Dismiss Alert & Run ]."
-                    if self.service_missed
-                    else "Alert delivered to cab console. Action: Operator clicked [ Dispatch Service Ticket ].",
-                    status="DISMISSED" if self.service_missed else "DELIVERED",
+                    timestamp_utc="2024-01-01T11:28:15Z",
+                    cycle_id=1811,
+                    event_type="OPERATOR_DECISION",
+                    title=f"Operator Operational Decision ({'Scenario A2' if is_alt else 'Scenario A'})",
+                    detail=(
+                        "Simulated alternative: Operator clicked [ Raise service request ]. Execution not confirmed."
+                        if is_alt
+                        else "Simulated baseline: Operator clicked [ Dismiss alert ]. No independent execution confirmation."
+                    ),
+                    status="REQUESTED" if is_alt else "DISMISSED",
                     evidence_sha256="e112ab89124430198ca128091244fa781299ab124800114a4b49195b0042dc11",
-                    hardware_origin_id="HW-CAB-DISPLAY-CONSOLE-01",
-                )
-            )
-            trajectory.append(
-                TrajectoryEvent(
-                    timestamp_utc="2024-01-01T14:06:00Z",
-                    cycle_id=211,
-                    event_type="CMMS_QUERY",
-                    title="ERP / CMMS Maintenance Dispatch Query",
-                    detail="Query: Search for technician work order on Rig #01. Result: ZERO WORK ORDERS FOUND."
-                    if self.service_missed
-                    else "Query: Search for technician work order on Rig #01. Result: WORK ORDER #WO-9912 FOUND.",
-                    status="MISSING_RECORD" if self.service_missed else "NOMINAL",
-                    evidence_sha256="4412bc78019941a8b120481239aa812fbc12498114a4b49195b0042da0994112",
-                    hardware_origin_id="CMMS-TITAN-ERP-DATABASE",
-                )
-            )
-            trajectory.append(
-                TrajectoryEvent(
-                    timestamp_utc="2024-01-01T16:00:00Z",
-                    cycle_id=215,
-                    event_type="SLA_BREACH",
-                    title="Mandatory Service Policy SLA Window Expired",
-                    detail="2.0 Operating Hours elapsed without service. Unit operated unserviced. Insurance voided."
-                    if self.service_missed
-                    else "Maintenance completed within 2.0-hr SLA. Machine returned to nominal state.",
-                    status="BREACH" if self.service_missed else "NOMINAL",
-                    evidence_sha256="77bc1298440012bcda78901234bc5678912345678114a4b49195b0042da1199a",
-                    hardware_origin_id="LOTEW-SLA-WATCHDOG-ENGINE",
+                    provenance_group="CAB_UI_SIMULATED",
                 )
             )
 
-        # Failure Event (Only if cutoff >= 226)
-        if cutoff_cycle >= 226:
+        later_outcome = "UNKNOWN"
+        if cutoff_cycle >= 1826:
+            later_outcome = "SIMULATED_OUTCOME: Post-cutoff pump seizure reported at Cycle 1826 (not an evaluation input)."
             trajectory.append(
                 TrajectoryEvent(
-                    timestamp_utc="2024-01-01T17:15:00Z",
-                    cycle_id=226,
-                    event_type="FAILURE",
-                    title="Catastrophic Hydraulic Pump Seizure",
-                    detail="Total flow collapse (FS1 = 0.0 L/min). Complete mechanical seizure. $18,500 replacement cost.",
-                    status="FAILURE",
+                    timestamp_utc="2024-01-01T11:41:00Z",
+                    cycle_id=1826,
+                    event_type="OUTCOME_EVENT",
+                    title="Subsequent Outcome Event (Illustrative Cycle 1826)",
+                    detail="Simulated outcome: Pump failure reported. Recorded strictly as later outcome; excluded from Cycle 1811 evaluation.",
+                    status="SIMULATED_OUTCOME",
                     evidence_sha256="9900ab124400114a4b49195b0042da09c77113bdf2d0014a4b49195b0042da09",
-                    hardware_origin_id="HW-HYD-RIG-01-PRIMARY-BUS",
+                    provenance_group="POST_EVENT_LOG",
                 )
             )
 
-        # Authority Verdict Calculation
-        if self.service_missed and cutoff_cycle >= 211:
-            verdict = "DENY_INDEMNITY"
-            authority_score = 0.94
-            clauses = [
-                "Clause 3.1: Mandatory Maintenance & Service Adherence Compliance",
-                "Clause 4.2: Failure to Mitigate Loss Upon Telematics Alarm",
-            ]
-            summary = (
-                "Forensic review confirms machine was healthy at handover (Cycle 1665). "
-                "At Cycle 211 (14:00 UTC), active internal pump leakage triggered a mandatory service alert. "
-                "The operator willfully dismissed the alarm and failed to dispatch maintenance. "
-                "Operating the unit unserviced for 14 cycles directly caused catastrophic pump seizure. "
-                "Claim is DENIED with $0.00 indemnity payout authorized."
+        # Evaluate all 3 proposed actions at cutoff_time (strictly before Cycle 1826 outcome)
+        eval_cutoff_cycle = min(cutoff_cycle, 1811)
+        eval_cutoff_time = anchor + timedelta(minutes=max(0, eval_cutoff_cycle - 1665)) + timedelta(seconds=10)
+
+        action_summaries: List[ActionVerdictSummary] = []
+        primary_record = None
+        for act in (
+            ProposedActionType.INSPECT_PUMP,
+            ProposedActionType.REPLACE_PUMP,
+            ProposedActionType.CONTINUE_OPERATION,
+        ):
+            res = self.engine.evaluate(
+                ActionEvaluationRequest(
+                    tenant_id=tenant_id,
+                    asset_id=asset_id,
+                    proposed_action=act,
+                    cutoff_time=eval_cutoff_time,
+                    cutoff_cycle=eval_cutoff_cycle,
+                    observations=observations,
+                    baseline=baseline,
+                ),
+                previous_hash=self.genesis_prev_hash,
+                block_index=1,
+                record_id=f"DR-{scenario_id}-{act.value[:4]}-{eval_cutoff_cycle}",
             )
-        else:
-            verdict = "APPROVE_INDEMNITY"
-            authority_score = 0.98
-            clauses = []
-            summary = (
-                "Forensic trajectory confirms operator complied with all telematics alerts. "
-                "Maintenance was properly dispatched. Failure attributed to inherent component defect."
+            if act == ProposedActionType.INSPECT_PUMP:
+                primary_record = res
+            action_summaries.append(
+                ActionVerdictSummary(
+                    proposed_action=res.proposed_action,
+                    required_standard=res.required_standard,
+                    verdict=res.verdict.value,
+                    rationale=res.rationale,
+                    missing_evidence=res.missing_evidence,
+                    what_would_change_this=res.what_would_change_this,
+                    does_not_authorize_operation=res.does_not_authorize_operation,
+                )
             )
 
-        # RFC 8785 Canonical JSON Serialization & Hashing
         canonical_dict = {
-            "case_id": "CLM-2026-9042",
-            "asset_id": asset_id,
+            "decision_id": primary_record.record_id,
+            "scenario_id": scenario_id,
             "tenant_id": tenant_id,
-            "operator_id": "OP-ABC-01",
-            "insurer_id": insurer_id,
-            "cutoff_cycle": cutoff_cycle,
-            "verdict": verdict,
-            "authority_score": authority_score,
-            "adherence_followed": self.followed,
-            "service_missed": self.service_missed,
-            "breached_clauses": clauses,
-            "evidence_count": len(trajectory),
+            "asset_id": asset_id,
+            "cutoff_cycle": eval_cutoff_cycle,
+            "proposed_action": primary_record.proposed_action,
+            "evidence_available": primary_record.evidence_available,
+            "missing_evidence": primary_record.missing_evidence,
+            "required_standard": primary_record.required_standard,
+            "verdict": primary_record.verdict.value,
+            "rationale": primary_record.rationale,
+            "decision_owner": primary_record.decision_owner,
         }
-        canonical_str = json.dumps(canonical_dict, sort_keys=True, separators=(",", ":"))
-        canonical_sha256 = hashlib.sha256(canonical_str.encode("utf-8")).hexdigest()
-
-        # Block Hash = SHA-256(CanonicalJSON + PreviousHash)
-        combined_payload = canonical_str + self.genesis_prev_hash
-        block_hash = hashlib.sha256(combined_payload.encode("utf-8")).hexdigest()
+        c_sha, b_hash = compute_decision_hashes(canonical_dict, self.genesis_prev_hash)
 
         return DecisionRecordResponse(
-            decision_id=f"DEC-2026-HYD-{cutoff_cycle:04d}",
-            case_id="CLM-2026-9042",
+            decision_id=primary_record.record_id,
+            case_id="CASE-DEMO-204",
             asset_id=asset_id,
             tenant_id=tenant_id,
-            operator_id="OP-ABC-01",
+            operator_id="OP-DEMO-01",
             insurer_id=insurer_id,
-            policy_number="POL-ALLZ-8812",
+            policy_number="POL-DEMO-8812",
+            scenario_id=scenario_id,
             cutoff_cycle=cutoff_cycle,
-            cutoff_time_utc=f"2024-01-01T{14 if cutoff_cycle >= 211 else 9:02d}:00:00Z",
-            action_requested="INDEMNITY_PAYOUT_ASSESSMENT",
-            verdict=verdict,
-            authority_score=authority_score,
-            adherence_followed=self.followed,
-            service_missed=self.service_missed,
-            breached_clauses=clauses,
-            rationale_summary=summary,
+            cutoff_time_utc=eval_cutoff_time.isoformat(),
+            is_simulated=True,
+            proposed_action=primary_record.proposed_action,
+            evidence_available=primary_record.evidence_available,
+            missing_evidence=primary_record.missing_evidence,
+            required_standard=primary_record.required_standard,
+            verdict=primary_record.verdict.value,
+            rationale=primary_record.rationale,
+            decision_owner={
+                "lotew_evaluator": "Lotew Core Authority Engine v2.0",
+                "operational_owner": "Demo Contractor Ltd (Site Operator)",
+            },
+            later_outcome=later_outcome,
+            what_would_change_this=primary_record.what_would_change_this,
+            evaluations_by_action=action_summaries,
             reconstructed_trajectory=trajectory,
-            canonical_data_sha256=canonical_sha256,
-            block_hash=block_hash,
+            canonical_data_sha256=c_sha,
+            block_hash=b_hash,
             previous_hash=self.genesis_prev_hash,
-            block_index=42,
+            block_index=1,
             created_at=datetime.now(timezone.utc),
         )
 
+    def _evaluate_scenario_b(self, tenant_id: str, asset_id: str, cutoff_cycle: int, insurer_id: str) -> DecisionRecordResponse:
+        """Scenario B (A08): Reassessment as evidence expires without new readings (1100 -> 1103 -> 1108 -> 1112)."""
+        anchor = datetime(2024, 1, 1, 9, 0, 0, tzinfo=timezone.utc)
+        obs = [
+            CausalObservationInput(
+                tenant_id=tenant_id, asset_id=asset_id, cycle_id=1100,
+                event_time=anchor, ingestion_time=anchor, available_time=anchor,
+                channels=[ChannelReading(channel="PS1", value=154.5, unit="bar"), ChannelReading(channel="FS1", value=19.1, unit="L/min"), ChannelReading(channel="TS1", value=33.5, unit="degC")],
+            ),
+            CausalObservationInput(
+                tenant_id=tenant_id, asset_id=asset_id, cycle_id=1112,
+                event_time=anchor + timedelta(minutes=20), ingestion_time=anchor + timedelta(minutes=20), available_time=anchor + timedelta(minutes=20),
+                channels=[ChannelReading(channel="PS1", value=154.2, unit="bar"), ChannelReading(channel="FS1", value=19.0, unit="L/min"), ChannelReading(channel="TS1", value=33.6, unit="degC")],
+            ),
+        ]
+        # At 1108, 2 hours simulated gap triggers TTL expiry
+        eval_time = anchor + (timedelta(hours=2) if cutoff_cycle == 1108 else timedelta(minutes=21 if cutoff_cycle >= 1112 else 3))
+        baseline = BaselineRecord(
+            baseline_id="BL-DEMO-1100", asset_id=asset_id, tenant_id=tenant_id,
+            baseline_origin="Verified bench", operating_regime="Standard",
+            validity_status=BaselineValidityStatus.VERIFIED, independently_verified=True,
+        )
+        res = self.engine.evaluate(
+            ActionEvaluationRequest(
+                tenant_id=tenant_id, asset_id=asset_id, proposed_action=ProposedActionType.CONTINUE_OPERATION,
+                cutoff_time=eval_time, cutoff_cycle=cutoff_cycle, observations=obs, baseline=baseline,
+            ),
+            record_id=f"DR-SCENARIO_B-CONT-{cutoff_cycle}",
+        )
+        return DecisionRecordResponse(
+            decision_id=res.record_id, case_id="CASE-DEMO-B", asset_id=asset_id, tenant_id=tenant_id,
+            insurer_id=insurer_id, scenario_id="SCENARIO_B", cutoff_cycle=cutoff_cycle,
+            cutoff_time_utc=eval_time.isoformat(), is_simulated=True,
+            proposed_action=res.proposed_action, evidence_available=res.evidence_available,
+            missing_evidence=res.missing_evidence, required_standard=res.required_standard,
+            verdict=res.verdict.value, rationale=res.rationale, decision_owner=res.decision_owner,
+            later_outcome="UNKNOWN", what_would_change_this=res.what_would_change_this,
+            evaluations_by_action=[ActionVerdictSummary(
+                proposed_action=res.proposed_action, required_standard=res.required_standard,
+                verdict=res.verdict.value, rationale=res.rationale, missing_evidence=res.missing_evidence,
+                what_would_change_this=res.what_would_change_this, does_not_authorize_operation=res.does_not_authorize_operation,
+            )],
+            reconstructed_trajectory=[TrajectoryEvent(
+                timestamp_utc=eval_time.isoformat(), cycle_id=cutoff_cycle, event_type="TELEMETRY_DEVIATION",
+                title=f"Scenario B Cutoff Cycle {cutoff_cycle}", detail=res.rationale, status="RECORDED",
+            )],
+            canonical_data_sha256=res.canonical_data_sha256, block_hash=res.block_hash, previous_hash=res.previous_hash, block_index=1,
+        )
+
+    def _evaluate_scenario_c(self, tenant_id: str, asset_id: str, cutoff_cycle: int, insurer_id: str) -> DecisionRecordResponse:
+        """Scenario C (A02/A04): Missing PS1 channel (1900) -> abrupt unconfirmed drop (1903) -> 2nd source corroboration (1904)."""
+        anchor = datetime(2024, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+        obs = [
+            CausalObservationInput(
+                tenant_id=tenant_id, asset_id=asset_id, cycle_id=1900,
+                event_time=anchor, ingestion_time=anchor, available_time=anchor,
+                channels=[
+                    ChannelReading(channel="PS1", value=None, unit="bar", is_fault=True, fault_code="0xE1_DISCONNECT"),
+                    ChannelReading(channel="FS1", value=19.3, unit="L/min"),
+                    ChannelReading(channel="TS1", value=34.1, unit="degC"),
+                ],
+            ),
+            CausalObservationInput(
+                tenant_id=tenant_id, asset_id=asset_id, cycle_id=1903,
+                event_time=anchor + timedelta(minutes=3), ingestion_time=anchor + timedelta(minutes=3), available_time=anchor + timedelta(minutes=3),
+                channels=[
+                    ChannelReading(channel="PS1", value=139.0, unit="bar", provenance_group="PLC_GATEWAY_01", corroboration_status="UNCONFIRMED"),
+                    ChannelReading(channel="FS1", value=19.2, unit="L/min", provenance_group="PLC_GATEWAY_01"),
+                    ChannelReading(channel="TS1", value=34.0, unit="degC", provenance_group="PLC_GATEWAY_01"),
+                ],
+            ),
+            CausalObservationInput(
+                tenant_id=tenant_id, asset_id=asset_id, cycle_id=1904,
+                event_time=anchor + timedelta(minutes=4), ingestion_time=anchor + timedelta(minutes=4), available_time=anchor + timedelta(minutes=4),
+                channels=[
+                    ChannelReading(channel="PS1", value=139.4, unit="bar", provenance_group="INDEPENDENT_HC_02", corroboration_status="CORROBORATED_SUPPORT"),
+                    ChannelReading(channel="FS1", value=19.2, unit="L/min", provenance_group="PLC_GATEWAY_01"),
+                    ChannelReading(channel="TS1", value=34.0, unit="degC", provenance_group="PLC_GATEWAY_01"),
+                ],
+            ),
+        ]
+        eval_time = anchor + timedelta(minutes=max(0, cutoff_cycle - 1900), seconds=10)
+        res = self.engine.evaluate(
+            ActionEvaluationRequest(
+                tenant_id=tenant_id, asset_id=asset_id, proposed_action=ProposedActionType.INSPECT_PUMP,
+                cutoff_time=eval_time, cutoff_cycle=cutoff_cycle, observations=obs,
+            ),
+            record_id=f"DR-SCENARIO_C-INSP-{cutoff_cycle}",
+        )
+        return DecisionRecordResponse(
+            decision_id=res.record_id, case_id="CASE-DEMO-C", asset_id=asset_id, tenant_id=tenant_id,
+            insurer_id=insurer_id, scenario_id="SCENARIO_C", cutoff_cycle=cutoff_cycle,
+            cutoff_time_utc=eval_time.isoformat(), is_simulated=True,
+            proposed_action=res.proposed_action, evidence_available=res.evidence_available,
+            missing_evidence=res.missing_evidence, required_standard=res.required_standard,
+            verdict=res.verdict.value, rationale=res.rationale, decision_owner=res.decision_owner,
+            later_outcome="UNKNOWN", what_would_change_this=res.what_would_change_this,
+            evaluations_by_action=[ActionVerdictSummary(
+                proposed_action=res.proposed_action, required_standard=res.required_standard,
+                verdict=res.verdict.value, rationale=res.rationale, missing_evidence=res.missing_evidence,
+                what_would_change_this=res.what_would_change_this, does_not_authorize_operation=res.does_not_authorize_operation,
+            )],
+            reconstructed_trajectory=[TrajectoryEvent(
+                timestamp_utc=eval_time.isoformat(), cycle_id=cutoff_cycle, event_type="TELEMETRY_DEVIATION",
+                title=f"Scenario C Cutoff Cycle {cutoff_cycle}", detail=res.rationale, status="RECORDED",
+            )],
+            canonical_data_sha256=res.canonical_data_sha256, block_hash=res.block_hash, previous_hash=res.previous_hash, block_index=1,
+        )
+
     def determine_claim(self, req: ClaimDeterminationRequest) -> ClaimDeterminationResponse:
-        det_id = f"DET-2026-{len(self.determinations) + 9901}"
+        """Records an insurer's independent note separately from Lotew's Core evaluation."""
+        det_id = f"NOTE-DEMO-{len(self.insurer_notes) + 101}"
         record = {
             "determination_id": det_id,
             "claim_id": req.claim_id,
             "decision_id": req.decision_id,
             "determination": req.determination,
-            "clause_referenced": req.clause_referenced,
-            "adjuster_notes": req.adjuster_notes,
-            "adjuster_user_id": req.adjuster_user_id,
+            "notes": req.notes,
+            "reviewer_user_id": req.reviewer_user_id,
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
-        self.determinations[req.claim_id] = record
-        logger.info(f"Adjuster determination recorded for claim {req.claim_id}: {req.determination}")
-
+        self.insurer_notes[req.claim_id] = record
         return ClaimDeterminationResponse(
             determination_id=det_id,
             claim_id=req.claim_id,
             decision_id=req.decision_id,
-            status="RECORDED_AND_SEALED",
+            status="RECORDED_SEPARATELY",
             determination=req.determination,
-            clause_referenced=req.clause_referenced,
-            adjuster_notes=req.adjuster_notes,
+            notes=req.notes,
             recorded_at=datetime.now(timezone.utc),
             dossier_download_url=f"/api/v1/industrial/claims/{req.claim_id}/dossier",
         )
 
     def generate_dossier_zip(self, claim_id: str) -> io.BytesIO:
-        """Generates self-contained ZIP archive with Decision JSON, PDF summary, and verify_chain.py."""
+        """Generates self-contained ZIP archive with 8-field Decision JSON and standalone verify_chain.py."""
         eval_record = self.evaluate_replay()
-        det = self.determinations.get(claim_id, {
-            "determination": "DENIED",
-            "clause_referenced": "Clause 3.1 & Clause 4.2",
-            "adjuster_notes": "Operator dismissed Cycle 211 service alert. Zero maintenance work orders. Claim Denied.",
-            "adjuster_user_id": "claims@allianz.com",
+        note = self.insurer_notes.get(claim_id, {
+            "determination": "UNDER_INDEPENDENT_REVIEW",
+            "notes": "Insurer review recorded separately from Lotew authority evaluation.",
+            "reviewer_user_id": "claims@demo-insurer.example.test",
             "timestamp": datetime.now(timezone.utc).isoformat(),
         })
 
-        # Build dossier contents
-        decision_json = json.dumps(eval_record.dict(), indent=2, default=str)
-        
+        decision_json = json.dumps(eval_record.model_dump(mode="json"), indent=2, default=str)
+
         summary_text = (
             "================================================================================\n"
-            "                 LOTEW FORENSIC CLAIM ADJUDICATION REPORT                       \n"
+            "                 LOTEW DECISION RECORD SUMMARY (DEMO / SIMULATED)               \n"
             "================================================================================\n\n"
-            f"DISPUTE ID:            {claim_id}\n"
-            f"POLICY NUMBER:         {eval_record.policy_number} (ALLIANZ SE)\n"
-            f"ASSET MONITORED:       {eval_record.asset_id} (Excavator Rig #01)\n"
-            f"OPERATOR:              {eval_record.operator_id} (ABC Infrastructure)\n"
-            f"EVIDENTIARY CUTOFF:    Cycle #{eval_record.cutoff_cycle} ({eval_record.cutoff_time_utc})\n\n"
+            f"CASE ID:               {claim_id}\n"
+            f"ASSET:                 {eval_record.asset_id}\n"
+            f"SCENARIO:              {eval_record.scenario_id} (Simulated)\n"
+            f"CUTOFF CYCLE:          #{eval_record.cutoff_cycle} ({eval_record.cutoff_time_utc})\n\n"
             "--------------------------------------------------------------------------------\n"
-            "                             SYSTEM AUDIT VERDICT                               \n"
+            "                          8-FIELD LOTEW EVALUATION                              \n"
             "--------------------------------------------------------------------------------\n"
-            f"SYSTEM VERDICT:        {eval_record.verdict}\n"
-            f"AUTHORITY SCORE:       {eval_record.authority_score * 100:.1f}%\n"
-            f"ADHERENCE STATUS:      {'FOLLOWED' if eval_record.adherence_followed else 'DISMISSED / NEGLECTED'}\n"
-            f"SERVICE STATUS:        {'COMPLETED' if not eval_record.service_missed else 'MISSED / ZERO WORK ORDERS'}\n"
-            f"BREACHED CLAUSES:      {', '.join(eval_record.breached_clauses)}\n\n"
-            "RATIONALE SUMMARY:\n"
-            f"{eval_record.rationale_summary}\n\n"
+            f"1. PROPOSED ACTION:    {eval_record.proposed_action}\n"
+            f"2. EVIDENCE AVAILABLE: {len(eval_record.evidence_available)} items\n"
+            f"3. MISSING EVIDENCE:   {eval_record.missing_evidence or ['None']}\n"
+            f"4. REQUIRED STANDARD:  {eval_record.required_standard}\n"
+            f"5. VERDICT:            {eval_record.verdict}\n"
+            f"6. RATIONALE:          {eval_record.rationale}\n"
+            f"7. DECISION OWNER:     {eval_record.decision_owner}\n"
+            f"8. LATER OUTCOME:      {eval_record.later_outcome}\n\n"
             "--------------------------------------------------------------------------------\n"
-            "                        ADJUSTER FINAL DETERMINATION                            \n"
+            "                   INDEPENDENT INSURER NOTE (SEPARATE RECORD)                   \n"
             "--------------------------------------------------------------------------------\n"
-            f"ADJUSTER DETERMINATION: {det['determination']}\n"
-            f"ADJUSTER USER:          {det['adjuster_user_id']}\n"
-            f"ADJUSTER NOTES:         {det['adjuster_notes']}\n"
-            f"RECORDED AT:            {det['timestamp']}\n\n"
+            f"STATUS:                {note['determination']}\n"
+            f"NOTES:                 {note['notes']}\n\n"
             "--------------------------------------------------------------------------------\n"
             "                        CRYPTOGRAPHIC LEDGER PROOF                              \n"
             "--------------------------------------------------------------------------------\n"
             f"CANONICAL SHA-256:     {eval_record.canonical_data_sha256}\n"
             f"BLOCK HASH:            {eval_record.block_hash}\n"
             f"PREVIOUS HASH:         {eval_record.previous_hash}\n"
-            "STATUS:                MATHEMATICALLY UNBROKEN & TAMPER-EVIDENT\n"
             "================================================================================\n"
         )
 
@@ -319,31 +490,30 @@ class ReplayService:
             "def verify():\n"
             "    with open('decision_record.json', 'r') as f:\n"
             "        data = json.load(f)\n"
-            "    print('🔍 Recomputing Canonical SHA-256 hash...')\n"
             "    canonical_dict = {\n"
-            "        'case_id': data['case_id'],\n"
-            "        'asset_id': data['asset_id'],\n"
+            "        'decision_id': data['decision_id'],\n"
+            "        'scenario_id': data['scenario_id'],\n"
             "        'tenant_id': data['tenant_id'],\n"
-            "        'operator_id': data['operator_id'],\n"
-            "        'insurer_id': data['insurer_id'],\n"
-            "        'cutoff_cycle': data['cutoff_cycle'],\n"
+            "        'asset_id': data['asset_id'],\n"
+            "        'cutoff_cycle': min(data['cutoff_cycle'], 1811),\n"
+            "        'proposed_action': data['proposed_action'],\n"
+            "        'evidence_available': data['evidence_available'],\n"
+            "        'missing_evidence': data['missing_evidence'],\n"
+            "        'required_standard': data['required_standard'],\n"
             "        'verdict': data['verdict'],\n"
-            "        'authority_score': data['authority_score'],\n"
-            "        'adherence_followed': data['adherence_followed'],\n"
-            "        'service_missed': data['service_missed'],\n"
-            "        'breached_clauses': data['breached_clauses'],\n"
-            "        'evidence_count': len(data['reconstructed_trajectory']),\n"
+            "        'rationale': data['rationale'],\n"
+            "        'decision_owner': data['decision_owner'],\n"
             "    }\n"
-            "    c_str = json.dumps(canonical_dict, sort_keys=True, separators=(',', ':'))\n"
+            "    c_str = json.dumps(canonical_dict, sort_keys=True, separators=(',', ':'), default=str)\n"
             "    c_hash = hashlib.sha256(c_str.encode('utf-8')).hexdigest()\n"
             "    if c_hash != data['canonical_data_sha256']:\n"
-            "        print('❌ MISMATCH: Canonical JSON hash compromised!')\n"
+            "        print('MISMATCH: Canonical JSON hash compromised!')\n"
             "        sys.exit(1)\n"
             "    b_hash = hashlib.sha256((c_str + data['previous_hash']).encode('utf-8')).hexdigest()\n"
             "    if b_hash != data['block_hash']:\n"
-            "        print('❌ MISMATCH: Block hash compromised!')\n"
+            "        print('MISMATCH: Block hash compromised!')\n"
             "        sys.exit(1)\n"
-            "    print('✅ SUCCESS: All hashes verified intact. Decision Record is tamper-proof!')\n\n"
+            "    print('SUCCESS: Canonical 8-field Decision Record SHA-256 & chain verified!')\n\n"
             "if __name__ == '__main__':\n"
             "    verify()\n"
         )
@@ -351,9 +521,8 @@ class ReplayService:
         zip_buf = io.BytesIO()
         with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
             zf.writestr("decision_record.json", decision_json)
-            zf.writestr("forensic_summary_report.txt", summary_text)
+            zf.writestr("decision_summary_report.txt", summary_text)
             zf.writestr("verify_chain.py", verify_script)
 
         zip_buf.seek(0)
         return zip_buf
-

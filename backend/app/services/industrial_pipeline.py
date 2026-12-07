@@ -1,0 +1,406 @@
+"""
+Complete 8-Stage Industrial Pipeline (Fusion Quality Gate -> Cleanup -> Backbone -> Industrial SPIN -> Authority).
+Implements LOTEW INDUSTRIAL.docx architecture aligned with Marcelo Neves's realignment rules (A01-A10):
+- Quality Gate bifurcated routing (Gateway drop vs rejected_artifacts) + channel-level preservation + conflicting duplicate detection
+- Cleanup audit + raw_transition_evidence survival
+- Append-only BackboneEvent linked list + TransitionRecord + BaselineVersion (stability != verified health)
+- Industrial SPIN (Integrity, TransitionPlausibility, TemporalConsistency, CrossSourceConsistency with provenance_group)
+- Descriptive MeasuredStateComposer -> feeds AuthorityEngine (never overrides ActionStandard)
+"""
+
+from datetime import datetime, timezone
+import hashlib
+import json
+import math
+from typing import Any, Dict, List, Optional, Tuple
+from uuid import uuid4
+
+from pydantic import BaseModel, Field
+
+from ..models.authority import (
+    ActionEvaluationRequest,
+    BaselineRecord,
+    BaselineValidityStatus,
+    CausalObservationInput,
+    ChannelReading,
+    DecisionRecord8Field,
+    LaterOutcomeEvent,
+    ProposedActionType,
+)
+from .authority_engine import AuthorityEngine, evaluate_baseline_validity
+
+PLC_FAULT_CODES = {-999.0, 9999.0, -32768.0}
+
+
+class QualityGateResult(BaseModel):
+    status: str  # ACCEPTED | PARTIAL_CHANNEL_FAULT | REJECTED_CORRUPT | DUPLICATE_IDEMPOTENT | CONFLICTING_DUPLICATE | GATEWAY_DROP_400 | GATEWAY_DROP_422
+    http_status: int
+    db_table: Optional[str]  # accepted_artifacts | rejected_artifacts | None (Gateway drop)
+    usable_channels: List[ChannelReading] = Field(default_factory=list)
+    fault_channels: List[str] = Field(default_factory=list)
+    reason: str
+    payload_sha256: str
+
+
+class CleanupAuditRecord(BaseModel):
+    audit_id: str = Field(default_factory=lambda: f"CLN-{uuid4().hex[:8].upper()}")
+    cycle_id: int
+    clamped_channels: List[str] = Field(default_factory=list)
+    raw_transition_preserved: bool = True
+    raw_deltas: Dict[str, float] = Field(default_factory=dict)
+
+
+class BackboneEventRecord(BaseModel):
+    event_id: str
+    prev_event_id: Optional[str] = None
+    tenant_id: str
+    asset_id: str
+    cycle_id: int
+    event_time: datetime
+    available_time: datetime
+    measurements: Dict[str, float]
+
+
+class TransitionRecordModel(BaseModel):
+    transition_id: str = Field(default_factory=lambda: f"TRN-{uuid4().hex[:8].upper()}")
+    from_cycle: Optional[int]
+    to_cycle: int
+    delta_vs_previous: Dict[str, float]
+    slew_rate_per_sec: Dict[str, float]
+
+
+class SpinEvaluatorOutput(BaseModel):
+    evaluator: str
+    status: str  # PASS | WARN | FAIL
+    reason: str
+
+
+class IndustrialSpinResult(BaseModel):
+    measured_state: str  # STABLE | STRAIN_LIKE | VOLATILE | INCONSISTENT | INSUFFICIENT_EVIDENCE
+    state_confidence: float  # Descriptive only; cannot override ActionStandard
+    independent_sources_count: int
+    evaluator_outputs: List[SpinEvaluatorOutput]
+
+
+class EndToEndPipelineResponse(BaseModel):
+    quality_gate: QualityGateResult
+    cleanup_audit: Optional[CleanupAuditRecord] = None
+    backbone_event: Optional[BackboneEventRecord] = None
+    transition_record: Optional[TransitionRecordModel] = None
+    baseline: BaselineRecord
+    spin_result: Optional[IndustrialSpinResult] = None
+    decision_record: DecisionRecord8Field
+
+
+class IndustrialPipelineService:
+    """In-memory / deterministic 8-stage pipeline orchestrator for end-to-end verification and API execution."""
+
+    def __init__(self):
+        self.authority_engine = AuthorityEngine()
+        self.accepted_artifacts: Dict[str, QualityGateResult] = {}
+        self.rejected_artifacts: List[Dict[str, Any]] = []
+        self.backbone_events: List[BackboneEventRecord] = []
+        self.isolated_outcomes: Dict[str, List[LaterOutcomeEvent]] = {}
+        self.sealed_records: Dict[str, DecisionRecord8Field] = {}
+
+    def _payload_hash(self, tenant_id: str, asset_id: str, cycle_id: int, channels: List[ChannelReading]) -> str:
+        raw = json.dumps(
+            {
+                "tenant_id": tenant_id,
+                "asset_id": asset_id,
+                "cycle_id": cycle_id,
+                "channels": [c.model_dump(mode="json") for c in channels],
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    def run_quality_gate(
+        self,
+        tenant_id: str,
+        asset_id: str,
+        cycle_id: int,
+        event_time: datetime,
+        channels: List[ChannelReading],
+        last_event_time: Optional[datetime] = None,
+    ) -> QualityGateResult:
+        """
+        Stage 1 Quality Gate:
+        - Missing tenant/asset -> 400 Gateway Drop (no DB write)
+        - Non-monotonic timestamp -> 422 Gateway Drop (no DB write)
+        - Duplicate identical -> idempotent; conflicting duplicate -> flagged (409)
+        - PLC fault codes (-999.0, NaN, Inf) -> logged to rejected_artifacts, while preserving usable channels (A02)
+        """
+        p_hash = self._payload_hash(tenant_id, asset_id, cycle_id, channels)
+        if not tenant_id or not asset_id:
+            return QualityGateResult(
+                status="GATEWAY_DROP_400",
+                http_status=400,
+                db_table=None,
+                reason="Missing tenant_id or asset_id; dropped at gateway.",
+                payload_sha256=p_hash,
+            )
+
+        if last_event_time is not None and event_time < last_event_time:
+            return QualityGateResult(
+                status="GATEWAY_DROP_422",
+                http_status=422,
+                db_table=None,
+                reason="Non-monotonic event_time; dropped at gateway without writing to rejected_artifacts.",
+                payload_sha256=p_hash,
+            )
+
+        dedup_key = f"{tenant_id}:{asset_id}:{cycle_id}"
+        if dedup_key in self.accepted_artifacts:
+            prev = self.accepted_artifacts[dedup_key]
+            if prev.payload_sha256 == p_hash:
+                return QualityGateResult(
+                    status="DUPLICATE_IDEMPOTENT",
+                    http_status=200,
+                    db_table="accepted_artifacts",
+                    usable_channels=prev.usable_channels,
+                    fault_channels=prev.fault_channels,
+                    reason="Identical retry detected; idempotent cache hit.",
+                    payload_sha256=p_hash,
+                )
+            return QualityGateResult(
+                status="CONFLICTING_DUPLICATE",
+                http_status=409,
+                db_table="rejected_artifacts",
+                reason="Conflicting payload received for already-processed cycle_id; flagged.",
+                payload_sha256=p_hash,
+            )
+
+        usable: List[ChannelReading] = []
+        faults: List[str] = []
+        for ch in channels:
+            val = ch.value
+            is_bad = (
+                ch.is_fault
+                or val is None
+                or (isinstance(val, float) and (math.isnan(val) or math.isinf(val)))
+                or val in PLC_FAULT_CODES
+            )
+            if is_bad:
+                fault_code = ch.fault_code or (str(val) if val is not None else "NULL")
+                faults.append(f"{ch.channel}({fault_code})")
+                usable.append(ch.model_copy(update={"is_fault": True, "value": None, "fault_code": fault_code}))
+            else:
+                usable.append(ch)
+
+        if faults:
+            self.rejected_artifacts.append({
+                "tenant_id": tenant_id,
+                "asset_id": asset_id,
+                "cycle_id": cycle_id,
+                "fault_channels": faults,
+                "payload_sha256": p_hash,
+            })
+
+        non_fault_count = sum(1 for c in usable if not c.is_fault)
+        if non_fault_count == 0:
+            return QualityGateResult(
+                status="REJECTED_CORRUPT",
+                http_status=422,
+                db_table="rejected_artifacts",
+                usable_channels=usable,
+                fault_channels=faults,
+                reason="All channels corrupted; stored in rejected_artifacts.",
+                payload_sha256=p_hash,
+            )
+
+        status = "PARTIAL_CHANNEL_FAULT" if faults else "ACCEPTED"
+        res = QualityGateResult(
+            status=status,
+            http_status=200,
+            db_table="accepted_artifacts",
+            usable_channels=usable,
+            fault_channels=faults,
+            reason="Accepted with partial channel fault preservation." if faults else "All channels passed quality gate.",
+            payload_sha256=p_hash,
+        )
+        self.accepted_artifacts[dedup_key] = res
+        return res
+
+    def run_spin(
+        self,
+        usable_channels: List[ChannelReading],
+        fault_channels: List[str],
+        transition: Optional[TransitionRecordModel],
+    ) -> IndustrialSpinResult:
+        """Stage 4: Industrial SPIN 4 Evaluators + Descriptive MeasuredStateComposer."""
+        vals = {c.channel: c.value for c in usable_channels if not c.is_fault and c.value is not None}
+        groups = {c.provenance_group for c in usable_channels if not c.is_fault and c.value is not None}
+
+        # 1. Integrity
+        integrity = SpinEvaluatorOutput(
+            evaluator="IntegrityEvaluator",
+            status="WARN" if fault_channels else "PASS",
+            reason=f"Fault channels excluded: {fault_channels}" if fault_channels else "All channels clean.",
+        )
+
+        # 2. Transition plausibility (A04: preserve abrupt plausible drops, flag extreme implausible jumps)
+        ps1_delta = transition.delta_vs_previous.get("PS1", 0.0) if transition else 0.0
+        if abs(ps1_delta) > 120.0:
+            trans_eval = SpinEvaluatorOutput(
+                evaluator="TransitionPlausibilityEvaluator",
+                status="FAIL",
+                reason=f"Implausible jump PS1 delta={ps1_delta:.1f} bar.",
+            )
+        elif abs(ps1_delta) >= 10.0:
+            trans_eval = SpinEvaluatorOutput(
+                evaluator="TransitionPlausibilityEvaluator",
+                status="WARN",
+                reason=f"Abrupt but physically possible drop (PS1 delta={ps1_delta:.1f} bar); uncertainty preserved.",
+            )
+        else:
+            trans_eval = SpinEvaluatorOutput(
+                evaluator="TransitionPlausibilityEvaluator",
+                status="PASS",
+                reason="Transition within expected physical slew rate.",
+            )
+
+        # 3. Temporal consistency
+        temp_eval = SpinEvaluatorOutput(
+            evaluator="TemporalConsistencyEvaluator",
+            status="WARN" if abs(ps1_delta) >= 5.0 else "PASS",
+            reason="Trajectory shift observed." if abs(ps1_delta) >= 5.0 else "Trajectory stable.",
+        )
+
+        # 4. Cross-source consistency (A05: provenance_group aware)
+        ps1_v = vals.get("PS1")
+        fs1_v = vals.get("FS1")
+        if ps1_v is not None and fs1_v is not None and ps1_v < 150.0 and fs1_v >= 19.0:
+            cross_eval = SpinEvaluatorOutput(
+                evaluator="CrossSourceConsistencyEvaluator",
+                status="WARN",
+                reason="PS1 dropped while FS1 remained flat; contradiction preserved.",
+            )
+        elif len(groups) < 2:
+            cross_eval = SpinEvaluatorOutput(
+                evaluator="CrossSourceConsistencyEvaluator",
+                status="WARN",
+                reason=f"Only {len(groups)} provenance group(s); corroboration not independent.",
+            )
+        else:
+            cross_eval = SpinEvaluatorOutput(
+                evaluator="CrossSourceConsistencyEvaluator",
+                status="PASS",
+                reason=f"Independent corroboration across {len(groups)} provenance groups.",
+            )
+
+        # Composer (descriptive only)
+        if not vals:
+            state, conf = "INSUFFICIENT_EVIDENCE", 0.15
+        elif trans_eval.status == "FAIL":
+            state, conf = "INCONSISTENT", 0.30
+        elif ps1_v is not None and ps1_v < 150.0:
+            state, conf = ("STRAIN_LIKE", 0.91 if len(groups) >= 2 else 0.72)
+        else:
+            state, conf = "STABLE", 0.88
+
+        return IndustrialSpinResult(
+            measured_state=state,
+            state_confidence=conf,
+            independent_sources_count=len(groups),
+            evaluator_outputs=[integrity, trans_eval, temp_eval, cross_eval],
+        )
+
+    def execute_end_to_end(
+        self,
+        obs: CausalObservationInput,
+        proposed_action: ProposedActionType,
+        baseline: Optional[BaselineRecord] = None,
+        cutoff_time: Optional[datetime] = None,
+        history_observations: Optional[List[CausalObservationInput]] = None,
+    ) -> EndToEndPipelineResponse:
+        """Runs all 8 stages end-to-end and returns full traceable audit output."""
+        prev_event = self.backbone_events[-1] if self.backbone_events else None
+        qg = self.run_quality_gate(
+            tenant_id=obs.tenant_id,
+            asset_id=obs.asset_id,
+            cycle_id=obs.cycle_id,
+            event_time=obs.event_time,
+            channels=obs.channels,
+            last_event_time=prev_event.event_time if prev_event else None,
+        )
+
+        # Compute deltas against previous BackboneEvent (guard division by zero)
+        curr_vals = {c.channel: c.value for c in qg.usable_channels if not c.is_fault and c.value is not None}
+        deltas: Dict[str, float] = {}
+        slews: Dict[str, float] = {}
+        if prev_event:
+            dt_sec = max((obs.event_time - prev_event.event_time).total_seconds(), 1.0)
+            for k, v in curr_vals.items():
+                if k in prev_event.measurements:
+                    d = round(v - prev_event.measurements[k], 4)
+                    deltas[k] = d
+                    slews[k] = round(d / dt_sec, 6)
+
+        cleanup = CleanupAuditRecord(
+            cycle_id=obs.cycle_id,
+            clamped_channels=[],
+            raw_transition_preserved=True,
+            raw_deltas=deltas,
+        )
+
+        bb_event = None
+        transition = None
+        if qg.http_status in (200,) and curr_vals:
+            bb_event = BackboneEventRecord(
+                event_id=f"BB-{obs.asset_id}-{obs.cycle_id}",
+                prev_event_id=prev_event.event_id if prev_event else None,
+                tenant_id=obs.tenant_id,
+                asset_id=obs.asset_id,
+                cycle_id=obs.cycle_id,
+                event_time=obs.event_time,
+                available_time=obs.available_time,
+                measurements=curr_vals,
+            )
+            self.backbone_events.append(bb_event)
+            transition = TransitionRecordModel(
+                from_cycle=prev_event.cycle_id if prev_event else None,
+                to_cycle=obs.cycle_id,
+                delta_vs_previous=deltas,
+                slew_rate_per_sec=slews,
+            )
+
+        checked_baseline = evaluate_baseline_validity(baseline)
+        spin_res = self.run_spin(qg.usable_channels, qg.fault_channels, transition)
+
+        cleaned_obs = obs.model_copy(update={"channels": qg.usable_channels})
+        all_obs = list(history_observations or []) + [cleaned_obs]
+        decision = self.authority_engine.evaluate(
+            ActionEvaluationRequest(
+                tenant_id=obs.tenant_id,
+                asset_id=obs.asset_id,
+                proposed_action=proposed_action,
+                cutoff_time=cutoff_time or obs.available_time,
+                cutoff_cycle=obs.cycle_id,
+                observations=all_obs,
+                baseline=checked_baseline,
+                state_confidence=spin_res.state_confidence,
+            )
+        )
+        self.sealed_records[decision.record_id] = decision
+        return EndToEndPipelineResponse(
+            quality_gate=qg,
+            cleanup_audit=cleanup,
+            backbone_event=bb_event,
+            transition_record=transition,
+            baseline=checked_baseline,
+            spin_result=spin_res,
+            decision_record=decision,
+        )
+
+    def append_later_outcome(self, record_id: str, event: LaterOutcomeEvent) -> DecisionRecord8Field:
+        """Appends execution/outcome as linked event without altering the sealed canonical SHA-256 digest."""
+        if record_id not in self.sealed_records:
+            raise KeyError(f"Record {record_id} not found")
+        rec = self.sealed_records[record_id]
+        self.isolated_outcomes.setdefault(record_id, []).append(event)
+        rec.linked_events.append(event)
+        rec.later_outcome = f"{event.event_type}: {event.detail}"
+        return rec
+
