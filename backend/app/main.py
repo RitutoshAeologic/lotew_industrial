@@ -11,6 +11,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .api.v1.evidence import router as evidence_router
@@ -90,11 +91,26 @@ async def health_check():
     )
 
 
-# ── Static Flutter Web Serving (Unified Single-Origin Deployment) ──────────────
-frontend_dist = Path(__file__).resolve().parent.parent.parent / "frontend" / "build" / "web"
+# ── Static Frontend Serving (React Vite dist preferred, Flutter fallback + SPA routing) ──
+_frontend_root = Path(__file__).resolve().parent.parent.parent / "frontend"
+_react_dist = _frontend_root / "dist"
+_flutter_dist = _frontend_root / "build" / "web"
+frontend_dist = _react_dist if (_react_dist.exists() and (_react_dist / "index.html").exists()) else _flutter_dist
+
 if frontend_dist.exists() and (frontend_dist / "index.html").exists():
-    app.mount("/", StaticFiles(directory=str(frontend_dist), html=True), name="frontend")
-    logger.info(f"   • Flutter Web Distribution mounted at root: {frontend_dist}")
+    app.mount("/assets", StaticFiles(directory=str(frontend_dist / "assets")), name="frontend_assets") if (frontend_dist / "assets").exists() else None
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def spa_fallback(full_path: str):
+        if full_path.startswith("api/") or full_path == "health":
+            from fastapi import HTTPException
+            raise HTTPException(status_code=404, detail="Not found")
+        candidate = frontend_dist / full_path
+        if full_path and candidate.is_file():
+            return FileResponse(str(candidate))
+        return FileResponse(str(frontend_dist / "index.html"))
+
+    logger.info(f"   • Frontend Distribution mounted with SPA fallback: {frontend_dist}")
 
 
 if __name__ == "__main__":

@@ -381,3 +381,114 @@ This updates `linked_events` and `later_outcome` **without changing `canonical_d
 }
 ```
 
+---
+
+## 6. Workspace Endpoint Contracts, Operator Flows, Verify Modes & Vite Setup
+
+### 6.1 Exact TypeScript Contracts for All 11 `workspace.py` Endpoints + `upload-rig-zip`
+
+```ts
+// 1. GET /api/v1/industrial/admin/overview
+export interface AdminOverviewResponse {
+  tenants_count: number;
+  assets_count: number;
+  users_count: number;
+  sealed_records_count: number;
+  is_simulated_demo: boolean;
+}
+
+// 2. GET & POST /api/v1/industrial/tenants
+export interface TenantItem { id: string; name: string; industry: string; access: string; }
+export interface TenantCreateRequest { name: string; industry?: string; access?: string; }
+
+// 3. GET /api/v1/industrial/datasets
+export interface DatasetsResponse {
+  pilot_enabled: string;
+  datasets: Array<{ name: string; tenant: string; format: string; records: string; status: 'PILOT_ENABLED' | 'DEFERRED'; }>;
+}
+
+// 4. GET & POST /api/v1/industrial/assets  (+ optional .zip upload)
+export interface AssetItem { asset_id: string; tenant: string; type: string; components: string[]; status: string; }
+export interface AssetCreateRequest { asset_id: string; tenant_name: string; asset_type?: string; components: string[]; }
+// Add New Asset Modal Flow:
+// Step 1: Send JSON to POST /api/v1/industrial/assets
+// Step 2 (if .zip chosen): Send multipart/form-data (file, tenant_id, asset_id) to POST /api/v1/industrial/evidence/upload-rig-zip
+
+// 5. GET /api/v1/industrial/assets/{asset_id}/baseline
+export interface AssetBaselineResponse {
+  asset_id: string;
+  cycle: number;
+  baseline_version: string;
+  validity_status: string;
+  note: string;
+  channels: Array<{ channel: string; value: number; unit: string; band: string; }>;
+}
+
+// 6. GET /api/v1/industrial/assets/{asset_id}/telemetry
+export interface AssetTelemetryResponse {
+  asset_id: string;
+  cycle: number;
+  provenance_group: string;
+  source_count: number;
+  channels: Array<{ channel: string; value: number; unit: string; delta_pct: number; }>;
+  history_series: Array<{ cycle: number; ps1: number | null; fs1: number; ts1: number; }>;
+}
+
+// 7. GET / POST / PATCH / DELETE /api/v1/industrial/users
+export interface UserItem { id: number; name: string; email: string; role: string; scope: string; status: string; }
+export interface UserCreateRequest { name: string; email: string; role: string; scope: string; }
+export interface UserUpdateRequest { role?: string; scope?: string; status?: string; }
+// Note: DELETE /users/{id} for "admin@lotew.io" is protected and returns HTTP 400.
+
+// 8. GET & POST /api/v1/industrial/claims
+export interface ClaimItem {
+  claim_id: string; asset_id: string; rental_party: string;
+  component: string; amount_demo_usd: number; status: string;
+}
+export interface ClaimCreateRequest {
+  asset_id: string; rental_party?: string; component_name: string; amount_demo_usd: number;
+}
+
+// 9. GET /api/v1/industrial/records  &  GET /api/v1/industrial/records/{record_id}
+// Returns DecisionRecord8Field[] / DecisionRecord8Field (exact shape in Section 5.2.A)
+
+// 10. GET /api/v1/industrial/operations/decisions & GET /api/v1/industrial/operations/history
+export interface OperatorDecisionLogItem {
+  asset_id: string; cycle_id: number; action: string; operator_user_id: string;
+  execution_confirmed: boolean; outcome_status: string; recorded_at: string;
+}
+export interface OperatorHistoryItem { title: string; detail: string; timestamp: string; }
+```
+
+### 6.2 Explicit Wiring for `v5.html` Operator Flows (`A08` & 4-Part Alert)
+1. **`Add simulated independent inspection report` (`A08` Reassessment):**
+   - Calls `POST /api/v1/industrial/authority/evaluate` (or `/pipeline/execute`) **3 times** (for `INSPECT_PUMP`, `REPLACE_PUMP`, `CONTINUE_OPERATION`) at `cutoff_cycle: 1812` with `independent_inspection_present: true` and `inspection_provenance_group: "INDEPENDENT_INSPECTION_01"`.
+   - `REPLACE_PUMP` flips `GET_MORE_EVIDENCE` ➔ `ACT`. Previous Cycle `1811` evaluations remain in `liveHistory` marked **`Superseded (kept)`** (never overwritten).
+2. **`Record confirmed execution (simulated)` & `Record outcome (simulated)`:**
+   - Call `POST /api/v1/industrial/records/{record_id}/outcomes` with `event_type: "EXECUTION_CONFIRMED"` and `event_type: "OUTCOME_OBSERVED"`, respectively, so they persist as linked events on the live chain.
+
+### 6.3 Required Tamper & Verification Modes (`VerifyIntegrityPage`)
+Must preserve all 4 modes from `v5.html` (`A09`):
+1. **Change 1 character (`byte`):** Mutate 1 character in `rationale` (or `detail`) without updating `canonical_data_sha256` ➔ `Verify chain` fails.
+2. **Swap with next (`swap`):** Swap two adjacent entries ➔ chain link & sequence fail.
+3. **Remove record (`remove`):** Delete any entry (including the last entry) ➔ `trusted_head_hash` / chain length check fails.
+4. **Restore original chain** + **Exported `.json` File Verifier (`verifyFile`):** Upload `lotew-demo-record-<id>.json`, recompute `sha256(canon(entry))`, check `prev_hash` linkage, and verify against the active ledger/trusted head.
+
+### 6.4 Vite Dev Proxy & FastAPI SPA Serving
+Add `vite.config.ts` proxy so React dev server (`http://localhost:5173`) forwards `/api` cleanly without CORS issues (`http://localhost:5173` is also enabled in `backend/app/core/config.py`):
+```ts
+// vite.config.ts
+export default defineConfig({
+  plugins: [react()],
+  server: {
+    port: 5173,
+    proxy: {
+      '/api': { target: 'http://localhost:8000', changeOrigin: true },
+      '/health': { target: 'http://localhost:8000', changeOrigin: true },
+    },
+  },
+});
+```
+> **Production / Single-Origin Build:** `backend/app/main.py` now prefers `frontend/dist` (with SPA fallback to `index.html` for client-side routes like `/insurer/replay`) and falls back to `frontend/build/web` if `dist` is not built yet.
+
+
