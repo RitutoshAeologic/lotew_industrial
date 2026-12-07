@@ -17,6 +17,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
+from ..core.database import DatabaseService
 from ..models.authority import (
     ActionEvaluationRequest,
     BaselineRecord,
@@ -97,12 +98,46 @@ class IndustrialPipelineService:
 
     def __init__(self):
         self.authority_engine = AuthorityEngine()
+        self._sb = DatabaseService()._supabase_client
         self.accepted_artifacts: Dict[str, QualityGateResult] = {}
         self.rejected_artifacts: List[Dict[str, Any]] = []
         self.backbone_events: List[BackboneEventRecord] = []
         self.isolated_outcomes: Dict[str, List[LaterOutcomeEvent]] = {}
         self.sealed_records: Dict[str, DecisionRecord8Field] = {}
+        self._seed_action_standards_db()
         self._seed_initial_records()
+
+    def _sb_write(self, table: str, payload: Dict[str, Any], upsert: bool = False) -> None:
+        """Best-effort non-blocking write to Supabase industrial schema."""
+        if not self._sb:
+            return
+        try:
+            q = self._sb.schema("industrial").table(table)
+            if upsert:
+                q.upsert(payload).execute()
+            else:
+                q.insert(payload).execute()
+        except Exception:
+            pass
+
+    def _seed_action_standards_db(self) -> None:
+        from .authority_engine import FROZEN_ACTION_STANDARDS
+        for act, std in FROZEN_ACTION_STANDARDS.items():
+            self._sb_write(
+                "action_standards",
+                {
+                    "standard_id": std.standard_id,
+                    "version": std.version,
+                    "proposed_action": act.value,
+                    "required_channels": std.required_channels,
+                    "freshness_max_cycles": std.freshness_max_cycles,
+                    "freshness_ttl_seconds": std.freshness_ttl_seconds,
+                    "requires_independent_inspection": std.requires_independent_inspection,
+                    "requires_verified_baseline": std.requires_verified_baseline,
+                    "rule_source": std.rule_source,
+                },
+                upsert=True,
+            )
 
     def _seed_initial_records(self) -> None:
         """Pre-seed initial demo records so GET /records and POST /records/{id}/outcomes work immediately on startup."""
@@ -223,13 +258,17 @@ class IndustrialPipelineService:
                 usable.append(ch)
 
         if faults:
-            self.rejected_artifacts.append({
+            rej_row = {
                 "tenant_id": tenant_id,
                 "asset_id": asset_id,
                 "cycle_id": cycle_id,
+                "rejection_reason": "PLC_CHANNEL_FAULT_OR_NAN",
                 "fault_channels": faults,
+                "raw_payload": {"channels": [c.model_dump(mode="json") for c in channels]},
                 "payload_sha256": p_hash,
-            })
+            }
+            self.rejected_artifacts.append(rej_row)
+            self._sb_write("rejected_artifacts", rej_row)
 
         non_fault_count = sum(1 for c in usable if not c.is_fault)
         if non_fault_count == 0:
@@ -254,6 +293,17 @@ class IndustrialPipelineService:
             payload_sha256=p_hash,
         )
         self.accepted_artifacts[dedup_key] = res
+        self._sb_write(
+            "accepted_artifacts",
+            {
+                "tenant_id": tenant_id,
+                "asset_id": asset_id,
+                "cycle_id": cycle_id,
+                "payload_sha256": p_hash,
+                "status": status,
+                "usable_channels": [c.model_dump(mode="json") for c in usable],
+            },
+        )
         return res
 
     def run_spin(
@@ -377,12 +427,25 @@ class IndustrialPipelineService:
             raw_transition_preserved=True,
             raw_deltas=deltas,
         )
+        self._sb_write(
+            "cleanup_audit",
+            {
+                "audit_id": cleanup.audit_id,
+                "tenant_id": obs.tenant_id,
+                "asset_id": obs.asset_id,
+                "cycle_id": obs.cycle_id,
+                "clamped_channels": cleanup.clamped_channels,
+                "raw_transition_preserved": cleanup.raw_transition_preserved,
+                "raw_deltas": cleanup.raw_deltas,
+            },
+            upsert=True,
+        )
 
         bb_event = None
         transition = None
         if qg.http_status in (200,) and curr_vals:
             bb_event = BackboneEventRecord(
-                event_id=f"BB-{obs.asset_id}-{obs.cycle_id}",
+                event_id=f"BB-{obs.asset_id}-{obs.cycle_id}-{uuid4().hex[:6]}",
                 prev_event_id=prev_event.event_id if prev_event else None,
                 tenant_id=obs.tenant_id,
                 asset_id=obs.asset_id,
@@ -392,15 +455,72 @@ class IndustrialPipelineService:
                 measurements=curr_vals,
             )
             self.backbone_events.append(bb_event)
+            self._sb_write(
+                "backbone_events",
+                {
+                    "event_id": bb_event.event_id,
+                    "prev_event_id": bb_event.prev_event_id,
+                    "tenant_id": bb_event.tenant_id,
+                    "asset_id": bb_event.asset_id,
+                    "cycle_id": bb_event.cycle_id,
+                    "event_time": bb_event.event_time.isoformat(),
+                    "available_time": bb_event.available_time.isoformat(),
+                    "measurements": bb_event.measurements,
+                },
+                upsert=True,
+            )
             transition = TransitionRecordModel(
                 from_cycle=prev_event.cycle_id if prev_event else None,
                 to_cycle=obs.cycle_id,
                 delta_vs_previous=deltas,
                 slew_rate_per_sec=slews,
             )
+            self._sb_write(
+                "transition_records",
+                {
+                    "transition_id": transition.transition_id,
+                    "backbone_event_id": bb_event.event_id,
+                    "from_cycle": transition.from_cycle,
+                    "to_cycle": transition.to_cycle,
+                    "delta_vs_previous": transition.delta_vs_previous,
+                    "slew_rate_per_sec": transition.slew_rate_per_sec,
+                },
+                upsert=True,
+            )
 
         checked_baseline = evaluate_baseline_validity(baseline)
+        self._sb_write(
+            "baseline_versions",
+            {
+                "baseline_id": f"{checked_baseline.baseline_id}-{obs.cycle_id}",
+                "tenant_id": obs.tenant_id,
+                "asset_id": obs.asset_id,
+                "baseline_origin": checked_baseline.baseline_origin,
+                "operating_regime": checked_baseline.operating_regime,
+                "baseline_version": checked_baseline.baseline_version,
+                "maturity_status": "MATURE" if checked_baseline.stable_cycles_observed >= 10 else "MATURING",
+                "validity_status": checked_baseline.validity_status.value,
+                "drift_status": checked_baseline.drift_status,
+                "stable_cycles_observed": checked_baseline.stable_cycles_observed,
+                "independently_verified": checked_baseline.independently_verified,
+            },
+            upsert=True,
+        )
         spin_res = self.run_spin(qg.usable_channels, qg.fault_channels, transition)
+        self._sb_write(
+            "spin_results",
+            {
+                "spin_id": f"SPIN-{obs.asset_id}-{obs.cycle_id}-{uuid4().hex[:6]}",
+                "tenant_id": obs.tenant_id,
+                "asset_id": obs.asset_id,
+                "cycle_id": obs.cycle_id,
+                "measured_state": spin_res.measured_state,
+                "state_confidence": spin_res.state_confidence,
+                "independent_sources_count": spin_res.independent_sources_count,
+                "evaluator_outputs": [e.model_dump(mode="json") for e in spin_res.evaluator_outputs],
+            },
+            upsert=True,
+        )
 
         cleaned_obs = obs.model_copy(update={"channels": qg.usable_channels})
         all_obs = list(history_observations or []) + [cleaned_obs]
@@ -435,5 +555,17 @@ class IndustrialPipelineService:
         self.isolated_outcomes.setdefault(record_id, []).append(event)
         rec.linked_events.append(event)
         rec.later_outcome = f"{event.event_type}: {event.detail}"
+        self._sb_write(
+            "linked_events",
+            {
+                "event_id": event.event_id,
+                "record_id": record_id,
+                "event_type": event.event_type,
+                "detail": event.detail,
+                "recorded_by": event.recorded_by,
+                "recorded_at": event.recorded_at.isoformat(),
+            },
+            upsert=True,
+        )
         return rec
 

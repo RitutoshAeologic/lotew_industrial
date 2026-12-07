@@ -467,8 +467,9 @@ export interface OperatorHistoryItem { title: string; detail: string; timestamp:
    - Previous Cycle `1811` evaluations remain in `liveHistory` marked **`Superseded (kept)`** (never overwritten).
 2. **`Record confirmed execution (simulated)` & `Record outcome (simulated)`:**
    - Call `POST /api/v1/industrial/records/{record_id}/outcomes` with `event_type: "EXECUTION_CONFIRMED"` and `event_type: "OUTCOME_OBSERVED"`, respectively, so they persist as linked events on the live chain. (`POST /authority/evaluate` automatically stores issued records in `sealed_records`, and `DR-LIVE-1811-*` records are pre-seeded at startup so `GET /records` and `POST /records/{id}/outcomes` never return 404).
-3. **In-Memory Sprint 2 Demo Note:**
-   - `workspace.py`, `replay_service.py`, and `pipeline.sealed_records` currently run in-memory (`@lru_cache()` singletons) until `database/migrations/002_industrial_pipeline_and_ledger.sql` is wired to Postgres/Supabase. Server restarts reset created tenants/assets/users/claims/outcomes back to seed defaults.
+3. **Supabase Persistence Status:**
+   - Migration `002_industrial_pipeline_and_ledger.sql` is applied and live-verified on Supabase (`accepted_artifacts`, `rejected_artifacts`, `cleanup_audit`, `backbone_events`, `transition_records`, `baseline_versions`, `spin_results`, `action_standards`, `linked_events`, `claims`).
+   - `tenants`, `assets`, `users`, and `operations` remain in-memory demo registries (`@lru_cache()`) for Sprint 2 until full Auth/RBAC persistence is enabled.
 
 ### 6.3 Required Tamper & Verification Modes (`VerifyIntegrityPage`)
 Must preserve all 4 modes from `v5.html` (`A09`):

@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from .replay import get_pipeline_service, get_replay_service
+from ...core.database import DatabaseService
 from ...services.industrial_pipeline import IndustrialPipelineService
 from ...services.replay_service import ReplayService
 
@@ -52,6 +53,7 @@ class ClaimCreate(BaseModel):
 
 class WorkspaceStore:
     def __init__(self):
+        self._sb = DatabaseService()._supabase_client
         self.tenants: List[Dict[str, Any]] = [
             {"id": "TEN-001", "name": "Demo Rental Yard", "industry": "Equipment rental", "access": "Active"},
             {"id": "TEN-002", "name": "Demo Contractor Ltd", "industry": "Fleet operator", "access": "Active"},
@@ -106,6 +108,38 @@ class WorkspaceStore:
             {"claim_id": "DEMO-CLM-204", "asset_id": "EX-204", "rental_party": "Demo Contractor Ltd", "component": "Axial piston main pump", "amount_demo_usd": 18500.0, "status": "Submitted · under insurer review"},
             {"claim_id": "DEMO-CLM-188", "asset_id": "BOB-018", "rental_party": "Demo Site Co.", "component": "Lift arm pin", "amount_demo_usd": 3200.0, "status": "Evidence requested"},
         ]
+        self._sync_claims_from_sb()
+
+    def _sync_claims_from_sb(self) -> None:
+        if not self._sb:
+            return
+        try:
+            res = self._sb.schema("industrial").table("claims").select("*").execute()
+            if res.data:
+                self.claims = [
+                    {
+                        "claim_id": r["claim_id"],
+                        "asset_id": r["asset_id"],
+                        "rental_party": r["rental_party"],
+                        "component": r["component_name"],
+                        "amount_demo_usd": r["amount_demo_usd"],
+                        "status": r["status"],
+                    }
+                    for r in res.data
+                ]
+            else:
+                for c in self.claims:
+                    self._sb.schema("industrial").table("claims").upsert({
+                        "claim_id": c["claim_id"],
+                        "tenant_id": "TEN-001",
+                        "asset_id": c["asset_id"],
+                        "rental_party": c["rental_party"],
+                        "component_name": c["component"],
+                        "amount_demo_usd": c["amount_demo_usd"],
+                        "status": c["status"],
+                    }).execute()
+        except Exception:
+            pass
 
 
 @lru_cache()
@@ -264,6 +298,19 @@ async def create_claim(req: ClaimCreate, store: WorkspaceStore = Depends(get_wor
         "status": "Submitted · under insurer review",
     }
     store.claims.insert(0, c)
+    if store._sb:
+        try:
+            store._sb.schema("industrial").table("claims").upsert({
+                "claim_id": c["claim_id"],
+                "tenant_id": "TEN-001",
+                "asset_id": c["asset_id"],
+                "rental_party": c["rental_party"],
+                "component_name": c["component"],
+                "amount_demo_usd": c["amount_demo_usd"],
+                "status": c["status"],
+            }).execute()
+        except Exception:
+            pass
     return c
 
 
