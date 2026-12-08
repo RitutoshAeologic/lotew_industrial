@@ -29,6 +29,7 @@ from ..models.authority import (
     ProposedActionType,
 )
 from .authority_engine import AuthorityEngine, evaluate_baseline_validity
+from .supabase_store import get_supabase_workspace_client
 
 PLC_FAULT_CODES = {-999.0, 9999.0, -32768.0}
 
@@ -105,7 +106,27 @@ class IndustrialPipelineService:
         self.isolated_outcomes: Dict[str, List[LaterOutcomeEvent]] = {}
         self.sealed_records: Dict[str, DecisionRecord8Field] = {}
         self._seed_action_standards_db()
+        self._last_block_hash: str = self.authority_engine.genesis_hash
+        self._next_block_index: int = 1
         self._seed_initial_records()
+        self._hydrate_linked_events_from_supabase()
+
+    def _hydrate_linked_events_from_supabase(self) -> None:
+        sb = get_supabase_workspace_client()
+        events = sb.fetch_linked_events() or []
+        for ev in events:
+            rec_id = ev.get("record_id")
+            if rec_id in self.sealed_records:
+                rec = self.sealed_records[rec_id]
+                if not any(le.event_id == ev.get("event_id") for le in rec.linked_events):
+                    le = LaterOutcomeEvent(
+                        event_id=ev["event_id"],
+                        event_type=ev["event_type"],
+                        detail=ev["detail"],
+                        recorded_by=ev["recorded_by"],
+                    )
+                    rec.linked_events.append(le)
+                    rec.later_outcome = f"{le.event_type}: {le.detail}"
 
     def _sb_write(self, table: str, payload: Dict[str, Any], upsert: bool = False) -> None:
         """Best-effort non-blocking write to Supabase industrial schema."""
@@ -167,9 +188,29 @@ class IndustrialPipelineService:
                     cutoff_cycle=1811,
                     observations=[obs_1811],
                 ),
+                previous_hash=self._last_block_hash,
+                block_index=self._next_block_index,
                 record_id=f"DR-LIVE-1811-{act.value[:4]}",
             )
+            self._last_block_hash = rec.block_hash
+            self._next_block_index += 1
             self.sealed_records[rec.record_id] = rec
+
+    def evaluate_and_seal(self, req: ActionEvaluationRequest, record_id: Optional[str] = None) -> DecisionRecord8Field:
+        """Evaluates and appends sequentially to the immutable sealed record chain (never overwrites)."""
+        candidate_id = record_id or f"DR-{req.asset_id}-{req.proposed_action.value[:4]}-{req.cutoff_cycle}"
+        if candidate_id in self.sealed_records:
+            candidate_id = f"{candidate_id}-{self._next_block_index}"
+        rec = self.authority_engine.evaluate(
+            req,
+            previous_hash=self._last_block_hash,
+            block_index=self._next_block_index,
+            record_id=candidate_id,
+        )
+        self._last_block_hash = rec.block_hash
+        self._next_block_index += 1
+        self.sealed_records[rec.record_id] = rec
+        return rec
 
     def _payload_hash(self, tenant_id: str, asset_id: str, cycle_id: int, channels: List[ChannelReading]) -> str:
         raw = json.dumps(
@@ -524,7 +565,7 @@ class IndustrialPipelineService:
 
         cleaned_obs = obs.model_copy(update={"channels": qg.usable_channels})
         all_obs = list(history_observations or []) + [cleaned_obs]
-        decision = self.authority_engine.evaluate(
+        decision = self.evaluate_and_seal(
             ActionEvaluationRequest(
                 tenant_id=obs.tenant_id,
                 asset_id=obs.asset_id,
@@ -536,7 +577,6 @@ class IndustrialPipelineService:
                 state_confidence=spin_res.state_confidence,
             )
         )
-        self.sealed_records[decision.record_id] = decision
         return EndToEndPipelineResponse(
             quality_gate=qg,
             cleanup_audit=cleanup,
@@ -555,17 +595,12 @@ class IndustrialPipelineService:
         self.isolated_outcomes.setdefault(record_id, []).append(event)
         rec.linked_events.append(event)
         rec.later_outcome = f"{event.event_type}: {event.detail}"
-        self._sb_write(
-            "linked_events",
-            {
-                "event_id": event.event_id,
-                "record_id": record_id,
-                "event_type": event.event_type,
-                "detail": event.detail,
-                "recorded_by": event.recorded_by,
-                "recorded_at": event.recorded_at.isoformat(),
-            },
-            upsert=True,
+        get_supabase_workspace_client().insert_linked_event(
+            event_id=event.event_id,
+            record_id=record_id,
+            event_type=event.event_type,
+            detail=event.detail,
+            recorded_by=event.recorded_by,
         )
         return rec
 

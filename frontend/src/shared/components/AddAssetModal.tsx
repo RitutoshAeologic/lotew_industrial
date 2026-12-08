@@ -1,0 +1,219 @@
+import React, { useEffect, useRef, useState } from 'react';
+import type { TenantItem } from '../../core/models/workspace';
+import { useUiStore } from '../../core/store/useUiStore';
+import { adminRepository } from '../../features/admin/data/adminRepository';
+import { ModalDialog } from './ModalDialog';
+
+const ASSET_TYPES = [
+  'Excavator',
+  'Skid-steer loader',
+  'Wheel loader',
+  'Hydraulic test bench',
+  'Industrial compressor',
+];
+
+export const AddAssetModal: React.FC = () => {
+  const isOpen = useUiStore((s) => s.isAddAssetModalOpen);
+  const defaultTenant = useUiStore((s) => s.addAssetDefaultTenant);
+  const setOpen = useUiStore((s) => s.setAddAssetModalOpen);
+  const showToast = useUiStore((s) => s.showToast);
+  const bumpRegistryVersion = useUiStore((s) => s.bumpRegistryVersion);
+
+  const [tenants, setTenants] = useState<TenantItem[]>([]);
+  const [tenantName, setTenantName] = useState('Demo Rental Yard');
+  const [assetId, setAssetId] = useState('');
+  const [assetType, setAssetType] = useState('Excavator');
+  const [componentName, setComponentName] = useState('');
+  const [zipFile, setZipFile] = useState<File | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [errors, setErrors] = useState<{ assetId?: string; componentName?: string }>({});
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setAssetId('');
+    setComponentName('');
+    setZipFile(null);
+    setErrors({});
+    void adminRepository
+      .getTenants()
+      .then((list) => {
+        setTenants(list);
+        if (defaultTenant && list.some((t) => t.name === defaultTenant)) {
+          setTenantName(defaultTenant);
+        } else if (list.length > 0 && !list.some((t) => t.name === tenantName)) {
+          setTenantName(list[0].name);
+        }
+      })
+      .catch((err) => {
+        showToast(err instanceof Error ? err.message : 'Unable to load tenant list.', 'alert');
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, defaultTenant]);
+
+  const close = () => {
+    if (!submitting) setOpen(false);
+  };
+
+  const handleSubmit = async () => {
+    const nextErrors: { assetId?: string; componentName?: string } = {};
+    if (!assetId.trim()) nextErrors.assetId = 'Asset Name / Identifier is required.';
+    if (!componentName.trim()) nextErrors.componentName = 'Primary Component Name is required.';
+    if (Object.keys(nextErrors).length > 0) {
+      setErrors(nextErrors);
+      showToast('Please fill in all required asset fields.', 'warning');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await adminRepository.createAsset(
+        {
+          asset_id: assetId.trim(),
+          tenant_name: tenantName,
+          asset_type: assetType,
+          components: componentName
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean),
+        },
+        zipFile
+      );
+      setOpen(false);
+      bumpRegistryVersion();
+      showToast(
+        `Asset ${assetId.trim()} saved to Supabase${zipFile ? ` with ${zipFile.name}` : ''}.`,
+        'success'
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to register asset.', 'alert');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <ModalDialog
+      isOpen={isOpen}
+      title="Add New Asset"
+      subtitle="Register an industrial asset in Supabase and optionally upload a 17-sensor ZIP package."
+      onClose={close}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={close} disabled={submitting}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="btn primary"
+            onClick={() => void handleSubmit()}
+            disabled={submitting}
+          >
+            {submitting ? 'Saving...' : 'Register asset'}
+          </button>
+        </>
+      }
+    >
+      <div className="modal-grid">
+        <div>
+          <label className="plabel" htmlFor="modalTenantName">
+            1. Tenant Organisation *
+          </label>
+          <select
+            id="modalTenantName"
+            className="modal-select"
+            value={tenantName}
+            onChange={(e) => setTenantName(e.target.value)}
+          >
+            {tenants.map((t) => (
+              <option key={t.id} value={t.name}>
+                {t.name} ({t.industry})
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="plabel" htmlFor="modalAssetName">
+            2. Asset ID / Identifier *
+          </label>
+          <input
+            id="modalAssetName"
+            type="text"
+            className="modal-input"
+            placeholder="e.g. EX-305"
+            value={assetId}
+            onChange={(e) => {
+              setAssetId(e.target.value);
+              if (errors.assetId) setErrors((prev) => ({ ...prev, assetId: undefined }));
+            }}
+          />
+          {errors.assetId ? <div className="form-error">{errors.assetId}</div> : null}
+        </div>
+
+        <div>
+          <label className="plabel" htmlFor="modalAssetType">
+            3. Equipment Type *
+          </label>
+          <select
+            id="modalAssetType"
+            className="modal-select"
+            value={assetType}
+            onChange={(e) => setAssetType(e.target.value)}
+          >
+            {ASSET_TYPES.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="plabel" htmlFor="modalComponentType">
+            4. Primary Component(s) *
+          </label>
+          <input
+            id="modalComponentType"
+            type="text"
+            className="modal-input"
+            placeholder="e.g. Axial Piston Main Pump, Hydraulic Circuit"
+            value={componentName}
+            onChange={(e) => {
+              setComponentName(e.target.value);
+              if (errors.componentName)
+                setErrors((prev) => ({ ...prev, componentName: undefined }));
+            }}
+          />
+          {errors.componentName ? <div className="form-error">{errors.componentName}</div> : null}
+        </div>
+
+        <div>
+          <label className="plabel">5. Telemetry Calibration Container (.ZIP, optional)</label>
+          <div
+            className="dropzone"
+            onClick={() => fileInputRef.current?.click()}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') fileInputRef.current?.click();
+            }}
+          >
+            <div style={{ fontSize: '12.5px', fontWeight: 600 }}>
+              {zipFile
+                ? `✓ Selected: ${zipFile.name} (${(zipFile.size / 1024).toFixed(1)} KB)`
+                : 'Click to choose a .zip sensor package'}
+            </div>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".zip"
+              style={{ display: 'none' }}
+              onChange={(e) => setZipFile(e.target.files?.[0] ?? null)}
+            />
+          </div>
+        </div>
+      </div>
+    </ModalDialog>
+  );
+};

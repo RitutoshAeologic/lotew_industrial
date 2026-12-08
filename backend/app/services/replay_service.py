@@ -29,6 +29,7 @@ from ..models.replay import (
     TrajectoryEvent,
 )
 from .authority_engine import AuthorityEngine, compute_decision_hashes
+from .supabase_store import get_supabase_workspace_client
 
 logger = logging.getLogger("lotew.industrial.service.replay")
 
@@ -49,6 +50,35 @@ class ReplayService:
         # Independent insurer notes stored separately from Lotew Core records
         self.insurer_notes: Dict[str, Dict[str, Any]] = {}
         self.genesis_prev_hash: str = self.engine.genesis_hash
+        self._hydrate_from_supabase()
+
+    def _hydrate_from_supabase(self) -> None:
+        sb = get_supabase_workspace_client()
+        events = sb.fetch_linked_events() or []
+        for ev in events:
+            et = ev.get("event_type") or ""
+            if et in ("RAISE_SERVICE_REQUEST", "DISMISS_ALERT", "DISPATCH_SERVICE"):
+                self.live_operator_actions.append({
+                    "asset_id": str(ev.get("record_id", "EX-204")).replace("OP-ALERT-", ""),
+                    "cycle_id": 1811,
+                    "action": et,
+                    "operator_user_id": ev.get("recorded_by", "operator@contractor.example.test"),
+                    "execution_confirmed": False,
+                    "outcome_status": "UNKNOWN",
+                    "recorded_at": ev.get("recorded_at") or datetime.now(timezone.utc).isoformat(),
+                    "detail": ev.get("detail", ""),
+                })
+            elif et.startswith("INSURER_NOTE:"):
+                claim_id = str(ev.get("record_id", ""))
+                self.insurer_notes[claim_id] = {
+                    "determination_id": ev.get("event_id"),
+                    "claim_id": claim_id,
+                    "decision_id": claim_id,
+                    "determination": et.split(":", 1)[1],
+                    "notes": ev.get("detail", ""),
+                    "reviewer_user_id": ev.get("recorded_by", ""),
+                    "timestamp": ev.get("recorded_at") or datetime.now(timezone.utc).isoformat(),
+                }
 
     def record_operator_action(self, req: AlertActionRequest) -> AlertActionResponse:
         """
@@ -60,6 +90,7 @@ class ReplayService:
         else:
             msg = "Alert dismissed recorded. Operational execution and later outcome remain separate events."
 
+        now = datetime.now(timezone.utc)
         self.live_operator_actions.append({
             "asset_id": req.asset_id,
             "cycle_id": req.cycle_id,
@@ -67,8 +98,16 @@ class ReplayService:
             "operator_user_id": req.operator_user_id,
             "execution_confirmed": False,
             "outcome_status": "UNKNOWN",
-            "recorded_at": datetime.now(timezone.utc).isoformat(),
+            "recorded_at": now.isoformat(),
         })
+        from uuid import uuid4
+        get_supabase_workspace_client().insert_linked_event(
+            event_id=f"op_{uuid4().hex[:10]}",
+            record_id=f"OP-ALERT-{req.asset_id}",
+            event_type=req.action,
+            detail=f"Cycle {req.cycle_id}: {msg}",
+            recorded_by=req.operator_user_id,
+        )
         logger.info("Live operator decision logged: %s (isolated from historical replay)", req.action)
         return AlertActionResponse(
             status="RECORDED",
@@ -76,7 +115,7 @@ class ReplayService:
             execution_confirmed=False,
             outcome_status="UNKNOWN",
             message=msg,
-            timestamp=datetime.now(timezone.utc),
+            timestamp=now,
         )
 
     def _build_scenario_observations(self, tenant_id: str, asset_id: str, scenario_id: str) -> List[CausalObservationInput]:
@@ -427,6 +466,13 @@ class ReplayService:
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
         self.insurer_notes[req.claim_id] = record
+        get_supabase_workspace_client().insert_linked_event(
+            event_id=det_id,
+            record_id=req.claim_id,
+            event_type=f"INSURER_NOTE:{req.determination}",
+            detail=req.notes,
+            recorded_by=req.reviewer_user_id,
+        )
         return ClaimDeterminationResponse(
             determination_id=det_id,
             claim_id=req.claim_id,

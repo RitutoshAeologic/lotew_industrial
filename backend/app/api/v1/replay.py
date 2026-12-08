@@ -53,24 +53,27 @@ def get_pipeline_service() -> IndustrialPipelineService:
 @router.post("/authority/evaluate", response_model=DecisionRecord8Field, summary="Evaluate Proposed Action Against Frozen ActionStandard")
 async def evaluate_action_authority(
     req: ActionEvaluationRequest,
-    engine: AuthorityEngine = Depends(get_authority_engine),
     pipeline: IndustrialPipelineService = Depends(get_pipeline_service),
 ):
     """
     Evaluates causal observations (available_time <= cutoff_time) for a specific proposed action:
     returns ACT, WAIT, GET_MORE_EVIDENCE, or ENGINE_ERROR with 8 semantic fields & SHA-256 chain.
-    Stores the issued record in pipeline.sealed_records for immediate GET /records & outcome linking.
+    Stores the issued record in pipeline.sealed_records sequentially for immediate GET /records & outcome linking.
     """
-    rec = engine.evaluate(req)
-    pipeline.sealed_records[rec.record_id] = rec
-    return rec
+    return pipeline.evaluate_and_seal(req)
 
 
-@router.get("/authority/standards", summary="List Frozen Action Standards")
+@router.get("/authority/standards", summary="List Frozen & Configured Action Standards")
 async def list_action_standards() -> Dict[str, Any]:
+    from ...services.supabase_store import get_supabase_workspace_client
+
+    sb_rows = get_supabase_workspace_client().fetch_action_standards() or []
+    frozen_ids = {v.standard_id for v in FROZEN_ACTION_STANDARDS.values()}
+    custom_standards = [r for r in sb_rows if r.get("standard_id") not in frozen_ids]
     return {
         "status": "FROZEN_ILLUSTRATIVE_STANDARDS",
         "standards": {k.value: v.model_dump(mode="json") for k, v in FROZEN_ACTION_STANDARDS.items()},
+        "custom_standards": custom_standards,
     }
 
 
