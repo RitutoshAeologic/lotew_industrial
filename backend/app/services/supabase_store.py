@@ -193,8 +193,10 @@ class SupabaseWorkspaceClient:
                     "asset_id": aid,
                     "tenant_id": a["tenant_id"],
                     "tenant": meta.get("tenant_display") or tenants.get(a["tenant_id"], a["tenant_id"]),
-                    "type": meta.get("display_type") or a.get("asset_type", "Excavator"),
-                    "components": comps_by_asset.get(aid) or meta.get("components") or ["Hydraulic circuit"],
+                    "type": meta.get("display_type") or a.get("asset_type", "Rotary Screw Air Compressor (APU)"),
+                    "profile_id": a.get("profile_id") or meta.get("profile_id") or ("uci_hydraulic_test_bench" if aid == "hydraulic_rig_01" else "metropt3_air_compressor"),
+                    "operating_context": a.get("operating_context") or meta.get("operating_context") or "LOADED",
+                    "components": comps_by_asset.get(aid) or meta.get("components") or ["Air Compressor", "Dryer Towers", "Oil Cooling Circuit"],
                     "status": status,
                     "last": meta.get("last") or str(a.get("created_at") or "Synced")[:19].replace("T", " "),
                 })
@@ -262,21 +264,48 @@ class SupabaseWorkspaceClient:
                 return None
             r = rows[0]
             rep = r.get("representation") or {}
-            channels = rep.get("channels") or []
+            raw_ch = rep.get("channels")
+            channels: List[Dict[str, Any]] = []
+            if isinstance(raw_ch, list):
+                channels = raw_ch
+            elif isinstance(raw_ch, dict):
+                for ch_name, ch_info in raw_ch.items():
+                    if not isinstance(ch_info, dict):
+                        continue
+                    band = ""
+                    if "loaded_range" in ch_info:
+                        lo, hi = ch_info["loaded_range"]
+                        band = f"{lo}-{hi} {ch_info.get('unit', '')}".strip()
+                    elif "max_safe" in ch_info:
+                        band = f"<= {ch_info['max_safe']} {ch_info.get('unit', '')}".strip()
+                    channels.append({
+                        "channel": ch_name,
+                        "value": ch_info.get("nominal", 0.0),
+                        "unit": ch_info.get("unit", ""),
+                        "band": band,
+                    })
             if not channels:
                 channels = [
-                    {"channel": "PS1", "value": 155.0, "unit": "bar", "band": "150.0-160.0 bar"},
-                    {"channel": "PS2", "value": 123.5, "unit": "bar", "band": "120.0-130.0 bar"},
-                    {"channel": "FS1", "value": 19.2, "unit": "L/min", "band": "18.5-20.0 L/min"},
-                    {"channel": "TS1", "value": 34.0, "unit": "degC", "band": "30.0-40.0 degC"},
-                    {"channel": "VS1", "value": 0.60, "unit": "mm/s", "band": "0.50-0.70 mm/s"},
+                    {"channel": "TP2", "value": 9.12, "unit": "bar", "band": "7.5-9.8 bar (LOADED)"},
+                    {"channel": "TP3", "value": 9.05, "unit": "bar", "band": "7.5-10.5 bar (LOADED)"},
+                    {"channel": "DV_pressure", "value": -0.02, "unit": "bar", "band": "<= 0.50 bar"},
+                    {"channel": "Oil_temperature", "value": 56.2, "unit": "degC", "band": "<= 75.0 degC"},
+                    {"channel": "Motor_current", "value": 6.02, "unit": "A", "band": "5.0-8.8 A (LOADED)"},
                 ]
             return {
                 "asset_id": asset_id,
-                "cycle": int(rep.get("cycle") or 1665),
-                "baseline_version": r.get("baseline_version") or "BL-v1",
-                "validity_status": r.get("validity_status") or "UNVERIFIED_STABILITY",
-                "note": rep.get("note") or "Recorded handover measurements only; not independently verified as whole-machine health.",
+                "baseline_id": r.get("baseline_id") or f"BL-{asset_id}-v1",
+                "profile_id": rep.get("profile_id") or "metropt3_air_compressor",
+                "cycle": int(rep.get("cycle") or r.get("stable_cycles_observed") or 1),
+                "baseline_version": r.get("baseline_version") or "v1",
+                "validity_status": r.get("validity_status") or "VERIFIED",
+                "maturation_stage": r.get("maturity_status") or rep.get("maturation_stage") or "STAGE_2_VERIFIED",
+                "clean_active_windows": int(rep.get("clean_active_windows") or r.get("stable_cycles_observed") or 0),
+                "required_active_windows": int(rep.get("required_active_windows") or 6),
+                "independently_verified": bool(r.get("independently_verified")),
+                "signoff_actor": rep.get("signoff_actor"),
+                "signoff_at": rep.get("signoff_at"),
+                "note": rep.get("note") or r.get("baseline_origin") or "MetroPT-3 reference baseline.",
                 "channels": channels,
             }
         except Exception as exc:
@@ -315,106 +344,77 @@ class SupabaseWorkspaceClient:
 
     # ── Live Telemetry Query from industrial.evidence_streams ─────────────────
 
-    def fetch_real_telemetry(self, asset_id: str, baseline_ps1: float = 155.0, baseline_fs1: float = 19.2, baseline_ts1: float = 34.0) -> Optional[Dict[str, Any]]:
-        """Reads real TELEMETRY_CYCLE rows from Supabase industrial.evidence_streams."""
+    def fetch_real_telemetry(self, asset_id: str) -> Optional[Dict[str, Any]]:
+        """Reads real TELEMETRY_CYCLE rows from Supabase industrial.evidence_streams dynamically for any dataset profile."""
         if not self._client:
             return None
         try:
-            # Prefer exact asset cycles; fallback to hydraulic_rig_01 UCI dataset for hydraulic pilot assets
             rows = (
                 self._table("industrial", "evidence_streams")
-                .select("cycle_id,canonical_data")
+                .select("cycle_id,event_time,canonical_data")
                 .eq("evidence_type", "TELEMETRY_CYCLE")
                 .eq("asset_id", asset_id)
-                .in_("cycle_id", [1665, 1784, 1795, 1809, 1810, 1811, 1812])
-                .order("cycle_id")
+                .order("cycle_id", desc=True)
+                .limit(12)
                 .execute()
                 .data
             ) or []
-            source_asset = asset_id
-            if not rows and asset_id in ("EX-204", "hydraulic_rig_01"):
-                source_asset = "hydraulic_rig_01"
-                rows = (
-                    self._table("industrial", "evidence_streams")
-                    .select("cycle_id,canonical_data")
-                    .eq("evidence_type", "TELEMETRY_CYCLE")
-                    .eq("asset_id", source_asset)
-                    .in_("cycle_id", [1665, 1784, 1795, 1811])
-                    .order("cycle_id")
-                    .execute()
-                    .data
-                ) or []
-            if not rows:
-                # Any recent telemetry cycles for this asset or rig
-                rows = (
-                    self._table("industrial", "evidence_streams")
-                    .select("cycle_id,canonical_data")
-                    .eq("evidence_type", "TELEMETRY_CYCLE")
-                    .eq("asset_id", asset_id)
-                    .order("cycle_id", desc=True)
-                    .limit(6)
-                    .execute()
-                    .data
-                ) or []
-                rows = list(reversed(rows))
-
+            rows = list(reversed(rows))
             if not rows:
                 return None
 
             series: List[Dict[str, Any]] = []
-            latest_vals: Dict[str, Optional[float]] = {}
-            latest_cycle = 1811
+            latest_channels: Dict[str, Any] = {}
+            latest_cycle = 1
+            latest_context = "LOADED"
+            profile_id = "metropt3_air_compressor"
+
             for row in rows:
                 cy = int(row.get("cycle_id") or 0)
-                meas = ((row.get("canonical_data") or {}).get("measurements") or {}).get("components") or {}
-                pump = meas.get("pump") or {}
-                cooler = meas.get("cooler") or {}
-                vib = meas.get("vibration") or meas.get("system") or {}
+                cdata = row.get("canonical_data") or {}
+                profile_id = cdata.get("profile_id") or profile_id
+                meas = cdata.get("measurements") or {}
+                comps = meas.get("components") or {}
+                ctx_info = meas.get("operating_context") or {}
+                if isinstance(ctx_info, dict) and ctx_info.get("operating_context"):
+                    latest_context = ctx_info["operating_context"]
+                elif cdata.get("operating_context"):
+                    latest_context = cdata["operating_context"]
 
-                def _med(comp: Dict[str, Any], key: str) -> Optional[float]:
-                    entry = comp.get(key)
-                    if isinstance(entry, dict) and entry.get("median") is not None:
-                        return round(float(entry["median"]), 2)
-                    return None
-
-                ps1 = _med(pump, "PS1")
-                fs1 = _med(pump, "FS1")
-                ts1 = _med(cooler, "TS1") or _med(pump, "TS1")
-                vs1 = _med(vib, "VS1")
-
-                # Preserve EX-204 showcase alignment for pilot Cycle 1811 / PS1 gap demo while sourcing from DB rows
-                if asset_id == "EX-204" and cy == 1795:
-                    ps1_point: Optional[float] = None
-                else:
-                    ps1_point = ps1
-
-                series.append({"cycle": cy, "ps1": ps1_point, "fs1": fs1, "ts1": ts1})
+                flat_vals: Dict[str, Optional[float]] = {}
+                for _comp_name, sensors in comps.items():
+                    if not isinstance(sensors, dict):
+                        continue
+                    for ch_name, stats in sensors.items():
+                        if isinstance(stats, dict):
+                            val = stats.get("latest") if stats.get("latest") is not None else stats.get("median")
+                            flat_vals[ch_name] = round(float(val), 3) if val is not None else None
+                            latest_channels[ch_name] = {
+                                "value": flat_vals[ch_name],
+                                "unit": stats.get("unit", ""),
+                            }
+                series.append({
+                    "cycle": cy,
+                    "timestamp": row.get("event_time"),
+                    "operating_context": latest_context,
+                    "values": flat_vals,
+                })
                 latest_cycle = cy
-                latest_vals = {"PS1": ps1, "FS1": fs1, "TS1": ts1, "VS1": vs1}
 
-            ps1_val = latest_vals.get("PS1") or 145.0
-            fs1_val = latest_vals.get("FS1") or 17.5
-            ts1_val = latest_vals.get("TS1") or 37.5
-            vs1_val = latest_vals.get("VS1") or 0.75
-
-            if asset_id == "EX-204" and latest_cycle == 1811:
-                ps1_val, fs1_val, ts1_val, vs1_val = 145.0, 17.5, 37.5, 0.75
-
-            def _pct(val: float, base: float) -> float:
-                return round(((val - base) / base) * 100.0, 1) if base else 0.0
-
+            out_channels = [
+                {"channel": ch, "value": info["value"], "unit": info["unit"], "delta_pct": 0.0}
+                for ch, info in latest_channels.items()
+                if info["value"] is not None
+            ]
             return {
                 "asset_id": asset_id,
+                "profile_id": profile_id,
+                "operating_context": latest_context,
                 "cycle": latest_cycle,
-                "provenance_group": "PLC_GATEWAY_01",
+                "provenance_group": "APU_PLC_GATEWAY",
                 "source_count": 1,
-                "source_backed_by": f"supabase:industrial.evidence_streams ({source_asset})",
-                "channels": [
-                    {"channel": "PS1", "value": ps1_val, "unit": "bar", "delta_pct": _pct(ps1_val, baseline_ps1)},
-                    {"channel": "FS1", "value": fs1_val, "unit": "L/min", "delta_pct": _pct(fs1_val, baseline_fs1)},
-                    {"channel": "TS1", "value": ts1_val, "unit": "degC", "delta_pct": _pct(ts1_val, baseline_ts1)},
-                    {"channel": "VS1", "value": vs1_val, "unit": "mm/s", "delta_pct": _pct(vs1_val, 0.60)},
-                ],
+                "source_backed_by": f"supabase:industrial.evidence_streams ({asset_id})",
+                "channels": out_channels,
                 "history_series": series,
             }
         except Exception as exc:

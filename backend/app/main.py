@@ -4,6 +4,7 @@ Standalone FastAPI service for multi-rate telemetry and documentary evidence ing
 Complies 100% with platform separation and zero-database-bloat rules.
 """
 
+import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import logging
@@ -15,10 +16,12 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .api.v1.evidence import router as evidence_router
-from .api.v1.replay import router as replay_router
+from .api.v1.replay import get_pipeline_service, router as replay_router
 from .api.v1.workspace import router as workspace_router
 from .core.config import get_settings
 from .models.canonical import HealthResponse
+from .services.dataset_profile_service import get_dataset_profile_service
+from .services.ttl_sweeper import run_ttl_sweeper_loop
 
 # Configure structured logging
 logging.basicConfig(
@@ -31,18 +34,31 @@ logger = logging.getLogger("lotew.industrial.main")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
-    data_path = settings.get_hydraulic_data_path()
-    has_dataset = (data_path / "PS1.txt").exists() if data_path else False
+    metro_path = settings.get_metropt_data_path()
+    has_metro = (metro_path / "episodes" / "apr_18.csv").exists() or (metro_path / "MetroPT3(AirCompressor).csv").exists()
 
     logger.info("=" * 70)
     logger.info("🚀 INITIALIZING LOTEW INDUSTRIAL CORE ENGINE (lotew-industrial)")
     logger.info(f"   • Service: {settings.APP_NAME} v{settings.APP_VERSION}")
-    logger.info(f"   • Anchor Epoch: {settings.ANCHOR_EPOCH}")
-    logger.info(f"   • Dataset Path: {data_path.resolve() if data_path else 'None'}")
-    logger.info(f"   • Dataset Present: {'✓ YES (2,205 cycles)' if has_dataset else '⚠ FALLBACK SYNTHETIC'}")
+    logger.info(f"   • Active Profile: {settings.ACTIVE_DATASET_PROFILE}")
+    logger.info(f"   • MetroPT-3 Path: {metro_path.resolve()} ({'YES' if has_metro else 'MISSING'})")
+    logger.info(f"   • Background TTL Sweeper: {'ENABLED' if settings.ENABLE_TTL_SWEEPER else 'DISABLED (Test/Idle Guardrail)'}")
     logger.info(f"   • Object Storage: Supabase '{settings.STORAGE_BUCKET}' with local fallback")
     logger.info("=" * 70)
+
+    sweeper_task = None
+    if settings.ENABLE_TTL_SWEEPER:
+        pipeline = get_pipeline_service()
+        sweeper_task = asyncio.create_task(run_ttl_sweeper_loop(pipeline, interval_seconds=30))
+
     yield
+
+    if sweeper_task is not None:
+        sweeper_task.cancel()
+        try:
+            await sweeper_task
+        except asyncio.CancelledError:
+            pass
     logger.info("Shutting down Lotew Industrial Core Engine.")
 
 
@@ -77,15 +93,22 @@ app.include_router(workspace_router)
 @app.get("/health", response_model=HealthResponse, tags=["Health"])
 @app.get("/api/v1/industrial/health", response_model=HealthResponse, tags=["Health"])
 async def health_check():
-    data_path = settings.get_hydraulic_data_path()
-    has_dataset = (data_path / "PS1.txt").exists() if data_path else False
+    active_profile = get_dataset_profile_service().get_active_profile()
+    if active_profile.adapter_key == "metropt3":
+        metro_path = settings.get_metropt_data_path()
+        has_dataset = (metro_path / "episodes" / "apr_18.csv").exists() or (metro_path / "MetroPT3(AirCompressor).csv").exists()
+        cycles_count = 300 if has_dataset else 0
+    else:
+        data_path = settings.get_hydraulic_data_path()
+        has_dataset = (data_path / "PS1.txt").exists() if data_path else False
+        cycles_count = 2205 if has_dataset else 0
 
     return HealthResponse(
         status="HEALTHY",
         service=settings.APP_NAME,
         version=settings.APP_VERSION,
         dataset_available=has_dataset,
-        cycles_count=2205 if has_dataset else 0,
+        cycles_count=cycles_count,
         storage_mode="SUPABASE_AND_LOCAL" if settings.SUPABASE_URL else "LOCAL_MIRROR",
         timestamp=datetime.now(timezone.utc),
     )

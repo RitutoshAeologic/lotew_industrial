@@ -24,9 +24,14 @@ class AuthorityVerdict(str, Enum):
 
 
 class ProposedActionType(str, Enum):
+    # MetroPT-3 Compressor Action Standards (Primary MVP)
+    INSPECT_COMPRESSOR = "INSPECT_COMPRESSOR"
+    CONTINUE_OPERATION = "CONTINUE_OPERATION"
+    POST_REPAIR_RESTART = "POST_REPAIR_RESTART"
+    ISOLATE_OR_REPAIR = "ISOLATE_OR_REPAIR"
+    # Legacy Hydraulic Action Standards (Preserved for deferred compatibility & A01-A10 unit tests)
     INSPECT_PUMP = "INSPECT_PUMP"
     REPLACE_PUMP = "REPLACE_PUMP"
-    CONTINUE_OPERATION = "CONTINUE_OPERATION"
 
 
 class BaselineValidityStatus(str, Enum):
@@ -36,17 +41,23 @@ class BaselineValidityStatus(str, Enum):
 
 
 class BaselineRecord(BaseModel):
-    """Tracks baseline origin, operating regime, version, and validity separately from stability."""
+    """Tracks baseline origin, operating regime, version, and Two-Stage maturation separately from stability."""
     baseline_id: str
     asset_id: str
     tenant_id: str
+    profile_id: str = "metropt3_air_compressor"
     baseline_origin: str
     operating_regime: str
     baseline_version: str = "BL-v1"
     validity_status: BaselineValidityStatus = BaselineValidityStatus.UNVERIFIED_STABILITY
     drift_status: str = "UNKNOWN"
     stable_cycles_observed: int = 0
+    clean_active_windows: int = 0
+    required_active_windows: int = 6
     independently_verified: bool = False
+    signoff_actor: Optional[str] = None
+    signoff_at: Optional[datetime] = None
+    maturation_stage: str = "STAGE_2_VERIFIED"
     recorded_at: datetime = Field(default_factory=utc_now)
 
 
@@ -62,11 +73,14 @@ class ChannelReading(BaseModel):
 
 
 class CausalObservationInput(BaseModel):
-    """Causal observation unit respecting event_time, ingestion_time, and available_time."""
+    """Causal observation unit respecting documented_time, event_time, ingestion_time, and available_time."""
     observation_id: str = Field(default_factory=lambda: str(uuid4()))
     tenant_id: str
     asset_id: str
+    profile_id: Optional[str] = None
+    operating_context: Optional[str] = None
     cycle_id: int
+    documented_time: Optional[datetime] = None
     event_time: datetime
     ingestion_time: datetime
     available_time: datetime
@@ -77,25 +91,30 @@ class CausalObservationInput(BaseModel):
 
 
 class ActionStandardRule(BaseModel):
-    """Frozen versioned ActionStandard definition."""
+    """Versioned ActionStandard definition supporting dataset-specific rule thresholds."""
     action: ProposedActionType
     standard_id: str
     version: str
+    profile_id: str = "metropt3_air_compressor"
+    provisional_status: str = "PROVISIONAL_ILLUSTRATIVE"
     required_channels: List[str]
     freshness_max_cycles: int
-    freshness_ttl_seconds: int = 3600
+    freshness_ttl_seconds: int = 900
     requires_independent_inspection: bool = False
     requires_verified_baseline: bool = False
     blocks_act_on_active_alert: bool = False
-    rule_source: str = "ILLUSTRATIVE_HYDRAULIC_STANDARD"
+    evaluation_rules: Dict[str, Any] = Field(default_factory=dict)
+    rule_source: str = "PROVISIONAL_ILLUSTRATIVE"
 
 
 class ActionEvaluationRequest(BaseModel):
-    tenant_id: str = "TEN-DEMO-YARD-01"
-    asset_id: str = "EX-204"
+    tenant_id: str = "metro_porto"
+    asset_id: str = "APU-01"
+    profile_id: Optional[str] = None
     proposed_action: ProposedActionType
     cutoff_time: Optional[datetime] = None
-    cutoff_cycle: int = 1811
+    cutoff_cycle: int = 1
+    ttl_seconds: Optional[int] = None
     observations: List[CausalObservationInput]
     baseline: Optional[BaselineRecord] = None
     state_confidence: Optional[float] = None  # Descriptive only; cannot override missing requirements
@@ -139,6 +158,15 @@ class DecisionRecord8Field(BaseModel):
     independent_sources_count: int = 0
     excluded_fault_channels: List[str] = Field(default_factory=list)
     linked_events: List[LaterOutcomeEvent] = Field(default_factory=list)
+
+    # Universal Dataset Profile, Context & Append-Only TTL Expiry Metadata
+    profile_id: str = "metropt3_air_compressor"
+    operating_context: Optional[str] = None
+    documented_time: Optional[datetime] = None
+    expires_at: Optional[datetime] = None
+    supersedes_decision_id: Optional[str] = None
+    superseded_by_expiry: bool = False
+    provisional_status: str = "PROVISIONAL_ILLUSTRATIVE"
 
     # RFC 8785 Canonical JSON & SHA-256 Chain
     canonical_data_sha256: str

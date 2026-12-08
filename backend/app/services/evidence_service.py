@@ -10,11 +10,13 @@ from pathlib import Path
 from typing import List, Optional
 
 from ..adapters.hydraulic_adapter import HydraulicRigAdapter
+from ..adapters.metropt_adapter import MetroPTAdapter
 from ..adapters.pdf_adapter import PdfDocumentAdapter
 from ..adapters.csv_adapter import CsvTelemetryAdapter
 from ..core.config import Settings, get_settings
 from ..core.database import DatabaseService
 from ..models.canonical import EvidenceItem
+from .dataset_profile_service import get_dataset_profile_service
 from .storage_service import StorageService
 
 logger = logging.getLogger("lotew.industrial.evidence")
@@ -40,6 +42,9 @@ class EvidenceService:
         self.hydraulic_adapter = HydraulicRigAdapter(
             data_dir=data_path,
             anchor_epoch=self.settings.ANCHOR_EPOCH
+        )
+        self.metropt_adapter = MetroPTAdapter(
+            data_dir=self.settings.get_metropt_data_path(),
         )
 
     def ingest_pdf_document(
@@ -188,20 +193,56 @@ class EvidenceService:
     def ingest_telemetry_cycle(
         self,
         cycle_id: int,
-        tenant_id: str = "hydraulic_lab",
-        asset_id: str = "hydraulic_rig_01",
+        tenant_id: str = "metro_porto",
+        asset_id: str = "APU-01",
+        profile_id: Optional[str] = None,
+        episode_id: Optional[str] = None,
         simulate_packet_loss_pct: float = 0.0,
         simulate_distortion: Optional[str] = None,
     ) -> EvidenceItem:
         """
-        Processes 17-sensor telemetry cycle.
+        Processes 5-min MetroPT-3 or 60s Hydraulic telemetry cycle according to asset profile.
         Enforces idempotency: deduplicates if cycle has already been processed.
         """
-        # Idempotency check
         existing = self.database.find_cycle(tenant_id, asset_id, cycle_id)
         if existing:
             logger.info(f"Idempotency hit: Cycle {cycle_id} already ingested for {asset_id}. Returning cached record.")
             return existing
+
+        resolved_profile = get_dataset_profile_service().get_profile_for_asset(asset_id, profile_id=profile_id)
+        if resolved_profile.adapter_key == "metropt3":
+            canonical, parquet_bytes, raw_sha256, extra_meta = self.metropt_adapter.extract_canonical(
+                cycle_id=cycle_id,
+                tenant_id=tenant_id,
+                asset_id=asset_id,
+                episode_id=episode_id or "APR_18",
+                simulate_packet_loss_pct=simulate_packet_loss_pct,
+                simulate_distortion=simulate_distortion,
+            )
+            raw_file_name = extra_meta.get("raw_file_name", f"window_{cycle_id:04d}.parquet")
+            storage_path = f"telemetry/{tenant_id}/{asset_id}/{raw_file_name}"
+            self.storage.upload(storage_path, parquet_bytes, mime_type="application/x-parquet")
+            quality_flag = extra_meta.get("quality_flag", "NOMINAL")
+            evidence_item = EvidenceItem(
+                tenant_id=tenant_id,
+                asset_id=asset_id,
+                profile_id=resolved_profile.profile_id,
+                operating_context=extra_meta.get("operating_context"),
+                component_id="compressor",
+                evidence_type="TELEMETRY_CYCLE",
+                cycle_id=cycle_id,
+                raw_file_name=raw_file_name,
+                raw_storage_path=storage_path,
+                raw_file_sha256=raw_sha256,
+                event_time=canonical.timestamps.event_time,
+                ingestion_time=canonical.timestamps.ingestion_time,
+                available_time=canonical.timestamps.available_time,
+                ingestion_latency_ms=canonical.timestamps.ingestion_latency_ms,
+                processing_latency_ms=canonical.timestamps.processing_latency_ms,
+                quality_flag=quality_flag,
+                canonical_data=canonical.model_dump(by_alias=True, mode="json"),
+            )
+            return self.database.save_evidence(evidence_item)
 
         canonical, parquet_bytes, raw_sha256, extra_meta = self.hydraulic_adapter.extract_canonical(
             cycle_id=cycle_id,
@@ -216,20 +257,6 @@ class EvidenceService:
         storage_path = f"telemetry/{tenant_id}/{asset_id}/{raw_file_name}"
         self.storage.upload(storage_path, parquet_bytes, mime_type="application/x-parquet")
 
-        # PREVIOUS HARDCODED PUMP-LEAK ONLY CHECK (Preserved as comment):
-        # quality_flag = "NOMINAL"
-        # profile_path = self.hydraulic_adapter.data_dir / "profile.txt"
-        # if profile_path.exists():
-        #     import linecache
-        #     line = linecache.getline(str(profile_path), cycle_id).strip()
-        #     if line:
-        #         cols = line.split()
-        #         if len(cols) >= 3 and int(cols[2]) > 0:
-        #             quality_flag = "DEGRADED_LEAK"
-        # elif cycle_id == 211 or (211 <= cycle_id <= 220):
-        #     quality_flag = "DEGRADED_LEAK"
-
-        # NEW MULTI-TIER QUALITY DETERMINATION (Signal anomalies + 4 Rig components):
         profile_path = self.hydraulic_adapter.data_dir / "profile.txt"
         signal_quality = extra_meta.get("quality_flag", "NOMINAL")
         quality_flag = self.determine_overall_quality(signal_quality, profile_path, cycle_id)
@@ -237,6 +264,8 @@ class EvidenceService:
         evidence_item = EvidenceItem(
             tenant_id=tenant_id,
             asset_id=asset_id,
+            profile_id="uci_hydraulic_test_bench",
+            operating_context="STEADY_CYCLE",
             component_id="system",  # Rig-level multi-sensor cycle
             evidence_type="TELEMETRY_CYCLE",
             cycle_id=cycle_id,
@@ -257,74 +286,109 @@ class EvidenceService:
     def ingest_telemetry_range(
         self,
         start_cycle: int = 1,
-        end_cycle: int = 2205,
-        tenant_id: str = "hydraulic_lab",
-        asset_id: str = "hydraulic_rig_01",
+        end_cycle: int = 10,
+        tenant_id: str = "metro_porto",
+        asset_id: str = "APU-01",
+        profile_id: Optional[str] = None,
+        episode_id: Optional[str] = None,
     ) -> List[EvidenceItem]:
         """
-        High-throughput range ingestion for cycles start_cycle to end_cycle.
-        Uses bulk idempotency checking, concurrent storage uploads, and batch persistence.
+        High-throughput range ingestion for windows/cycles start_cycle to end_cycle.
+        Dispatches automatically to MetroPTAdapter or HydraulicRigAdapter based on dataset profile.
         """
         from concurrent.futures import ThreadPoolExecutor
-        import linecache
 
-        profile_path = self.hydraulic_adapter.data_dir / "profile.txt"
-        has_profile = profile_path.exists()
-
-        # 1. Bulk Idempotency check: 1 single network query instead of N individual queries
+        resolved_profile = get_dataset_profile_service().get_profile_for_asset(asset_id, profile_id=profile_id)
         existing_map = self.database.find_cycles_in_range(tenant_id, asset_id, start_cycle, end_cycle)
-
         cycles_to_process = [c for c in range(start_cycle, end_cycle + 1) if c not in existing_map]
         newly_created_items: List[EvidenceItem] = []
         uploads_to_execute = []
 
-        # 2. Extract and prepare new cycles (with per-cycle exception isolation)
-        for cycle_id in cycles_to_process:
-            try:
-                canonical, parquet_bytes, raw_sha256, extra_meta = self.hydraulic_adapter.extract_canonical(
-                    cycle_id=cycle_id,
-                    tenant_id=tenant_id,
-                    asset_id=asset_id,
-                )
+        if resolved_profile.adapter_key == "metropt3" and cycles_to_process:
+            ep_key = episode_id or "APR_18"
+            ep_df = self.metropt_adapter.load_episode_dataframe(episode_id=ep_key)
+            all_windows = self.metropt_adapter.build_window_slices(ep_df, window_seconds=300)
+            window_by_idx = {w_idx: (ev_dt, w_df) for w_idx, ev_dt, w_df in all_windows}
+            prev_dt = None
+            for cycle_id in cycles_to_process:
+                if cycle_id not in window_by_idx:
+                    continue
+                ev_dt, w_df = window_by_idx[cycle_id]
+                try:
+                    canonical, parquet_bytes, raw_sha256, extra_meta = self.metropt_adapter.extract_canonical(
+                        cycle_id=cycle_id,
+                        tenant_id=tenant_id,
+                        asset_id=asset_id,
+                        episode_id=ep_key,
+                        window_df=w_df,
+                        previous_event_time=prev_dt,
+                    )
+                    prev_dt = ev_dt
+                    raw_file_name = extra_meta.get("raw_file_name", f"window_{cycle_id:04d}.parquet")
+                    storage_path = f"telemetry/{tenant_id}/{asset_id}/{raw_file_name}"
+                    uploads_to_execute.append((storage_path, parquet_bytes))
+                    newly_created_items.append(
+                        EvidenceItem(
+                            tenant_id=tenant_id,
+                            asset_id=asset_id,
+                            profile_id=resolved_profile.profile_id,
+                            operating_context=extra_meta.get("operating_context"),
+                            component_id="compressor",
+                            evidence_type="TELEMETRY_CYCLE",
+                            cycle_id=cycle_id,
+                            raw_file_name=raw_file_name,
+                            raw_storage_path=storage_path,
+                            raw_file_sha256=raw_sha256,
+                            event_time=canonical.timestamps.event_time,
+                            ingestion_time=canonical.timestamps.ingestion_time,
+                            available_time=canonical.timestamps.available_time,
+                            ingestion_latency_ms=canonical.timestamps.ingestion_latency_ms,
+                            processing_latency_ms=canonical.timestamps.processing_latency_ms,
+                            quality_flag=extra_meta.get("quality_flag", "NOMINAL"),
+                            canonical_data=canonical.model_dump(by_alias=True, mode="json"),
+                        )
+                    )
+                except Exception as e:
+                    logger.error(f"Error processing MetroPT-3 window {cycle_id}: {e}", exc_info=True)
+        else:
+            profile_path = self.hydraulic_adapter.data_dir / "profile.txt"
+            for cycle_id in cycles_to_process:
+                try:
+                    canonical, parquet_bytes, raw_sha256, extra_meta = self.hydraulic_adapter.extract_canonical(
+                        cycle_id=cycle_id,
+                        tenant_id=tenant_id,
+                        asset_id=asset_id,
+                    )
 
-                raw_file_name = f"cycle_{cycle_id:04d}.parquet"
-                storage_path = f"telemetry/{tenant_id}/{asset_id}/{raw_file_name}"
-                uploads_to_execute.append((storage_path, parquet_bytes))
+                    raw_file_name = f"cycle_{cycle_id:04d}.parquet"
+                    storage_path = f"telemetry/{tenant_id}/{asset_id}/{raw_file_name}"
+                    uploads_to_execute.append((storage_path, parquet_bytes))
 
-                # PREVIOUS RANGE EVALUATION (Preserved as comment):
-                # quality_flag = "NOMINAL"
-                # if has_profile:
-                #     line = linecache.getline(str(profile_path), cycle_id).strip()
-                #     if line:
-                #         cols = line.split()
-                #         if len(cols) >= 3 and int(cols[2]) > 0:
-                #             quality_flag = "DEGRADED_LEAK"
-                # elif cycle_id == 211 or (211 <= cycle_id <= 220):
-                #     quality_flag = "DEGRADED_LEAK"
+                    signal_quality = extra_meta.get("quality_flag", "NOMINAL")
+                    quality_flag = self.determine_overall_quality(signal_quality, profile_path, cycle_id)
 
-                signal_quality = extra_meta.get("quality_flag", "NOMINAL")
-                quality_flag = self.determine_overall_quality(signal_quality, profile_path, cycle_id)
-
-                evidence_item = EvidenceItem(
-                    tenant_id=tenant_id,
-                    asset_id=asset_id,
-                    component_id="system",
-                    evidence_type="TELEMETRY_CYCLE",
-                    cycle_id=cycle_id,
-                    raw_file_name=raw_file_name,
-                    raw_storage_path=storage_path,
-                    raw_file_sha256=raw_sha256,
-                    event_time=canonical.timestamps.event_time,
-                    ingestion_time=canonical.timestamps.ingestion_time,
-                    available_time=canonical.timestamps.available_time,
-                    ingestion_latency_ms=canonical.timestamps.ingestion_latency_ms,
-                    processing_latency_ms=canonical.timestamps.processing_latency_ms,
-                    quality_flag=quality_flag,
-                    canonical_data=canonical.model_dump(by_alias=True, mode="json"),
-                )
-                newly_created_items.append(evidence_item)
-            except Exception as e:
-                logger.error(f"Error processing cycle {cycle_id} in range batch: {e}", exc_info=True)
+                    evidence_item = EvidenceItem(
+                        tenant_id=tenant_id,
+                        asset_id=asset_id,
+                        profile_id="uci_hydraulic_test_bench",
+                        operating_context="STEADY_CYCLE",
+                        component_id="system",
+                        evidence_type="TELEMETRY_CYCLE",
+                        cycle_id=cycle_id,
+                        raw_file_name=raw_file_name,
+                        raw_storage_path=storage_path,
+                        raw_file_sha256=raw_sha256,
+                        event_time=canonical.timestamps.event_time,
+                        ingestion_time=canonical.timestamps.ingestion_time,
+                        available_time=canonical.timestamps.available_time,
+                        ingestion_latency_ms=canonical.timestamps.ingestion_latency_ms,
+                        processing_latency_ms=canonical.timestamps.processing_latency_ms,
+                        quality_flag=quality_flag,
+                        canonical_data=canonical.model_dump(by_alias=True, mode="json"),
+                    )
+                    newly_created_items.append(evidence_item)
+                except Exception as e:
+                    logger.error(f"Error processing cycle {cycle_id} in range batch: {e}", exc_info=True)
 
         # 3. Concurrent Storage Uploads (8 threads with per-task exception isolation)
         if uploads_to_execute:

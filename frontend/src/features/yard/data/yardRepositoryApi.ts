@@ -6,6 +6,8 @@ import type {
   BaselineCreateRequest,
   ClaimCreateRequest,
   ClaimItem,
+  PostRepairSignoffRequest,
+  PostRepairSignoffResponse,
 } from '../../../core/models/workspace';
 import type { YardRepository } from './yardRepository';
 
@@ -14,13 +16,25 @@ export const yardRepositoryApi: YardRepository = {
     const res = await apiClient.get<AssetItem[]>(API_ENDPOINTS.assets);
     return res.data;
   },
-  async getBaseline(assetId: string): Promise<AssetBaselineResponse> {
-    const res = await apiClient.get<AssetBaselineResponse>(API_ENDPOINTS.assetBaseline(assetId));
+  async getBaseline(assetId: string, version?: string): Promise<AssetBaselineResponse> {
+    const res = await apiClient.get<AssetBaselineResponse>(API_ENDPOINTS.assetBaseline(assetId), {
+      params: version ? { version } : undefined,
+    });
     return res.data;
   },
   async saveBaseline(assetId: string, req: BaselineCreateRequest): Promise<AssetBaselineResponse> {
     const res = await apiClient.post<AssetBaselineResponse>(
       API_ENDPOINTS.assetBaseline(assetId),
+      req
+    );
+    return res.data;
+  },
+  async verifyBaselineSignoff(
+    assetId: string,
+    req: PostRepairSignoffRequest
+  ): Promise<PostRepairSignoffResponse> {
+    const res = await apiClient.post<PostRepairSignoffResponse>(
+      API_ENDPOINTS.assetBaselineSignoff(assetId),
       req
     );
     return res.data;

@@ -133,15 +133,15 @@ export const ClaimReplayPage: React.FC = () => {
     <>
       <PageHeader
         eyebrow="RETROSPECTIVE EVIDENCE REVIEW"
-        title="Claim replay"
-        subtitle="Play the evidence timeline, move to a cut-off, and see whether the evidence available then justified each proposed action."
-        action={<StatusTag label="Simulated decisions on demonstration data" tone="amber" />}
+        title="Episode & Claim replay"
+        subtitle="Play the MetroPT-3 evidence timeline, move to a cut-off window, and inspect whether evidence then justified each compressor action."
+        action={<StatusTag label="PROVISIONAL_ILLUSTRATIVE · UCI MetroPT-3" tone="amber" />}
       />
 
       <div className="grid">
         <div>
           <SectionCard
-            title={`${scenarioId === 'A' || scenarioId === 'A2' ? 'Claim DEMO-CLM-204 · ' : 'Replay · '}Asset ${scenario.asset}`}
+            title={`${scenarioId === 'A' || scenarioId === 'A2' ? 'Case CLM-APU01-2020-04 · ' : 'Replay · '}Asset ${scenario.asset}`}
           >
             <div className="field" style={{ margin: '0 0 10px' }}>
               <label htmlFor="scenarioSelect">SCENARIO (each has its own identity)</label>
@@ -225,7 +225,7 @@ export const ClaimReplayPage: React.FC = () => {
                   CUT-OFF: CYCLE {currentStep.cycle} ({clampedIdx + 1}/{steps.length})
                 </span>
                 <div className="small muted" style={{ marginTop: '2px', fontFamily: 'inherit' }}>
-                  Illustrative monotonic cycle index grounded in UCI Hydraulic sensor profiles.
+                  5-minute evaluation windows grounded in UCI MetroPT-3 (#791) air compressor telemetry.
                 </div>
               </div>
             </div>

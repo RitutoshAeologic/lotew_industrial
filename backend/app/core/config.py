@@ -73,12 +73,36 @@ class Settings(BaseSettings):
         """Prefer Service Role Key for server-side persistence, fallback to SUPABASE_KEY."""
         return self.SUPABASE_SERVICE_ROLE_KEY or self.SUPABASE_KEY or self.SUPABASE_ANON_KEY
 
+    # ── Dataset & Engine Controls ─────────────────────────────────────────────
+    ACTIVE_DATASET_PROFILE: str = Field(
+        default="metropt3_air_compressor",
+        validation_alias="ACTIVE_DATASET_PROFILE",
+    )
+    ENABLE_TTL_SWEEPER: bool = Field(
+        default=False,
+        validation_alias="ENABLE_TTL_SWEEPER",
+    )
+    METROPT_DATA_DIR: str = Field(
+        default="",
+        validation_alias="METROPT_DATA_DIR",
+    )
+
     # ── Dataset Location ──────────────────────────────────────────────────────
     # Searches relative to project root or workspace
     HYDRAULIC_DATA_DIR: str = Field(
         default="",
         validation_alias="HYDRAULIC_DATA_DIR"
     )
+
+    def get_metropt_data_path(self) -> Path:
+        """Resolve the path to the UCI MetroPT-3 dataset directory."""
+        if self.METROPT_DATA_DIR:
+            p = Path(self.METROPT_DATA_DIR)
+            if p.exists():
+                return p
+        backend_root = Path(__file__).resolve().parent.parent.parent
+        local_metro = backend_root / "data" / "metropt"
+        return local_metro
 
     def get_hydraulic_data_path(self) -> Path:
         """Resolve the path to the 17 UCI hydraulic sensor files."""

@@ -29,10 +29,10 @@ class TrajectoryEvent(BaseModel):
 
 
 class ReplayEvaluationRequest(BaseModel):
-    tenant_id: str = "TEN-DEMO-YARD-01"
-    asset_id: str = "EX-204"
-    cutoff_cycle: int = 1811
-    scenario_id: str = "SCENARIO_A"  # SCENARIO_A (Alert Dismissed) | SCENARIO_A2 (Service Requested)
+    tenant_id: str = "metro_porto"
+    asset_id: str = "APU-01"
+    cutoff_cycle: int = 4
+    scenario_id: str = "SCENARIO_A"  # SCENARIO_A (Apr 18) | SCENARIO_A2 (Apr 18 Mitigated) | SCENARIO_B (May 29) | SCENARIO_C (Jun 5-8 Post-Repair)
     user_role: str = "INSURER_REVIEWER"
     insurer_id: Optional[str] = "INS-DEMO-01"
 
@@ -49,9 +49,14 @@ class ActionVerdictSummary(BaseModel):
 
 class DecisionRecordResponse(BaseModel):
     decision_id: str
-    case_id: str = "CASE-DEMO-204"
-    asset_id: str = "EX-204"
-    tenant_id: str = "TEN-DEMO-YARD-01"
+    case_id: str = "CLM-APU01-2020-04"
+    asset_id: str = "APU-01"
+    tenant_id: str = "metro_porto"
+    profile_id: str = "metropt3_air_compressor"
+    operating_context: Optional[str] = None
+    expires_at: Optional[datetime] = None
+    supersedes_decision_id: Optional[str] = None
+    superseded_by_expiry: bool = False
     operator_id: str = "OP-DEMO-01"
     insurer_id: str = "INS-DEMO-01"
     policy_number: str = "POL-DEMO-8812"
@@ -82,7 +87,7 @@ class DecisionRecordResponse(BaseModel):
 
 class ClaimDeterminationRequest(BaseModel):
     """Independent insurer note/determination stored separately from Lotew's Core evaluation."""
-    claim_id: str = "CASE-DEMO-204"
+    claim_id: str = "CLM-APU01-2020-04"
     decision_id: str
     determination: str  # Insurer's own status note (e.g., 'UNDER_REVIEW', 'CLOSED_BY_INSURER')
     notes: str
@@ -102,8 +107,8 @@ class ClaimDeterminationResponse(BaseModel):
 
 
 class AlertActionRequest(BaseModel):
-    asset_id: str = "EX-204"
-    cycle_id: int = 1811
+    asset_id: str = "APU-01"
+    cycle_id: int = 4
     action: str  # 'DISMISS_ALERT' or 'RAISE_SERVICE_REQUEST'
     operator_notes: Optional[str] = None
     operator_user_id: str = "operator@demo-contractor.example.test"
@@ -116,3 +121,39 @@ class AlertActionResponse(BaseModel):
     outcome_status: str = "UNKNOWN"
     message: str
     timestamp: datetime = Field(default_factory=utc_now)
+
+
+class PostRepairSignoffRequest(BaseModel):
+    """Stage 2 independent sign-off for post-repair Baseline v2 promotion."""
+    asset_id: str = "APU-01"
+    baseline_id: str = "BL-APU01-v2"
+    verifier_id: str = "chief.engineer@metro-porto.example.test"
+    verifier_provenance_group: str = "INDEPENDENT_QA_SIGN_OFF"
+    notes: Optional[str] = "Post-repair steady-state telemetry verified."
+
+
+class PostRepairSignoffResponse(BaseModel):
+    baseline_id: str
+    asset_id: str
+    validity_status: str
+    maturation_stage: str
+    clean_active_windows: int
+    required_active_windows: int
+    independently_verified: bool
+    signoff_actor: Optional[str] = None
+    signoff_at: Optional[datetime] = None
+    message: str
+
+
+class ExpiryStatusResponse(BaseModel):
+    asset_id: str
+    checked_at: datetime = Field(default_factory=utc_now)
+    ttl_seconds: int = 900
+    last_telemetry_at: Optional[datetime] = None
+    active_decision_id: Optional[str] = None
+    active_verdict: Optional[str] = None
+    expires_at: Optional[datetime] = None
+    remaining_seconds: Optional[int] = None
+    is_expired: bool = False
+    superseded_by_decision_id: Optional[str] = None
+    sweeper_enabled: bool = False

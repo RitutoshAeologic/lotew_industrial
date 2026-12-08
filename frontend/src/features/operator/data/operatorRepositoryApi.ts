@@ -8,14 +8,23 @@ import type {
 import type { AlertActionRequest, AlertActionResponse } from '../../../core/models/replay';
 import type {
   AssetTelemetryResponse,
+  ExpiryStatusResponse,
   OperatorDecisionLogItem,
   OperatorHistoryItem,
 } from '../../../core/models/workspace';
 import type { OperatorRepository } from './operatorRepository';
 
 export const operatorRepositoryApi: OperatorRepository = {
-  async getTelemetry(assetId: string): Promise<AssetTelemetryResponse> {
-    const res = await apiClient.get<AssetTelemetryResponse>(API_ENDPOINTS.assetTelemetry(assetId));
+  async getTelemetry(assetId: string, episode?: string): Promise<AssetTelemetryResponse> {
+    const res = await apiClient.get<AssetTelemetryResponse>(API_ENDPOINTS.assetTelemetry(assetId), {
+      params: episode ? { episode } : undefined,
+    });
+    return res.data;
+  },
+  async getExpiryStatus(assetId: string, triggerSweep = false): Promise<ExpiryStatusResponse> {
+    const res = await apiClient.get<ExpiryStatusResponse>(API_ENDPOINTS.operationsExpiryStatus, {
+      params: { asset_id: assetId, trigger_sweep: triggerSweep },
+    });
     return res.data;
   },
   async ingestCycle(cycleId: number, tenantId: string, assetId: string): Promise<void> {

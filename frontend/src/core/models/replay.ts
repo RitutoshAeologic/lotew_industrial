@@ -79,6 +79,11 @@ export interface DecisionRecordResponse {
   case_id: string;
   asset_id: string;
   tenant_id: string;
+  profile_id?: string;
+  operating_context?: string | null;
+  expires_at?: string | null;
+  supersedes_decision_id?: string | null;
+  superseded_by_expiry?: boolean;
   operator_id: string;
   insurer_id: string;
   policy_number: string;

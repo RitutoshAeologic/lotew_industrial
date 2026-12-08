@@ -16,12 +16,14 @@ def utc_now() -> datetime:
 
 class TimestampsBlock(BaseModel):
     """
-    Forensic 3-Timestamp Architecture.
-    - event_time: Physical real-world occurrence (Anchor Epoch + (N-1)*60s or maintenance date)
+    Forensic Multi-Timestamp Architecture.
+    - documented_time: Optional human/maintenance record creation timestamp
+    - event_time: Physical real-world occurrence
     - ingestion_time: Moment raw byte payload reached the API gateway
     - available_time: Moment Parquet compression & canonical JSON persisted to memory/DB
     - latencies: Millisecond differentials proving temporal causality
     """
+    documented_time: Optional[datetime] = None
     event_time: Optional[datetime] = None
     ingestion_time: datetime = Field(default_factory=utc_now)
     available_time: datetime = Field(default_factory=utc_now)
@@ -54,6 +56,8 @@ class CanonicalObservation(BaseModel):
     asset: Dict[str, Any]
     timestamps: TimestampsBlock
     measurements: Dict[str, Any]
+    profile_id: str = "metropt3_air_compressor"
+    operating_context: Optional[str] = None
     metadata: Optional[Dict[str, Any]] = None
 
     class Config:
@@ -68,12 +72,15 @@ class EvidenceItem(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid4()))
     tenant_id: str
     asset_id: str
+    profile_id: Optional[str] = None
+    operating_context: Optional[str] = None
     component_id: Optional[str] = "system"
     evidence_type: str  # 'PDF_DOCUMENT' | 'TELEMETRY_CYCLE'
     cycle_id: Optional[int] = None
     raw_file_name: str
     raw_storage_path: str
     raw_file_sha256: str
+    documented_time: Optional[datetime] = None
     event_time: Optional[datetime] = None
     ingestion_time: datetime = Field(default_factory=utc_now)
     available_time: datetime = Field(default_factory=utc_now)
@@ -85,18 +92,22 @@ class EvidenceItem(BaseModel):
 
 
 class IngestCycleRequest(BaseModel):
-    cycle_id: int = Field(..., ge=1, le=2205, description="UCI Hydraulic Operational Cycle Number (1 to 2205)")
-    tenant_id: str = Field(default="hydraulic_lab", description="Logical multi-tenant identifier")
-    asset_id: str = Field(default="hydraulic_rig_01", description="Monitored industrial rig ID")
+    cycle_id: int = Field(..., ge=1, le=500000, description="Operational window/cycle index")
+    tenant_id: str = Field(default="metro_porto", description="Logical multi-tenant identifier")
+    asset_id: str = Field(default="APU-01", description="Monitored industrial asset ID")
+    profile_id: Optional[str] = Field(default=None, description="Optional dataset profile override")
+    episode_id: Optional[str] = Field(default=None, description="Optional MetroPT-3 episode key (APR_18, MAY_29, JUN_05_08, FEB_HEALTHY)")
     simulate_packet_loss_pct: float = Field(default=0.0, ge=0.0, le=100.0, description="Optional packet loss simulation percentage")
     simulate_distortion: Optional[str] = Field(default=None, description="Optional signal distortion simulation ('SPIKE' | 'FLATLINE')")
 
 
 class IngestRangeRequest(BaseModel):
-    start_cycle: int = Field(default=1, ge=1, le=2205, description="Starting cycle number (1 to 2205)")
-    end_cycle: int = Field(default=2205, ge=1, le=2205, description="Ending cycle number (1 to 2205)")
-    tenant_id: str = Field(default="hydraulic_lab", description="Logical multi-tenant identifier")
-    asset_id: str = Field(default="hydraulic_rig_01", description="Monitored industrial rig ID")
+    start_cycle: int = Field(default=1, ge=1, le=500000, description="Starting window/cycle number")
+    end_cycle: int = Field(default=10, ge=1, le=500000, description="Ending window/cycle number")
+    tenant_id: str = Field(default="metro_porto", description="Logical multi-tenant identifier")
+    asset_id: str = Field(default="APU-01", description="Monitored industrial asset ID")
+    profile_id: Optional[str] = Field(default=None, description="Optional dataset profile override")
+    episode_id: Optional[str] = Field(default=None, description="Optional MetroPT-3 episode key")
 
 
 class HealthResponse(BaseModel):

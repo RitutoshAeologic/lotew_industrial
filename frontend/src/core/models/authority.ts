@@ -16,9 +16,15 @@ export interface RoleMeta {
   nav: NavItem[];
 }
 
-export type ActionKey = 'inspect' | 'replace' | 'continue';
+export type ActionKey = 'inspect' | 'continue' | 'restart' | 'isolate';
 
-export type ProposedActionType = 'INSPECT_PUMP' | 'REPLACE_PUMP' | 'CONTINUE_OPERATION';
+export type ProposedActionType =
+  | 'INSPECT_COMPRESSOR'
+  | 'CONTINUE_OPERATION'
+  | 'POST_REPAIR_RESTART'
+  | 'ISOLATE_OR_REPAIR'
+  | 'INSPECT_PUMP'
+  | 'REPLACE_PUMP';
 
 export type AuthorityVerdict = 'ACT' | 'WAIT' | 'GET_MORE_EVIDENCE' | 'ENGINE_ERROR';
 
@@ -34,13 +40,19 @@ export interface BaselineRecord {
   baseline_id: string;
   asset_id: string;
   tenant_id: string;
+  profile_id?: string;
   baseline_origin: string;
   operating_regime: string;
   baseline_version: string;
   validity_status: BaselineValidityStatus;
   drift_status: string;
   stable_cycles_observed: number;
+  clean_active_windows?: number;
+  required_active_windows?: number;
   independently_verified: boolean;
+  signoff_actor?: string | null;
+  signoff_at?: string | null;
+  maturation_stage?: string;
   recorded_at?: string;
 }
 
@@ -58,6 +70,8 @@ export interface CausalObservationInput {
   observation_id?: string;
   tenant_id: string;
   asset_id: string;
+  profile_id?: string;
+  operating_context?: string;
   cycle_id: number;
   event_time: string;
   ingestion_time: string;
@@ -71,6 +85,7 @@ export interface CausalObservationInput {
 export interface ActionEvaluationRequest {
   tenant_id: string;
   asset_id: string;
+  profile_id?: string;
   proposed_action: ProposedActionType;
   cutoff_time?: string;
   cutoff_cycle: number;
@@ -113,6 +128,13 @@ export interface DecisionRecord8Field {
   independent_sources_count: number;
   excluded_fault_channels: string[];
   linked_events: LaterOutcomeEvent[];
+  profile_id?: string;
+  operating_context?: string | null;
+  documented_time?: string | null;
+  expires_at?: string | null;
+  supersedes_decision_id?: string | null;
+  superseded_by_expiry?: boolean;
+  provisional_status?: string;
   canonical_data_sha256: string;
   previous_hash: string;
   block_hash: string;
@@ -123,6 +145,8 @@ export interface ActionStandardRule {
   action: ProposedActionType;
   standard_id: string;
   version: string;
+  profile_id?: string;
+  provisional_status?: string;
   required_channels: string[];
   freshness_max_cycles: number;
   freshness_ttl_seconds: number;

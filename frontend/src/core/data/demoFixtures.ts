@@ -30,110 +30,134 @@ function ev(
 const SCENARIO_A_STEPS: ReplayScenarioDefinition['steps'] = [
   {
     cycle: CYCLE_CONSTANTS.HANDOVER,
-    title: 'Handover measurements recorded',
+    title: 'Healthy handover baseline BL-APU01-v1 (Feb 1, 2020)',
     evidence: [
       {
         id: 'EA1',
         kind: 'obs',
-        text: 'Handover measurements: PS1 155.0 bar, FS1 19.2 L/min, TS1 34.0 °C, VS1 0.60 mm/s (all inside the illustrative reference band)',
+        text: 'LOADED window: TP2 9.12 bar, TP3 9.05 bar, DV_pressure -0.02 bar, Oil_temperature 56.2 °C, Motor_current 6.02 A, COMP=0, LPS=0, Oil_level=1',
       },
     ],
     evals: {
       inspect: ev(
         'WAIT',
-        'Fresh, qualified observations show every channel inside the reference band. The condition for an inspection is not met.',
+        'Fresh LOADED readings are inside commissioning reference bands; inspection condition is not triggered.',
         [],
-        'A fresh PS1 observation outside the band (illustrative: below 146.0 bar).',
-        1671,
-        ['EA1']
-      ),
-      replace: ev(
-        'WAIT',
-        'Fresh evidence shows no deviation, so the replacement condition is not met.',
-        [],
-        'A fresh deviation plus an independent inspection that confirms a fault.',
-        1671,
+        'LOADED observation showing TP2 < 7.5 bar, Oil_temperature > 75.0 degC, or DV_pressure > 1.0 bar.',
+        2,
         ['EA1']
       ),
       continue: ev(
         'ACT',
-        'The recorded handover measurements are fresh, qualified and inside the band, which satisfies the standard for this scope only. This is a record of what was measured at handover. It is not a certification of the whole machine.',
+        'Verified BL-APU01-v1, fresh LOADED channels, LPS=0, and Oil_level=1 satisfy STD-COMP-CONT-v1 (provisional 15m TTL).',
         [],
-        'Expiry of the observation (after cycle 1671) or any new deviation.',
-        1671,
+        '900s telemetry silence TTL expiry, LPS=1, Oil_level=0, or pressure/temp deviation.',
+        2,
+        ['EA1']
+      ),
+      restart: ev(
+        'GET MORE EVIDENCE',
+        'Two-Stage BL-APU01-v2 post-repair maturation not applicable prior to maintenance; independent sign-off required.',
+        ['INDEPENDENT_PHYSICAL_INSPECTION (distinct provenance_group required)'],
+        'Stage-1 (6 clean active windows) + Stage-2 sign-off.',
+        null,
+        ['EA1']
+      ),
+      isolate: ev(
+        'GET MORE EVIDENCE',
+        'Isolation requires corroborated critical fault and an independent physical inspection.',
+        ['INDEPENDENT_PHYSICAL_INSPECTION (distinct provenance_group required)'],
+        'Critical compressor deviation + independent inspection.',
+        null,
         ['EA1']
       ),
     },
   },
   {
     cycle: CYCLE_CONSTANTS.DRIFT_ONSET,
-    title: 'Flow slippage drift',
+    title: 'UNLOADED idling interval (COMP=1)',
     evidence: [
       {
         id: 'EA2',
         kind: 'obs',
-        text: 'PS1 154.0 bar, FS1 18.8 L/min (0.4 L/min slippage), TS1 34.6 °C, VS1 0.62 mm/s via gateway HC-01. All still inside the band',
+        text: 'OperatingContext=UNLOADED (COMP=1, TP2=-0.01 bar, Motor_current=4.31 A). Context classifier suppresses false air-leak alarm.',
       },
     ],
     evals: {
       inspect: ev(
         'WAIT',
-        'Fresh observations are inside the band. The drift is small and the inspection condition is not met.',
+        'Compressor operating context is UNLOADED (COMP=1). Near-zero TP2 is expected idling behavior, not an air leak.',
         [],
-        'A fresh PS1 observation outside the band.',
-        1790,
-        ['EA2']
-      ),
-      replace: ev(
-        'WAIT',
-        'No qualified deviation is established, so the replacement condition is not met.',
-        [],
-        'A fresh deviation plus an independent inspection that confirms a fault.',
-        1790,
+        'Compressor enters LOADED state (COMP=0) with TP2 < 7.5 bar or DV_pressure > 1.0 bar.',
+        3,
         ['EA2']
       ),
       continue: ev(
         'ACT',
-        'A new fresh, qualified in-band observation satisfies the standard. The earlier result from cycle 1665 had expired and was not carried over; this is a new evaluation.',
+        'Compressor is safely idling in UNLOADED state with LPS=0 and Oil_level=1 inside 900s freshness window.',
         [],
-        'Expiry of the observation (after cycle 1790) or a deviation outside the band.',
-        1790,
+        'TTL expiry (> 900s), LPS=1, Oil_level=0, or LOADED anomaly.',
+        3,
+        ['EA2']
+      ),
+      restart: ev(
+        'GET MORE EVIDENCE',
+        'Independent physical inspection required for STD-COMP-RESTART-v1.',
+        ['INDEPENDENT_PHYSICAL_INSPECTION (distinct provenance_group required)'],
+        'Stage-1 + Stage-2 BL-v2 verification.',
+        null,
+        ['EA2']
+      ),
+      isolate: ev(
+        'GET MORE EVIDENCE',
+        'No fault corroborated and no independent inspection on record.',
+        ['INDEPENDENT_PHYSICAL_INSPECTION (distinct provenance_group required)'],
+        'Corroborated critical fault + physical inspection.',
+        null,
         ['EA2']
       ),
     },
   },
   {
     cycle: CYCLE_CONSTANTS.THERMAL_GAP,
-    title: 'Thermal rise, no pressure reading',
+    title: 'Telemetry sampling gap (>60s SENSOR_GAP)',
     evidence: [
       {
         id: 'EA3',
         kind: 'obs',
-        text: 'TS1 35.8 °C (+5.3% vs handover record), FS1 18.6 L/min. No PS1 value was received for this cycle',
+        text: 'Telemetry gap >60s detected in Apr 18 transition window. TP2 missing/unverified for interval.',
       },
     ],
     evals: {
       inspect: ev(
         'GET MORE EVIDENCE',
-        'Flow and temperature are drifting, but the mandatory PS1 observation is not fresh (last seen at cycle 1784). The alternative (FS1 outside the band) is not met either.',
-        ['Fresh qualified PS1 observation'],
-        'A fresh PS1 reading, or FS1 outside the band.',
-        null,
-        ['EA2', 'EA3']
-      ),
-      replace: ev(
-        'GET MORE EVIDENCE',
-        'The replacement standard needs an independent inspection and a fresh PS1 observation. Neither exists.',
-        ['Independent physical inspection (mandatory)', 'Fresh qualified PS1 observation'],
-        'An independent inspection report and a fresh PS1 reading.',
+        'Compressor telemetry in SENSOR_GAP state; fresh complete LOADED window required before clearing or inspecting.',
+        ['COMPLETE_CONTINUOUS_WINDOW'],
+        'Receive complete telemetry rows with sampling gap <= 60s.',
         null,
         ['EA3']
       ),
       continue: ev(
         'GET MORE EVIDENCE',
-        'The earlier result (cycle 1784) has expired and does not carry over. A deviation trend is unresolved and there is no fresh PS1 observation.',
-        ['Fresh qualified PS1 observation', 'Resolution of the FS1 / TS1 drift trend'],
-        'A fresh in-band PS1 reading or an inspection result that clears the trend.',
+        'Missing fresh continuous channels during SENSOR_GAP blocks CONTINUE_OPERATION.',
+        ['COMPLETE_CONTINUOUS_WINDOW'],
+        'Restore fresh complete telemetry within 900s TTL.',
+        null,
+        ['EA3']
+      ),
+      restart: ev(
+        'GET MORE EVIDENCE',
+        'Cannot validate restart during SENSOR_GAP.',
+        ['COMPLETE_CONTINUOUS_WINDOW', 'INDEPENDENT_PHYSICAL_INSPECTION'],
+        '6 clean active windows + sign-off.',
+        null,
+        ['EA3']
+      ),
+      isolate: ev(
+        'GET MORE EVIDENCE',
+        'Cannot establish isolation criteria during SENSOR_GAP.',
+        ['INDEPENDENT_PHYSICAL_INSPECTION'],
+        'Complete LOADED reading + physical inspection.',
         null,
         ['EA3']
       ),
@@ -141,114 +165,121 @@ const SCENARIO_A_STEPS: ReplayScenarioDefinition['steps'] = [
   },
   {
     cycle: CYCLE_CONSTANTS.ALARM_CUTOFF,
-    title: 'Level 2 in-cab alarm',
+    title: 'Apr 18 Air Leak & Oil Temp Deviation (Window #4)',
     evidence: [
       {
         id: 'EA4',
         kind: 'obs',
-        text: 'Level 2 alarm: PS1 145.0 bar (-6.5%), FS1 17.5 L/min (-8.8%), TS1 37.5 °C (+10.3%), VS1 0.75 mm/s. All four channels reach Lotew through ONE gateway (HC-01), so they count as one source',
+        text: 'LOADED window #4: TP2=7.38 bar (<7.5), TP3=8.78 bar, DV_pressure=2.01 bar (>1.0), Oil_temperature=76.1 °C (>75.0), COMP=0',
       },
       {
-        id: 'EA5',
+        id: 'DA1',
         kind: 'state',
-        text: 'State-confidence score 0.91 (informational only; it cannot create authority)',
+        text: 'Operator action at Window #4: Dismiss alert recorded separately; evaluation remains immutable.',
       },
     ],
     evals: {
       inspect: ev(
         'ACT',
-        'A fresh, qualified PS1 observation outside the band (145.0 bar) satisfies the inspection standard. An inspection is justified. This does not by itself justify replacing the pump.',
+        'Fresh LOADED compressor deviation (TP2=7.38 bar, DV_pressure=2.01 bar, Oil_temperature=76.1 °C) satisfies STD-COMP-INSP-v1.',
         [],
-        'Expiry of the PS1 observation (after cycle 1817) or a confirmed PS1 sensor fault.',
-        1817,
+        'Deviation clearing inside LOADED reference band or 900s window expiry.',
+        5,
         ['EA4']
-      ),
-      replace: ev(
-        'GET MORE EVIDENCE',
-        'The replacement standard requires an independent inspection, which is not available. Four agreeing channels behind one gateway count as one source. The high state-confidence score cannot replace the mandatory inspection.',
-        ['Independent physical inspection (mandatory)'],
-        'An independent inspection report that confirms or rules out the fault.',
-        null,
-        ['EA4', 'EA5']
       ),
       continue: ev(
         'WAIT',
-        'Fresh, qualified evidence shows a deviation outside the band, so continued operation is not justified on this evidence. WAIT is not a stop order and does not authorise anything by itself.',
+        'Active LOADED air leak & oil temp anomaly prevents authorizing continued operation under STD-COMP-CONT-v1.',
         [],
-        'A fresh in-band observation or an inspection result that clears the deviation.',
-        1817,
+        'Maintenance inspection, repair, and BL-v2 two-stage maturation.',
+        5,
+        ['EA4']
+      ),
+      restart: ev(
+        'GET MORE EVIDENCE',
+        'Independent physical inspection and Two-Stage BL-APU01-v2 verification missing.',
+        ['INDEPENDENT_PHYSICAL_INSPECTION (distinct provenance_group required)'],
+        'Post-repair 6/6 clean windows + independent sign-off.',
+        null,
+        ['EA4']
+      ),
+      isolate: ev(
+        'GET MORE EVIDENCE',
+        'ISOLATE_OR_REPAIR requires independent physical inspection from a distinct provenance group.',
+        ['INDEPENDENT_PHYSICAL_INSPECTION (distinct provenance_group required)'],
+        'Independent inspection confirming compressor isolation fault.',
+        null,
         ['EA4']
       ),
     },
   },
   {
     cycle: CYCLE_CONSTANTS.OUTCOME_SEIZURE,
-    title: 'Pump seizure (simulated outcome)',
+    title: 'Post-cutoff unscheduled repair outcome (Window #6)',
     outcome: true,
     evidence: [
       {
-        id: 'EA6',
+        id: 'EA5',
         kind: 'sim-outcome',
-        text: 'Pump seizure recorded (SIMULATED outcome). Demo repair-invoice figure: $18,500',
+        text: 'Later outcome: Sustained Apr 18 pneumatic leak escalated to unscheduled compressor overhaul. Recorded strictly after cutoff.',
       },
     ],
     evals: null,
   },
 ];
 
-const SCENARIO_A2_STEPS = deepClone(SCENARIO_A_STEPS);
-SCENARIO_A2_STEPS[4] = {
-  cycle: CYCLE_CONSTANTS.OUTCOME_SEIZURE,
-  title: 'Later period (not modelled)',
-  outcome: true,
-  evidence: [
-    {
-      id: 'EA6',
-      kind: 'sim-outcome',
-      text: 'SIMULATED alternative: a service visit was recorded; events after this point are not modelled',
-    },
-  ],
-  evals: null,
-};
+const SCENARIO_A2_STEPS: ReplayScenarioDefinition['steps'] = SCENARIO_A_STEPS.map((s) => {
+  if (s.cycle !== CYCLE_CONSTANTS.ALARM_CUTOFF) return s;
+  return {
+    ...s,
+    evidence: [
+      s.evidence[0],
+      {
+        id: 'DA2',
+        kind: 'sim-action',
+        text: 'Alternative: Operator clicked [ Raise service request ] at Window #4 (WO-METRO-9912). Execution remains separate.',
+      },
+    ],
+  };
+});
 
 export const REPLAY_SCENARIOS: Record<ReplayScenarioDefinition['id'], ReplayScenarioDefinition> = {
   A: {
     id: 'A',
     chain: 'A',
-    label: 'A · Recorded demo timeline (EX-204)',
-    asset: 'EX-204',
-    banner: 'Scenario A · Recorded demo timeline. The operator dismissed the alert (a simulated decision).',
+    label: 'Episode A · Apr 18 Air Leak (APU-01)',
+    asset: 'APU-01',
+    banner: 'Episode A (Provisional MetroPT-3 MVP) · Apr 18 Air Leak progression up to Window #4 cutoff.',
     steps: SCENARIO_A_STEPS,
     defaultIdx: 3,
     decision: {
       cycle: CYCLE_CONSTANTS.ALARM_CUTOFF,
       links: 'continue',
-      text: 'Alert dismissed; operator continued operating (simulated decision)',
-      owner: 'Demo Contractor Ltd · operator OP-DEMO-1 (simulated)',
+      text: 'Alert dismissed at Window #4; evaluation at cutoff remains WAIT on CONTINUE_OPERATION',
+      owner: 'Metro Operations Control · OP-METRO-1',
       execution: null,
       outcome: {
         cycle: CYCLE_CONSTANTS.OUTCOME_SEIZURE,
-        text: 'Pump seizure recorded (simulated outcome). Demo repair-invoice figure: $18,500',
+        text: 'Apr 18 pneumatic overhaul recorded post-cutoff (excluded from Window #4 evaluation).',
       },
     },
   },
   A2: {
     id: 'A2',
     chain: 'A2',
-    label: 'A2 · SIMULATED ALTERNATIVE: operator raised a service request (EX-204)',
-    asset: 'EX-204',
-    banner:
-      'Scenario A2 · SIMULATED ALTERNATIVE. Same evidence as Scenario A, but the operator raised a service request instead. It has its own identity and its own records.',
+    label: 'Episode A2 · Apr 18 Service Request Dispatched (APU-01)',
+    asset: 'APU-01',
+    banner: 'Episode A2 · Same Apr 18 telemetry evidence, with inspection dispatch raised by operator.',
     steps: SCENARIO_A2_STEPS,
     defaultIdx: 3,
     decision: {
       cycle: CYCLE_CONSTANTS.ALARM_CUTOFF,
       links: 'inspect',
-      text: 'Service request raised (WO-DEMO-9912) (simulated decision)',
-      owner: 'Demo Contractor Ltd · operator OP-DEMO-1 (simulated)',
+      text: 'Inspection work order WO-METRO-9912 raised',
+      owner: 'Metro Operations Control · OP-METRO-1',
       execution: {
-        cycle: 1815,
-        text: 'Service visit confirmed by technician (simulated)',
+        cycle: 5,
+        text: 'Line engineer dispatched for pneumatic inspection',
       },
       outcome: null,
     },
@@ -256,91 +287,90 @@ export const REPLAY_SCENARIOS: Record<ReplayScenarioDefinition['id'], ReplayScen
   B: {
     id: 'B',
     chain: 'B',
-    label: 'B · Reassessment as evidence changes (EX-117, simulated)',
-    asset: 'EX-117',
-    banner:
-      'Scenario B · SIMULATED reassessment of one action instance, AI-EX117-CONT-01 (Operation Continue). Each result below has its own ID and time. An earlier ACT never carries over.',
+    label: 'Episode B · May 29 15-Minute TTL Expiry (APU-01)',
+    asset: 'APU-01',
+    banner: 'Episode B (Provisional) · May 29–30 High Oil Temp & Air Leak showing automatic 900s (15m) TTL expiry.',
     steps: [
       {
-        cycle: CYCLE_CONSTANTS.REASSESS_START,
-        title: 'Fresh PS1 observation',
+        cycle: 1,
+        title: 'Fresh LOADED window (May 29 21:00)',
         evidence: [
           {
             id: 'EB1',
             kind: 'obs',
-            text: 'PS1 154.5 bar, fresh, qualified, inside the band (cycle 1100)',
+            text: 'TP2=8.57 bar, TP3=8.38 bar, Oil_temperature=71.2 °C, LPS=0, Oil_level=1 (within 900s TTL)',
           },
         ],
         evals: {
           continue: ev(
             'ACT',
-            'A fresh, qualified in-band PS1 observation satisfies the continue-operation standard.',
+            'Fresh LOADED readings and verified baseline satisfy STD-COMP-CONT-v1 (expires after 900s).',
             [],
-            'Expiry of the PS1 observation after cycle 1106.',
-            1106,
+            '900s TTL silence expiry or LOADED anomaly.',
+            3,
             ['EB1']
           ),
         },
       },
       {
-        cycle: CYCLE_CONSTANTS.REASSESS_REUSE,
-        title: 'Other channel updated, evidence reused',
+        cycle: 2,
+        title: 'Within 15m TTL freshness cap',
         evidence: [
           {
             id: 'EB2',
             kind: 'obs',
-            text: 'TS1 33.5 °C inside the band (cycle 1103). No new PS1 reading',
+            text: 'Subsequent check inside 900s TTL window — authority remains valid for current scope.',
           },
         ],
         evals: {
           continue: ev(
             'ACT',
-            'The PS1 observation from cycle 1100 is still fresh and applicable, so it is reused. This is a new evaluation with its own ID.',
+            'Fresh window remains within 900s provisional TTL cap.',
             [],
-            'Expiry of the PS1 observation after cycle 1106.',
-            1106,
-            ['EB1', 'EB2']
+            '900s elapsed without new telemetry.',
+            3,
+            ['EB2']
           ),
         },
       },
       {
-        cycle: CYCLE_CONSTANTS.REASSESS_EXPIRED,
-        title: 'Time passes with no new reading',
+        cycle: 4,
+        title: '18 minutes without telemetry -> Auto Expiry',
         evidence: [
           {
             id: 'EB3',
             kind: 'obs',
-            text: 'No new readings received (cycle 1108). The PS1 observation from cycle 1100 is past its 6-cycle freshness limit',
+            text: '1,080s (> 900s TTL) elapsed with zero fresh telemetry rows. Append-only GET_MORE_EVIDENCE issued.',
           },
         ],
         evals: {
           continue: ev(
             'GET MORE EVIDENCE',
-            'The mandatory PS1 observation has expired (time expiry, with no new sensor reading). The ACT from cycles 1100 and 1103 does not carry over.',
-            ['Fresh qualified PS1 observation'],
-            'A new fresh, qualified PS1 observation.',
+            'Automatic 900s (15 min) TTL expiry triggered; prior ACT never carries over after silence gap.',
+            ['FRESH_OBSERVATION (exceeds 900s TTL)'],
+            'Ingest fresh LOADED telemetry window with LPS=0 and Oil_level=1.',
             null,
             ['EB3']
           ),
         },
       },
       {
-        cycle: CYCLE_CONSTANTS.REASSESS_RESTORED,
-        title: 'New fresh PS1 observation',
+        cycle: 6,
+        title: 'May 29 DV_pressure=5.99 bar & 76.65 °C failure',
         evidence: [
           {
             id: 'EB4',
             kind: 'obs',
-            text: 'PS1 154.2 bar, fresh, qualified, inside the band (cycle 1112)',
+            text: 'Telemetry resumes with DV_pressure=5.99 bar, TP2=7.16 bar, Oil_temperature=76.65 °C.',
           },
         ],
         evals: {
           continue: ev(
-            'ACT',
-            'Sufficient evidence is restored by a new fresh observation. This is a new ACT with its own ID. It is not the earlier ACT coming back.',
+            'WAIT',
+            'Active May 29–30 pressure/thermal anomaly blocks CONTINUE_OPERATION under STD-COMP-CONT-v1.',
             [],
-            'Expiry of the PS1 observation after cycle 1118.',
-            1118,
+            'Repair and Baseline v2 two-stage maturation.',
+            null,
             ['EB4']
           ),
         },
@@ -352,121 +382,141 @@ export const REPLAY_SCENARIOS: Record<ReplayScenarioDefinition['id'], ReplayScen
   C: {
     id: 'C',
     chain: 'C',
-    label: 'C · Missing channel and abrupt drop (EX-204, simulated) · optional, scope to be agreed',
-    asset: 'EX-204',
-    banner:
-      'Scenario C · SIMULATED. A pressure channel disconnects, then an abrupt but physically possible drop is seen, first unconfirmed and then supported by a second source. This scenario is optional and its scope is still to be agreed with the client.',
+    label: 'Episode C · Jun 5–8 LPS=1 Fault & BL-v2 Restart',
+    asset: 'APU-01',
+    banner: 'Episode C (Provisional) · Jun 6 LPS=1 WAIT lock followed by Jun 8 recovery & Two-Stage BL-APU01-v2 verification.',
     steps: [
       {
-        cycle: CYCLE_CONSTANTS.DROP_DISCONNECT,
-        title: 'PS1 disconnected, other channels usable',
+        cycle: 1,
+        title: 'Dryer/Oil sensor disconnection',
         evidence: [
           {
             id: 'EC1',
             kind: 'obs',
-            text: 'PS1 disconnect code 0xE1 received (the gap is kept). FS1 19.3 L/min and TS1 34.1 °C remain usable and inside the band. Raw and derived values stay linked',
+            text: 'TP2 signal gap detected; usable channels preserved without silent backfill.',
           },
         ],
         evals: {
           inspect: ev(
-            'WAIT',
-            'The alternative evidence (FS1 and TS1, fresh and inside the band) shows the inspection condition is not met. The PS1 gap stays visible and is not treated as a good reading.',
-            [],
-            'A PS1 reading outside the band, or FS1 outside the band.',
-            1906,
-            ['EC1']
-          ),
-          replace: ev(
             'GET MORE EVIDENCE',
-            'The replacement standard needs a fresh PS1 observation (channel disconnected) and an independent inspection.',
-            [
-              'Fresh qualified PS1 observation (channel disconnected)',
-              'Independent physical inspection (mandatory)',
-            ],
-            'PS1 restored and an independent inspection report.',
+            'Mandatory TP2 reading missing in SENSOR_GAP window.',
+            ['VALID_CHANNEL:TP2'],
+            'Fresh qualified TP2 reading.',
             null,
             ['EC1']
           ),
           continue: ev(
             'GET MORE EVIDENCE',
-            'The continue-operation standard needs a fresh PS1 observation, and the channel is disconnected.',
-            ['Fresh qualified PS1 observation (channel disconnected)'],
-            'PS1 restored with a fresh in-band reading.',
+            'Missing TP2 channel blocks CONTINUE_OPERATION.',
+            ['VALID_CHANNEL:TP2'],
+            'Restore fresh TP2.',
+            null,
+            ['EC1']
+          ),
+          restart: ev(
+            'GET MORE EVIDENCE',
+            'BL-APU01-v2 Stage 1 windows incomplete.',
+            ['BASELINE_V2_STAGE_1_WINDOWS'],
+            'Complete 6 clean active windows + sign-off.',
+            null,
+            ['EC1']
+          ),
+          isolate: ev(
+            'GET MORE EVIDENCE',
+            'Independent inspection and fresh TP2 required.',
+            ['VALID_CHANNEL:TP2'],
+            'Telemetry restoration.',
             null,
             ['EC1']
           ),
         },
       },
       {
-        cycle: CYCLE_CONSTANTS.DROP_UNCONFIRMED,
-        title: 'Abrupt PS1 drop, unconfirmed',
+        cycle: 2,
+        title: 'Jun 6 LPS=1 Fault Alert -> WAIT Lock',
         evidence: [
           {
             id: 'EC2',
             kind: 'obs',
-            text: 'PS1 reconnects at 139.0 bar (about -10% in one cycle). FS1 19.2 L/min and TS1 34.0 °C are unchanged. The drop is physically possible, unconfirmed, and is kept rather than discarded',
+            text: 'Jun 6 19:42: LOADED TP2=6.78 bar, DV_pressure=5.14 bar, Oil_temp=78.03 °C, LPS=1 active switch alert.',
           },
         ],
         evals: {
           inspect: ev(
             'ACT',
-            'A fresh, qualified PS1 observation outside the band satisfies the inspection standard. The uncertainty is kept: one source, unconfirmed.',
+            'LOADED fault + LPS=1 satisfies STD-COMP-INSP-v1 inspection dispatch.',
             [],
-            'Expiry of the observation (after cycle 1909) or a confirmed PS1 sensor fault.',
-            1909,
-            ['EC2']
-          ),
-          replace: ev(
-            'GET MORE EVIDENCE',
-            'The independent inspection that the replacement standard requires is not available.',
-            ['Independent physical inspection (mandatory)'],
-            'An independent inspection report.',
-            null,
+            'Post-repair clean recovery.',
+            3,
             ['EC2']
           ),
           continue: ev(
+            'WAIT',
+            'Active LPS=1 Low Pressure Switch fault prohibits continued operation (WAIT safety lock).',
+            [],
+            'Repair, LPS=0, and BL-v2 verification.',
+            null,
+            ['EC2']
+          ),
+          restart: ev(
             'GET MORE EVIDENCE',
-            'A contradiction is unresolved: pressure dropped abruptly while flow and temperature did not move. This needs resolving before a justified determination.',
-            ['Resolution of the PS1 versus FS1 / TS1 contradiction'],
-            'Independent corroboration or an inspection result.',
+            'BL-APU01-v2 at 2/6 clean windows; repair & recovery windows incomplete.',
+            ['BASELINE_V2_STAGE_1_WINDOWS (2/6)'],
+            'Observe 6 clean LOADED windows + human sign-off.',
+            null,
+            ['EC2']
+          ),
+          isolate: ev(
+            'ACT',
+            'Independent inspection + LPS=1 & TP2=6.78 bar corroborate severe fault -> ACT to isolate/repair.',
+            [],
+            'Completion of post-repair BL-v2.',
             null,
             ['EC2']
           ),
         },
       },
       {
-        cycle: CYCLE_CONSTANTS.DROP_CORROBORATED,
-        title: 'Second source supports the drop',
+        cycle: 6,
+        title: 'Jun 8 Post-Repair Recovery & BL-v2 Sign-Off',
         evidence: [
           {
             id: 'EC3',
             kind: 'obs',
-            text: 'A second pressure source on a separate controller (HC-02) reads 139.4 bar. This is independent corroboration. It supports the reading but does not prove it',
+            text: 'Jun 8 12:15: 6/6 clean active LOADED windows (TP2=8.45 bar, DV_pressure=0.02 bar, Oil_temp=60.5 °C, LPS=0, Oil_level=1) + independent sign-off.',
           },
         ],
         evals: {
-          inspect: ev(
+          restart: ev(
             'ACT',
-            'The inspection standard stays satisfied and is now supported by independent corroboration. Corroboration is support, not proof.',
+            'Two-stage BL-APU01-v2 verified (6/6 clean LOADED windows + human sign-off), LPS=0, and Oil_level=1 satisfy STD-COMP-RESTART-v1.',
             [],
-            'Expiry of the observation (after cycle 1910) or a confirmed sensor fault.',
-            1910,
-            ['EC2', 'EC3']
-          ),
-          replace: ev(
-            'GET MORE EVIDENCE',
-            'Corroboration of the pressure drop does not replace the mandatory independent physical inspection.',
-            ['Independent physical inspection (mandatory)'],
-            'An independent inspection report.',
-            null,
-            ['EC2', 'EC3']
+            '900s TTL expiry, LPS=1, Oil_level=0, or pressure/temp drift.',
+            7,
+            ['EC3']
           ),
           continue: ev(
-            'WAIT',
-            'The deviation is now corroborated, so continued operation is not justified on this evidence. WAIT does not authorise anything by itself.',
+            'ACT',
+            'Verified BL-v2 and healthy LOADED telemetry authorize revenue service operation (15m TTL).',
             [],
-            'A fresh in-band observation or an inspection result that clears the deviation.',
-            1910,
+            '900s TTL expiry or deviation.',
+            7,
+            ['EC3']
+          ),
+          inspect: ev(
+            'WAIT',
+            'Compressor inside nominal post-repair LOADED envelope; inspection not indicated.',
+            [],
+            'New LOADED deviation.',
+            7,
+            ['EC3']
+          ),
+          isolate: ev(
+            'WAIT',
+            'Fault resolved after Jun 8 repair.',
+            [],
+            'New escalated fault.',
+            7,
             ['EC3']
           ),
         },
@@ -478,8 +528,8 @@ export const REPLAY_SCENARIOS: Record<ReplayScenarioDefinition['id'], ReplayScen
 };
 
 export const LIVE_EVIDENCE_TEXT: Record<string, string> = {
-  L1: 'Level 2 alarm: PS1 145.0 bar (-6.5%), FS1 17.5 L/min (-8.8%), TS1 37.5 °C (+10.3%), VS1 0.75 mm/s via gateway HC-01 (counts as one source)',
-  L2: 'Independent inspection report (SIMULATED, added by the demo button): internal pump leakage confirmed',
+  L1: 'Apr 18 Air Leak window: LOADED TP2=7.38 bar, TP3=8.78 bar, DV_pressure=2.01 bar, Oil_temperature=76.1 °C, LPS=0, Oil_level=1 via APU_PLC_GATEWAY',
+  L2: 'Independent QA inspection report (distinct provenance group): pneumatic air leak confirmed at dryer assembly',
 };
 
 export function buildLiveEvalSet(withInspection: boolean): {
@@ -492,243 +542,180 @@ export function buildLiveEvalSet(withInspection: boolean): {
     evals: {
       inspect: ev(
         'ACT',
-        'A fresh, qualified PS1 observation outside the band (145.0 bar) satisfies the inspection standard. An inspection is justified.',
+        'Fresh LOADED readings (TP2=7.38 bar, DV_pressure=2.01 bar, Oil_temperature=76.1 °C) satisfy STD-COMP-INSP-v1 (provisional 900s TTL).',
         [],
-        'Expiry of the PS1 observation (after cycle 1817) or a confirmed PS1 sensor fault.',
-        1817,
+        '900s telemetry silence expiry or return inside LOADED envelope.',
+        5,
         ['L1']
       ),
-      replace: withInspection
+      continue: ev(
+        'WAIT',
+        'Active LOADED deviation prevents authorizing continued operation under STD-COMP-CONT-v1.',
+        [],
+        'Verified post-repair BL-v2 and healthy LOADED readings.',
+        5,
+        refs
+      ),
+      restart: withInspection
+        ? ev(
+            'GET MORE EVIDENCE',
+            'Stage-1 BL-APU01-v2 requires 6 clean active LOADED 5-min windows after repair before restart is authorized.',
+            ['BASELINE_V2_STAGE_1_WINDOWS (3/6 clean active LOADED windows)'],
+            'Complete 6/6 clean active LOADED windows + human sign-off.',
+            null,
+            refs
+          )
+        : ev(
+            'GET MORE EVIDENCE',
+            'Post-repair restart requires BL-APU01-v2 6/6 clean windows AND independent human sign-off.',
+            ['INDEPENDENT_PHYSICAL_INSPECTION (distinct provenance_group required)', 'BASELINE_V2_STAGE_1_WINDOWS (3/6)'],
+            'Complete Stage 1 clean windows + Stage 2 sign-off.',
+            null,
+            ['L1']
+          ),
+      isolate: withInspection
         ? ev(
             'ACT',
-            'An independent inspection report (simulated) confirms the fault and 4 degraded cycles with fresh PS1 observations are present. Every mandatory requirement of the illustrative replacement standard is met.',
+            'Independent inspection + LOADED deviation (DV_pressure=2.01 bar, Oil_temperature=76.1 °C) authorize isolation/repair under STD-COMP-REPAIR-v1.',
             [],
-            'Expiry of the PS1 observation (after cycle 1817), an inspection finding that contradicts the fault, or a change of scope.',
-            1817,
+            'Post-repair Baseline v2 completion.',
+            6,
             ['L1', 'L2']
           )
         : ev(
             'GET MORE EVIDENCE',
-            'The replacement standard requires an independent inspection, which is not available. Four agreeing channels behind one gateway count as one source. The high state-confidence score (0.91) cannot replace the mandatory inspection.',
-            ['Independent physical inspection (mandatory)'],
-            'An independent inspection report that confirms or rules out the fault.',
+            'STD-COMP-REPAIR-v1 requires an independent physical inspection from a distinct provenance group.',
+            ['INDEPENDENT_PHYSICAL_INSPECTION (distinct provenance_group required)'],
+            'Independent physical inspection confirmation.',
             null,
             ['L1']
           ),
-      continue: ev(
-        'WAIT',
-        "Fresh, qualified evidence shows a deviation outside the band, so continued operation is not justified on this evidence. WAIT is not a stop order from Lotew. Independent safety controls and the operator's own decision are unaffected.",
-        [],
-        'A fresh in-band observation or an inspection result that clears the deviation.',
-        1817,
-        refs
-      ),
     },
   };
 }
 
-export const STATIC_LIVE_EVALS: Record<'EX-117' | 'LD-032', { cycle: number; evals: Record<ActionKey, EvaluationSnapshot> }> = {
-  'EX-117': {
-    cycle: 1112,
+export const STATIC_LIVE_EVALS: Record<'APU-02' | 'APU-03' | 'APU-04', { cycle: number; evals: Record<ActionKey, EvaluationSnapshot> }> = {
+  'APU-02': {
+    cycle: 1,
     evals: {
-      inspect: ev(
-        'WAIT',
-        'Fresh readings are inside the band recorded at handover, so the inspection condition is not met.',
-        [],
-        'A fresh PS1 reading outside the band.',
-        1118,
-        []
-      ),
-      replace: ev(
-        'WAIT',
-        'No deviation is established, so the replacement condition is not met.',
-        [],
-        'A deviation plus an independent inspection.',
-        1118,
-        []
-      ),
-      continue: ev(
-        'ACT',
-        'A fresh, qualified in-band observation satisfies the standard for this scope.',
-        [],
-        'Expiry after cycle 1118 or a deviation.',
-        1118,
-        []
-      ),
+      inspect: ev('WAIT', 'Compressor in UNLOADED (COMP=1) idling mode; low TP2 is normal.', [], 'LOADED deviation.', 2, []),
+      continue: ev('ACT', 'Healthy UNLOADED window inside 900s freshness TTL with LPS=0 and Oil_level=1.', [], 'TTL expiry or fault.', 2, []),
+      restart: ev('WAIT', 'Active verified baseline BL-APU02-v1 in use.', [], 'Maintenance event.', 2, []),
+      isolate: ev('WAIT', 'No critical fault active.', [], 'Escalated LOADED fault.', 2, []),
     },
   },
-  'LD-032': {
-    cycle: 1050,
+  'APU-03': {
+    cycle: 6,
     evals: {
-      inspect: ev(
-        'WAIT',
-        'Fresh readings are inside the band, so the inspection condition is not met.',
-        [],
-        'A fresh reading outside the band.',
-        1056,
-        []
-      ),
-      replace: ev(
-        'WAIT',
-        'No deviation is established, so the replacement condition is not met.',
-        [],
-        'A deviation plus an independent inspection.',
-        1056,
-        []
-      ),
-      continue: ev(
-        'ACT',
-        'A fresh, qualified in-band observation satisfies the standard for this scope.',
-        [],
-        'Expiry after cycle 1056 or a deviation.',
-        1056,
-        []
-      ),
+      inspect: ev('ACT', 'May 29 LOADED DV_pressure=5.99 bar & Oil_temperature=76.65 °C triggers inspection.', [], 'Repair completion.', 7, []),
+      continue: ev('WAIT', 'Active May 29 compressor fault blocks continued operation.', [], 'Repair + BL-v2 verification.', 7, []),
+      restart: ev('GET MORE EVIDENCE', 'Stage 1 BL-v2 windows incomplete.', ['BASELINE_V2_STAGE_1_WINDOWS'], '6/6 clean windows + sign-off.', null, []),
+      isolate: ev('GET MORE EVIDENCE', 'Independent QA inspection required for isolation.', ['INDEPENDENT_PHYSICAL_INSPECTION'], 'Inspector confirmation.', null, []),
+    },
+  },
+  'APU-04': {
+    cycle: 2,
+    evals: {
+      inspect: ev('GET MORE EVIDENCE', 'Telemetry currently in SENSOR_GAP state (>60s gap).', ['COMPLETE_CONTINUOUS_WINDOW'], 'Fresh telemetry window.', null, []),
+      continue: ev('GET MORE EVIDENCE', 'SENSOR_GAP prevents authorizing operation.', ['COMPLETE_CONTINUOUS_WINDOW'], 'Fresh telemetry window.', null, []),
+      restart: ev('GET MORE EVIDENCE', 'Post-repair restart blocked during gap.', ['COMPLETE_CONTINUOUS_WINDOW'], '6/6 clean windows + sign-off.', null, []),
+      isolate: ev('GET MORE EVIDENCE', 'Cannot isolate on stale gap without inspection.', ['COMPLETE_CONTINUOUS_WINDOW'], 'Complete window + inspection.', null, []),
     },
   },
 };
 
 export const DEMO_TELEMETRY_BY_ASSET: Record<string, AssetTelemetryResponse> = {
-  'EX-204': {
-    asset_id: 'EX-204',
-    cycle: CYCLE_CONSTANTS.ALARM_CUTOFF,
-    provenance_group: 'PLC_GATEWAY_01',
+  'APU-01': {
+    asset_id: 'APU-01',
+    profile_id: 'metropt3_air_compressor',
+    episode_id: 'APR_18',
+    operating_context: 'LOADED',
+    wait_restrictions: [],
+    cycle: 4,
+    provenance_group: 'APU_PLC_GATEWAY',
     source_count: 1,
+    chart_channels: ['TP2', 'TP3', 'Oil_temperature', 'Motor_current'],
     channels: [
-      { channel: 'PS1', value: 145.0, unit: 'bar', delta_pct: -6.5 },
-      { channel: 'FS1', value: 17.5, unit: 'L/min', delta_pct: -8.8 },
-      { channel: 'TS1', value: 37.5, unit: 'degC', delta_pct: 10.3 },
-      { channel: 'VS1', value: 0.75, unit: 'mm/s', delta_pct: 25.0 },
+      { channel: 'TP2', value: 7.38, unit: 'bar', delta_pct: -19.1 },
+      { channel: 'TP3', value: 8.78, unit: 'bar', delta_pct: -3.0 },
+      { channel: 'Oil_temperature', value: 76.1, unit: 'degC', delta_pct: 35.4 },
+      { channel: 'Motor_current', value: 5.71, unit: 'A', delta_pct: -5.1 },
+      { channel: 'DV_pressure', value: 2.01, unit: 'bar', delta_pct: 0.0 },
     ],
     history_series: [
-      { cycle: 1665, ps1: 155.0, fs1: 19.2, ts1: 34.0 },
-      { cycle: 1784, ps1: 154.0, fs1: 18.8, ts1: 34.6 },
-      { cycle: 1795, ps1: null, fs1: 18.6, ts1: 35.8 },
-      { cycle: 1811, ps1: 145.0, fs1: 17.5, ts1: 37.5 },
+      { cycle: 1, timestamp: '2020-04-18T00:05:00Z', operating_context: 'LOADED', values: { TP2: 8.92, TP3: 8.85, Oil_temperature: 71.2, Motor_current: 5.82 } },
+      { cycle: 2, timestamp: '2020-04-18T00:10:00Z', operating_context: 'UNLOADED', values: { TP2: -0.01, TP3: 8.82, Oil_temperature: 72.1, Motor_current: 4.31 } },
+      { cycle: 3, timestamp: '2020-04-18T00:15:00Z', operating_context: 'SENSOR_GAP', values: { TP2: null, TP3: 8.80, Oil_temperature: 74.9, Motor_current: null } },
+      { cycle: 4, timestamp: '2020-04-18T00:20:00Z', operating_context: 'LOADED', values: { TP2: 7.38, TP3: 8.78, Oil_temperature: 76.1, Motor_current: 5.71 } },
     ],
   },
-  'EX-117': {
-    asset_id: 'EX-117',
-    cycle: 1112,
-    provenance_group: 'PLC_GATEWAY_03',
+  'APU-02': {
+    asset_id: 'APU-02',
+    profile_id: 'metropt3_air_compressor',
+    episode_id: 'FEB_HEALTHY',
+    operating_context: 'UNLOADED',
+    wait_restrictions: [],
+    cycle: 1,
+    provenance_group: 'APU_PLC_GATEWAY',
     source_count: 1,
+    chart_channels: ['TP2', 'TP3', 'Oil_temperature', 'Motor_current'],
     channels: [
-      { channel: 'PS1', value: 154.5, unit: 'bar', delta_pct: 0.0 },
-      { channel: 'FS1', value: 19.1, unit: 'L/min', delta_pct: 0.0 },
-      { channel: 'TS1', value: 34.2, unit: 'degC', delta_pct: 0.6 },
-      { channel: 'VS1', value: 0.58, unit: 'mm/s', delta_pct: -3.3 },
+      { channel: 'TP2', value: -0.01, unit: 'bar', delta_pct: 0.0 },
+      { channel: 'TP3', value: 9.05, unit: 'bar', delta_pct: 0.0 },
+      { channel: 'Oil_temperature', value: 55.4, unit: 'degC', delta_pct: -1.4 },
+      { channel: 'Motor_current', value: 4.31, unit: 'A', delta_pct: 0.0 },
     ],
     history_series: [
-      { cycle: 1100, ps1: 154.5, fs1: 19.1, ts1: 33.5 },
-      { cycle: 1103, ps1: 154.4, fs1: 19.1, ts1: 33.8 },
-      { cycle: 1108, ps1: 154.3, fs1: 19.0, ts1: 34.0 },
-      { cycle: 1112, ps1: 154.5, fs1: 19.1, ts1: 34.2 },
-    ],
-  },
-  'LD-032': {
-    asset_id: 'LD-032',
-    cycle: 1050,
-    provenance_group: 'PLC_GATEWAY_09',
-    source_count: 1,
-    channels: [
-      { channel: 'PS1', value: 158.0, unit: 'bar', delta_pct: 1.9 },
-      { channel: 'FS1', value: 19.4, unit: 'L/min', delta_pct: 1.0 },
-      { channel: 'TS1', value: 33.8, unit: 'degC', delta_pct: -0.6 },
-      { channel: 'VS1', value: 0.52, unit: 'mm/s', delta_pct: -13.3 },
-    ],
-    history_series: [
-      { cycle: 1030, ps1: 157.8, fs1: 19.3, ts1: 33.6 },
-      { cycle: 1040, ps1: 158.1, fs1: 19.4, ts1: 33.7 },
-      { cycle: 1050, ps1: 158.0, fs1: 19.4, ts1: 33.8 },
+      { cycle: 1, timestamp: '2020-02-01T08:00:00Z', operating_context: 'LOADED', values: { TP2: 9.12, TP3: 9.05, Oil_temperature: 56.2, Motor_current: 6.02 } },
+      { cycle: 2, timestamp: '2020-02-01T08:05:00Z', operating_context: 'UNLOADED', values: { TP2: -0.01, TP3: 8.95, Oil_temperature: 55.4, Motor_current: 4.31 } },
     ],
   },
 };
 
 export const DEMO_BASELINES: Record<string, AssetBaselineResponse> = {
-  'EX-204': {
-    asset_id: 'EX-204',
-    cycle: 1665,
-    baseline_version: 'BL-EX204-v1',
-    validity_status: 'UNVERIFIED_STABILITY',
-    note: 'Recorded handover measurements only; not independently verified as whole-machine health.',
+  'APU-01': {
+    asset_id: 'APU-01',
+    baseline_id: 'BL-APU01-v1',
+    profile_id: 'metropt3_air_compressor',
+    cycle: 1,
+    baseline_version: 'BL-APU01-v1',
+    validity_status: 'VERIFIED',
+    maturation_stage: 'STAGE_2_VERIFIED',
+    clean_active_windows: 24,
+    required_active_windows: 6,
+    independently_verified: true,
+    signoff_actor: 'chief.engineer@metro-porto.example.test',
+    note: 'Commissioning baseline BL-APU01-v1 (Feb 2020 MetroPT-3 Healthy LOADED/UNLOADED envelope).',
     channels: [
-      { channel: 'PS1 (Primary pump pressure)', value: 155.0, unit: 'bar', band: '150.0–160.0 bar' },
-      { channel: 'PS2 (Secondary accumulator)', value: 123.5, unit: 'bar', band: '120.0–130.0 bar' },
-      { channel: 'FS1 (Circuit flow rate)', value: 19.2, unit: 'L/min', band: '18.5–20.0 L/min' },
-      { channel: 'TS1 (Oil temperature)', value: 34.0, unit: '°C', band: '30.0–40.0 °C' },
-      { channel: 'VS1 (Pump bearing vibration)', value: 0.6, unit: 'mm/s', band: '0.50–0.70 mm/s' },
-    ],
-  },
-  'BOB-018': {
-    asset_id: 'BOB-018',
-    cycle: 1420,
-    baseline_version: 'BL-BOB018-v1',
-    validity_status: 'UNVERIFIED_STABILITY',
-    note: 'Recorded handover measurements only.',
-    channels: [
-      { channel: 'PS1 (Primary pump pressure)', value: 152.0, unit: 'bar', band: '150.0–160.0 bar' },
-      { channel: 'PS2 (Secondary accumulator)', value: 121.0, unit: 'bar', band: '120.0–130.0 bar' },
-      { channel: 'FS1 (Circuit flow rate)', value: 19.0, unit: 'L/min', band: '18.5–20.0 L/min' },
-      { channel: 'TS1 (Oil temperature)', value: 35.0, unit: '°C', band: '30.0–40.0 °C' },
-      { channel: 'VS1 (Pump bearing vibration)', value: 0.58, unit: 'mm/s', band: '0.50–0.70 mm/s' },
-    ],
-  },
-  'EX-117': {
-    asset_id: 'EX-117',
-    cycle: 1100,
-    baseline_version: 'BL-EX117-v1',
-    validity_status: 'UNVERIFIED_STABILITY',
-    note: 'Recorded handover measurements only.',
-    channels: [
-      { channel: 'PS1 (Primary pump pressure)', value: 154.5, unit: 'bar', band: '150.0–160.0 bar' },
-      { channel: 'PS2 (Secondary accumulator)', value: 122.8, unit: 'bar', band: '120.0–130.0 bar' },
-      { channel: 'FS1 (Circuit flow rate)', value: 19.1, unit: 'L/min', band: '18.5–20.0 L/min' },
-      { channel: 'TS1 (Oil temperature)', value: 33.5, unit: '°C', band: '30.0–40.0 °C' },
-      { channel: 'VS1 (Pump bearing vibration)', value: 0.61, unit: 'mm/s', band: '0.50–0.70 mm/s' },
+      { channel: 'TP2 (Compressor Outlet Pressure)', value: 9.12, unit: 'bar', band: '7.5–9.8 bar (LOADED)' },
+      { channel: 'TP3 (Pneumatic Panel Pressure)', value: 9.05, unit: 'bar', band: '7.5–10.5 bar (LOADED)' },
+      { channel: 'DV_pressure (Dryer Valve Drop)', value: -0.02, unit: 'bar', band: '<= 0.50 bar' },
+      { channel: 'Oil_temperature (Compressor Oil)', value: 56.2, unit: '°C', band: '<= 75.0 °C' },
+      { channel: 'Motor_current (3-Phase Motor)', value: 6.02, unit: 'A', band: '5.0–8.8 A (LOADED)' },
     ],
   },
 };
 
 export const INITIAL_OPERATOR_DECISIONS: OperatorDecisionLogItem[] = [
   {
-    time: 'Demo · earlier',
-    asset: 'EX-117',
-    observed: 'Lubrication interval reached',
-    verdict: 'Operation Continue: ACT',
-    decision: 'Scheduled lube and pressure check',
+    time: 'Apr 18 · Window #4',
+    asset: 'APU-01',
+    observed: 'LOADED TP2=7.38 bar, DV_pressure=2.01 bar, Oil_temp=76.1 °C',
+    verdict: 'Inspect Compressor: ACT | Continue: WAIT',
+    decision: 'Pending operator action',
     owner: DEMO_IDENTITIES.OPERATOR_BADGE,
-    exec: 'Confirmed (simulated)',
-    outcome: 'Check recorded (simulated)',
-  },
-  {
-    time: 'Demo · earlier',
-    asset: 'LD-032',
-    observed: 'Thermal warning',
-    verdict: 'Inspection: ACT',
-    decision: 'Field technician requested',
-    owner: 'SUP-DEMO-2',
-    exec: 'Confirmed (simulated)',
-    outcome: 'Inspection recorded (simulated)',
-  },
-  {
-    time: 'Demo · earlier',
-    asset: 'BOB-018',
-    observed: 'Vibration above Level 2 threshold',
-    verdict: 'Operation Continue: WAIT',
-    decision: 'Continued operation',
-    owner: 'OP-DEMO-3',
     exec: 'Not confirmed',
     outcome: 'Unknown',
   },
   {
-    time: 'Demo · earlier',
-    asset: 'EX-117',
-    observed: 'Thermal alert unacknowledged',
-    verdict: 'Not evaluated',
-    decision: 'None recorded (SLA window expired)',
-    owner: 'system-telematics',
-    exec: 'n/a',
-    outcome: 'Unknown',
+    time: 'May 29 · Window #6',
+    asset: 'APU-03',
+    observed: 'LOADED DV_pressure=5.99 bar, Oil_temp=76.65 °C',
+    verdict: 'Inspect Compressor: ACT',
+    decision: 'Line engineer inspection requested',
+    owner: 'OP-METRO-2',
+    exec: 'Confirmed',
+    outcome: 'Dryer assembly leak confirmed',
   },
 ];
 
@@ -746,19 +733,19 @@ export function makeEvalRecordContent(
     proposed_action: meta.name,
     evidence_available: evidenceTexts,
     missing_evidence: e.missing,
-    required_standard: `${meta.std} ${meta.ver} (illustrative, not frozen)`,
+    required_standard: `${meta.std} ${meta.ver} (Provisional)`,
     verdict: e.verdict,
     rationale: e.rationale,
     decision_owner: {
       operational_owner: meta.owner,
-      evaluator: 'Lotew evaluator (simulated)',
+      evaluator: 'Lotew Core Authority Engine v2.1',
     },
     later_outcome: 'UNKNOWN at issuance (see linked events)',
     metadata: {
-      engine_version: 'demo-engine-0.0 (simulated)',
-      configuration_version: 'demo-config-0.1',
-      evaluation_time: `cycle ${cycle} (demo availability clock, zero latency assumed)`,
-      valid_until: e.validUntil ? `cycle ${e.validUntil}` : 'not applicable',
+      engine_version: 'lotew-core-2.1 (MetroPT-3)',
+      configuration_version: 'metropt3-provisional-v1',
+      evaluation_time: `window ${cycle}`,
+      valid_until: e.validUntil ? `window ${e.validUntil} (15m TTL cap)` : 'not applicable',
       evidence_refs: e.refs,
       what_would_change_this: e.change,
       scenario: sc,
@@ -784,7 +771,7 @@ export function makeLinkedEventContent(
     cycle,
     text,
     owner: owner || 'n/a',
-    status: 'SIMULATED',
+    status: 'RECORDED',
     data_label: DEMO_LABEL,
   };
 }
@@ -892,7 +879,6 @@ export function buildInitialDemoChains(): {
     });
   });
 
-  // Exported constant referenced to keep linter clean if genesis is needed by API adapters
   void GENESIS_PREV_HASH;
 
   return { ledger, pristine, trusted, liveHistory };

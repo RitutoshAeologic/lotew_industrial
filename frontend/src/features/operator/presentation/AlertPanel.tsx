@@ -47,7 +47,7 @@ export const AlertPanel: React.FC = () => {
 
     try {
       await operatorRepository.logAlertAction({
-        asset_id: 'EX-204',
+        asset_id: 'APU-01',
         cycle_id: liveSet.cycle,
         action: backendAction,
         operator_user_id: DEMO_IDENTITIES.OPERATOR_EMAIL,
@@ -86,8 +86,8 @@ export const AlertPanel: React.FC = () => {
 
     prependDecision({
       time: `Today ${nowTime}`,
-      asset: 'EX-204',
-      observed: 'PS1 145.0 bar (-6.5%)',
+      asset: 'APU-01',
+      observed: 'TP2 7.38 bar, DV_pressure 2.01 bar, Oil_temp 76.1 °C',
       verdict: `${ACTION_META[act].name}: ${liveSet.evals[act].verdict}`,
       decision:
         choice === 'ServiceRequested'
@@ -161,19 +161,19 @@ export const AlertPanel: React.FC = () => {
   };
 
   return (
-    <SectionCard title="Alert · EX-204">
+    <SectionCard title="Alert · APU-01 (Apr 18 Air Leak)">
       <div className="four">
         <div className="part">
           <div className="plabel">1 · Observed or inferred condition</div>
           <p>
-            <b>Observed:</b> PS1 145.0 bar (-6.5%), FS1 17.5 L/min (-8.8%), TS1 37.5 °C (+10.3%).{' '}
-            <b>Inferred, not confirmed:</b> consistent with a possible internal leak.
+            <b>Observed (LOADED):</b> TP2 7.38 bar (-19.1%), DV_pressure 2.01 bar, Oil_temperature 76.1 °C (+35.4%).{' '}
+            <b>Inferred, not confirmed:</b> consistent with compressed air leak.
           </p>
         </div>
 
         <div className="part">
           <div className="plabel">2 · Lotew&apos;s authority evaluation</div>
-          {(['continue', 'inspect', 'replace'] as const).map((k) => {
+          {(['continue', 'inspect', 'restart', 'isolate'] as const).map((k) => {
             const apiV = apiEvaluations[k]?.verdict;
             const verdict = engineFailure ? 'UNAVAILABLE' : apiV || liveSet.evals[k].verdict;
             return (

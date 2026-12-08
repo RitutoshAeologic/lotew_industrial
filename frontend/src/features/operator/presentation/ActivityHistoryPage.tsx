@@ -39,11 +39,11 @@ export const ActivityHistoryPage: React.FC = () => {
         : 'Alert dismissed.';
     items.push({ title: 'Operator decision recorded', detail: `${label} (${opState.decidedAt})` });
   }
-  if (liveSet.cycle === 1812) {
+  if (liveSet.cycle === 5) {
     items.push({
-      title: 'New evaluations issued after new evidence',
+      title: 'New evaluations issued after QA inspection',
       detail:
-        'Independent inspection report added. Three new records issued at cycle 1812. Earlier records kept.',
+        'Independent QA inspection added. Re-evaluated all 4 compressor standards at window #5.',
     });
   }
 
@@ -54,15 +54,15 @@ export const ActivityHistoryPage: React.FC = () => {
   if (apiHistory.length === 0) {
     items.push({
       title: 'Lotew evaluation issued',
-      detail: 'Three evaluations at cycle 1811: Inspection, Replacement, Operation Continue.',
+      detail: 'Evaluated Inspect Compressor, Continue Operation, Post-Repair Restart, Isolate / Repair at Window #4.',
     });
     items.push({
-      title: 'Level 2 in-cab alarm delivered',
-      detail: 'PS1 145.0 bar (-6.5%), FS1 -8.8% (observed)',
+      title: 'Apr 18 compressor deviation delivered',
+      detail: 'LOADED TP2 7.38 bar, DV_pressure 2.01 bar, Oil_temperature 76.1 °C (observed)',
     });
     items.push({
-      title: 'Handover measurements recorded',
-      detail: 'EX-204 · cycle 1665 (recorded measurements, not a certification)',
+      title: 'Commissioning baseline BL-APU01-v1 recorded',
+      detail: 'APU-01 · Feb 1, 2020 Healthy LOADED envelope',
     });
   }
 

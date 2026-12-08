@@ -7,6 +7,7 @@ import type {
 import type { AlertActionRequest, AlertActionResponse } from '../../../core/models/replay';
 import type {
   AssetTelemetryResponse,
+  ExpiryStatusResponse,
   OperatorDecisionLogItem,
   OperatorHistoryItem,
 } from '../../../core/models/workspace';
@@ -14,7 +15,8 @@ import { operatorRepositoryApi } from './operatorRepositoryApi';
 import { operatorRepositoryMock } from './operatorRepositoryMock';
 
 export interface OperatorRepository {
-  getTelemetry(assetId: string): Promise<AssetTelemetryResponse>;
+  getTelemetry(assetId: string, episode?: string): Promise<AssetTelemetryResponse>;
+  getExpiryStatus(assetId: string, triggerSweep?: boolean): Promise<ExpiryStatusResponse>;
   ingestCycle(cycleId: number, tenantId: string, assetId: string): Promise<void>;
   evaluateAction(req: ActionEvaluationRequest): Promise<DecisionRecord8Field>;
   logAlertAction(req: AlertActionRequest): Promise<AlertActionResponse>;

@@ -37,9 +37,9 @@ export const LiveEvaluationPanel: React.FC = () => {
   const appendEntry = useLedgerStore((s) => s.appendEntry);
   const showToast = useUiStore((s) => s.showToast);
 
-  const isPrimary = liveSelectedAsset === 'EX-204';
+  const isPrimary = liveSelectedAsset === 'APU-01';
   const fallbackStatic =
-    liveSelectedAsset === 'EX-117' || liveSelectedAsset === 'LD-032'
+    liveSelectedAsset === 'APU-02' || liveSelectedAsset === 'APU-03' || liveSelectedAsset === 'APU-04'
       ? STATIC_LIVE_EVALS[liveSelectedAsset]
       : liveSet;
   const activeSet = isPrimary ? liveSet : fallbackStatic;
@@ -58,25 +58,30 @@ export const LiveEvaluationPanel: React.FC = () => {
 
   const handleAddInspectionReport = async () => {
     const nextEval = buildLiveEvalSet(true);
-
-    // Build 4 degraded causal observations (1809..1812) so REPLACE_PUMP satisfies 4-cycle rule -> ACT
-    const baseMs = new Date('2024-01-01T11:24:00Z').getTime();
-    const obs4: CausalObservationInput[] = [1809, 1810, 1811, 1812].map((cy, idx) => {
-      const ts = new Date(baseMs + idx * 60_000).toISOString();
+    const baseMs = new Date('2020-04-18T00:20:00Z').getTime();
+    const obs2: CausalObservationInput[] = [4, 5].map((cy, idx) => {
+      const ts = new Date(baseMs + idx * 300_000).toISOString();
       return {
         tenant_id: DEMO_IDENTITIES.DEFAULT_TENANT_ID,
-        asset_id: 'EX-204',
+        asset_id: 'APU-01',
+        profile_id: 'metropt3_air_compressor',
+        operating_context: 'LOADED',
         cycle_id: cy,
         event_time: ts,
         ingestion_time: ts,
         available_time: ts,
-        independent_inspection_present: cy === 1812,
-        inspection_provenance_group: cy === 1812 ? 'INDEPENDENT_INSPECTION_01' : null,
-        is_simulated: true,
+        independent_inspection_present: cy === 5,
+        inspection_provenance_group: cy === 5 ? 'INDEPENDENT_QA_SIGN_OFF' : null,
+        is_simulated: false,
         channels: [
-          { channel: 'PS1', value: 145.0, unit: 'bar', provenance_group: 'PLC_GATEWAY_01' },
-          { channel: 'FS1', value: 17.5, unit: 'L/min', provenance_group: 'PLC_GATEWAY_01' },
-          { channel: 'TS1', value: 37.5, unit: 'degC', provenance_group: 'PLC_GATEWAY_01' },
+          { channel: 'TP2', value: 7.38, unit: 'bar', provenance_group: 'APU_PLC_GATEWAY' },
+          { channel: 'TP3', value: 8.78, unit: 'bar', provenance_group: 'APU_PLC_GATEWAY' },
+          { channel: 'DV_pressure', value: 2.01, unit: 'bar', provenance_group: 'APU_PLC_GATEWAY' },
+          { channel: 'Oil_temperature', value: 76.1, unit: 'degC', provenance_group: 'APU_PLC_GATEWAY' },
+          { channel: 'Motor_current', value: 5.71, unit: 'A', provenance_group: 'APU_PLC_GATEWAY' },
+          { channel: 'COMP', value: 0.0, unit: 'bool', provenance_group: 'APU_PLC_GATEWAY' },
+          { channel: 'LPS', value: 0.0, unit: 'bool', provenance_group: 'APU_PLC_GATEWAY' },
+          { channel: 'Oil_level', value: 1.0, unit: 'bool', provenance_group: 'APU_PLC_GATEWAY' },
         ],
       };
     });
@@ -86,21 +91,22 @@ export const LiveEvaluationPanel: React.FC = () => {
       try {
         const res = await operatorRepository.evaluateAction({
           tenant_id: DEMO_IDENTITIES.DEFAULT_TENANT_ID,
-          asset_id: 'EX-204',
+          asset_id: 'APU-01',
+          profile_id: 'metropt3_air_compressor',
           proposed_action: ACTION_KEY_TO_BACKEND[actKey],
           cutoff_cycle: CYCLE_CONSTANTS.REASSESSMENT,
-          cutoff_time: new Date(baseMs + 4 * 60_000).toISOString(),
-          observations: obs4,
+          cutoff_time: new Date(baseMs + 310_000).toISOString(),
+          observations: obs2,
           baseline: {
-            baseline_id: 'BL-EX204-v1',
-            asset_id: 'EX-204',
+            baseline_id: 'BL-APU01-v1',
+            asset_id: 'APU-01',
             tenant_id: DEMO_IDENTITIES.DEFAULT_TENANT_ID,
-            baseline_origin: 'Handover measurement log',
-            operating_regime: 'Standard cyclic bench test',
+            baseline_origin: 'Feb 2020 Commissioning',
+            operating_regime: 'LOADED & UNLOADED',
             baseline_version: 'BL-v1',
             validity_status: 'VERIFIED',
-            drift_status: 'WITHIN_ENVELOPE',
-            stable_cycles_observed: 10,
+            drift_status: 'STABLE',
+            stable_cycles_observed: 24,
             independently_verified: true,
           },
           simulate_engine_failure: engineFailure,
@@ -131,7 +137,7 @@ export const LiveEvaluationPanel: React.FC = () => {
     setLiveSet(nextEval);
     appendHistoryItems(newHistoryItems);
     showToast(
-      'New evidence added. Three NEW evaluations issued at cycle 1812. The earlier ones are kept as superseded.',
+      'Independent QA inspection added. Re-evaluated all 4 MetroPT-3 compressor actions at window #5.',
       'success'
     );
   };
@@ -155,51 +161,38 @@ export const LiveEvaluationPanel: React.FC = () => {
   return (
     <SectionCard
       title="Lotew evaluation · one result per proposed action"
-      extra={<StatusTag label="SIMULATED" tone="amber" />}
+      extra={<StatusTag label="PROVISIONAL_ILLUSTRATIVE" tone="amber" />}
     >
       <p className="small muted" style={{ marginTop: 0 }}>
-        Same evidence, evaluated separately for each action.{' '}
-        {isPrimary
-          ? `Evaluated at cycle ${activeSet.cycle} (demo clock).`
-          : 'Illustrative, not sealed in the ledger.'}{' '}
-        If the evidence changes, a new evaluation is issued. Earlier results are kept.
+        Same evidence yields different verdicts across Inspect, Continue, Post-Repair Restart, and Isolate / Repair.
       </p>
+
+      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' }}>
+        <button type="button" className="btn" onClick={() => void handleAddInspectionReport()}>
+          ＋ Add independent QA inspection
+        </button>
+        <button type="button" className="btn danger" onClick={handleToggleFailure}>
+          {engineFailure ? 'Restore evaluation engine' : 'Simulate engine failure'}
+        </button>
+      </div>
+
+      {apiError ? (
+        <div className="callout warn small" style={{ marginBottom: '10px' }}>
+          Backend API note: {apiError}
+        </div>
+      ) : null}
 
       <ActionEvaluationCard
         evals={activeSet.evals}
         apiRecords={isPrimary ? apiEvaluations : undefined}
         cycle={activeSet.cycle}
         idPrefix={prefix}
-        sealed={isPrimary}
-        engineFailure={engineFailure || (isPrimary && Boolean(apiError))}
+        engineFailure={engineFailure}
       />
 
-      {isPrimary ? (
-        <>
-          <h3 style={{ fontSize: '12px', margin: '14px 0 6px' }}>
-            Evaluation history (never overwritten)
-          </h3>
-          <DataTable headers={['ID', 'Action', 'Verdict', 'Status']} rows={histRows} />
-        </>
-      ) : null}
-
-      <div className="actions" style={{ marginTop: '10px' }}>
-        <button
-          type="button"
-          className="btn"
-          disabled={!isPrimary || liveSet.cycle === CYCLE_CONSTANTS.REASSESSMENT}
-          onClick={() => void handleAddInspectionReport()}
-        >
-          Add simulated independent inspection report
-        </button>
-        <button
-          type="button"
-          className={`btn ${engineFailure ? 'red' : ''}`}
-          onClick={handleToggleFailure}
-        >
-          {engineFailure ? 'Restore engine' : 'Simulate engine failure'}
-        </button>
-      </div>
+      <SectionCard title="Sealed evaluation history">
+        <DataTable headers={['Record ID', 'Action', 'Verdict', 'Status']} rows={histRows} />
+      </SectionCard>
     </SectionCard>
   );
 };

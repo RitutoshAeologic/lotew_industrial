@@ -171,11 +171,11 @@ export const TenantDirectoryPage: React.FC = () => {
               value={industry}
               onChange={(e) => setIndustry(e.target.value)}
             >
+              <option value="Rail Pneumatic Fleet">Rail Pneumatic Fleet</option>
               <option value="Equipment rental">Equipment rental</option>
               <option value="Fleet operator">Fleet operator</option>
               <option value="Insurance">Insurance</option>
               <option value="Dataset sandbox">Dataset sandbox</option>
-              <option value="Manufacturing hydraulics">Manufacturing hydraulics</option>
             </select>
           </div>
 

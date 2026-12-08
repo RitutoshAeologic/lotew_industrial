@@ -52,9 +52,9 @@ export const YardFleetPage: React.FC = () => {
   return (
     <>
       <PageHeader
-        eyebrow="DEMO RENTAL YARD · ASSET OWNER"
+        eyebrow="METRO DO PORTO · ASSET OWNER"
         title="Fleet overview"
-        subtitle="Monitor rental assets, recorded handover measurements and decision records."
+        subtitle="Monitor rail compressor units, commissioning baselines and Two-Stage BL-v2 verification."
         action={
           <button
             type="button"

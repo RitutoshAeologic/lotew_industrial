@@ -26,14 +26,14 @@ export const OperatorAssetsPage: React.FC = () => {
       });
   }, [registryVersion, showToast]);
 
-  const ex204Status = {
-    Awaiting: 'Level 2 alert · awaiting decision',
+  const apu01Status = {
+    Awaiting: 'Compressor deviation · awaiting decision',
     ServiceRequested: 'Service request raised · execution not confirmed',
     Dismissed: 'Alert dismissed',
   }[opState.decision];
 
   const toneFor = (assetId: string, status: string) => {
-    if (assetId === 'EX-204' && opState.decision === 'Awaiting') return 'amber';
+    if (assetId === 'APU-01' && opState.decision === 'Awaiting') return 'amber';
     if (status.toLowerCase().includes('due') || status.toLowerCase().includes('alert')) return 'amber';
     if (status.toLowerCase().includes('operation')) return 'blue';
     return 'green';
@@ -42,14 +42,14 @@ export const OperatorAssetsPage: React.FC = () => {
   return (
     <>
       <PageHeader
-        eyebrow="DEMO CONTRACTOR LTD"
+        eyebrow="METRO OPERATIONS CONTROL"
         title="Assets & components"
-        subtitle="View registered assets, register new equipment and monitor sensor mappings."
+        subtitle="View assigned rail compressor units, operating context, and subsystem telemetry."
         action={
           <button
             type="button"
             className="btn primary"
-            onClick={() => setAddAssetModalOpen(true, 'Demo Contractor Ltd')}
+            onClick={() => setAddAssetModalOpen(true, 'Metro Operations Control')}
           >
             ＋ Add asset
           </button>
@@ -66,7 +66,7 @@ export const OperatorAssetsPage: React.FC = () => {
             a.components.join(', '),
             <StatusTag
               key={`${a.asset_id}-s`}
-              label={a.asset_id === 'EX-204' ? ex204Status : a.status}
+              label={a.asset_id === 'APU-01' ? apu01Status : a.status}
               tone={toneFor(a.asset_id, a.status)}
             />,
           ])}

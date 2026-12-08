@@ -38,9 +38,9 @@ export const ClaimPortfolioPage: React.FC = () => {
   return (
     <>
       <PageHeader
-        eyebrow="DEMO INSURER CO. · CLAIMS PORTFOLIO"
-        title="Claim portfolio"
-        subtitle="Read-only access to evidence, historical replay and decision records. Claim decisions are your own and are recorded separately."
+        eyebrow="TRANSIT EQUIPMENT INSURER · EPISODE PORTFOLIO"
+        title="Incident & Claim portfolio"
+        subtitle="Read-only access to MetroPT-3 evidence, episode replay and decision records. Underwriting decisions remain independent."
       />
 
       <div className="stats">

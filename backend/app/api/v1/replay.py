@@ -4,7 +4,7 @@ Action-Specific Authority, Retrospective Replay & Record Verification Endpoints.
 
 from functools import lru_cache
 import logging
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
@@ -64,15 +64,25 @@ async def evaluate_action_authority(
 
 
 @router.get("/authority/standards", summary="List Frozen & Configured Action Standards")
-async def list_action_standards() -> Dict[str, Any]:
+async def list_action_standards(profile_id: Optional[str] = None) -> Dict[str, Any]:
     from ...services.supabase_store import get_supabase_workspace_client
 
     sb_rows = get_supabase_workspace_client().fetch_action_standards() or []
+    standards_items = [
+        v for v in FROZEN_ACTION_STANDARDS.values()
+        if profile_id is None or v.profile_id == profile_id
+    ]
+    if profile_id is None:
+        # Default list shows active MetroPT-3 standards in `standards` while preserving custom/other overrides
+        metro_items = [v for v in FROZEN_ACTION_STANDARDS.values() if v.profile_id == "metropt3_air_compressor"]
+        standards_items = metro_items or list(FROZEN_ACTION_STANDARDS.values())
+
     frozen_ids = {v.standard_id for v in FROZEN_ACTION_STANDARDS.values()}
     custom_standards = [r for r in sb_rows if r.get("standard_id") not in frozen_ids]
     return {
-        "status": "FROZEN_ILLUSTRATIVE_STANDARDS",
-        "standards": {k.value: v.model_dump(mode="json") for k, v in FROZEN_ACTION_STANDARDS.items()},
+        "status": "PROVISIONAL_ILLUSTRATIVE",
+        "active_profile_id": profile_id or "metropt3_air_compressor",
+        "standards": {v.action.value: v.model_dump(mode="json") for v in standards_items},
         "custom_standards": custom_standards,
     }
 
@@ -196,81 +206,84 @@ async def download_dossier(
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.get("/replay/demo-fixtures", summary="Get Fictional Demo Fixtures")
+@router.get("/replay/demo-fixtures", summary="Get MetroPT-3 MVP Fixtures & Scenarios")
 async def get_demo_fixtures() -> Dict[str, Any]:
     """
-    Returns clearly labeled fictional demo identities and illustrative monotonic cycles (1665 -> 1811 -> 1826).
+    Returns MetroPT-3 Air Production Unit fixtures and Provisional MVP Episode timelines.
     """
     return {
-        "is_simulated_demo": True,
+        "is_simulated_demo": False,
+        "dataset": "UCI MetroPT-3 (#791)",
+        "provisional_status": "PROVISIONAL_ILLUSTRATIVE",
         "personas": [
             {
                 "id": "lotew_admin",
                 "name": "Lotew Platform Admin",
                 "email": "admin@lotew-demo.example.test",
                 "role": "SUPER_ADMIN",
-                "scope": "Platform Administration & Standards",
+                "scope": "Platform Administration & Dataset Profiles",
             },
             {
                 "id": "demo_yard",
-                "name": "Demo Rental Yard Manager",
-                "email": "manager@demo-yard.example.test",
+                "name": "Metro Fleet Engineering",
+                "email": "fleet@metro-porto.example.test",
                 "role": "ASSET_OWNER",
-                "tenant_id": "TEN-DEMO-YARD-01",
-                "scope": "Demo Rental Yard",
+                "tenant_id": "metro_porto",
+                "scope": "Metro do Porto — Fleet Engineering",
             },
             {
                 "id": "demo_operator",
-                "name": "Demo Fleet Operator",
-                "email": "operator@demo-contractor.example.test",
+                "name": "Metro Control Room Operator",
+                "email": "operator@metro-ops.example.test",
                 "role": "FLEET_OPERATOR",
-                "tenant_id": "TEN-DEMO-OP-01",
-                "scope": "Demo Contractor Ltd",
+                "tenant_id": "metro_ops",
+                "scope": "Metro Operations Control",
             },
             {
                 "id": "demo_insurer",
-                "name": "Demo Insurer Reviewer",
-                "email": "claims@demo-insurer.example.test",
+                "name": "Equipment Underwriting Reviewer",
+                "email": "claims@metro-insurer.example.test",
                 "role": "INSURER_REVIEWER",
                 "insurer_id": "INS-DEMO-01",
-                "scope": "Demo Insurer Co. (Read-Only)",
+                "scope": "Transit Equipment Insurer (Read-Only)",
             },
         ],
         "demo_case": {
-            "case_id": "CASE-DEMO-204",
-            "asset_id": "EX-204",
-            "policy_number": "POL-DEMO-8812",
-            "baseline_cycle": 1665,
-            "evaluation_cycle": 1811,
-            "outcome_cycle": 1826,
-            "cycle_note": "Illustrative monotonic cycle index grounded in UCI Hydraulic sensor profiles.",
+            "case_id": "CLM-APU01-2020-04",
+            "asset_id": "APU-01",
+            "policy_number": "POL-METRO-8812",
+            "baseline_cycle": 1,
+            "evaluation_cycle": 4,
+            "outcome_cycle": 6,
+            "cycle_note": "5-minute authoritative windows mapped over UCI MetroPT-3 ~10s raw telemetry.",
         },
         "cycles": [
             {
-                "cycle_id": 1665,
-                "label": "Recorded Handover Measurements (Illustrative)",
-                "status": "RECORDED_UNVERIFIED",
-                "ps1_bar": 155.0,
-                "fs1_lpm": 19.2,
-                "ts1_degc": 34.0,
-                "description": "Single-gateway measurements recorded at handover; not independently verified as full machine health.",
+                "cycle_id": 1,
+                "label": "Healthy Handover Baseline BL-APU01-v1 (Feb 1, 2020)",
+                "status": "VERIFIED",
+                "tp2_bar": 9.12,
+                "tp3_bar": 9.05,
+                "oil_temp_degc": 56.2,
+                "description": "LOADED median TP2=9.12 bar, DV_pressure=-0.02 bar, Oil_temperature=56.2 °C.",
             },
             {
-                "cycle_id": 1811,
-                "label": "Hydraulic Deviation Cutoff (Illustrative)",
+                "cycle_id": 4,
+                "label": "Apr 18 Air Leak & Temp Deviation (Window #4)",
                 "status": "DEVIATION",
-                "ps1_bar": 145.0,
-                "fs1_lpm": 17.5,
-                "ts1_degc": 37.5,
-                "description": "Consistent with possible internal leak (unconfirmed; single gateway source).",
+                "tp2_bar": 7.38,
+                "tp3_bar": 8.78,
+                "oil_temp_degc": 76.1,
+                "description": "LOADED window showing DV_pressure=2.01 bar, Oil_temperature=76.1 °C, TP2=7.38 bar.",
             },
             {
-                "cycle_id": 1826,
-                "label": "Subsequent Outcome Event (Simulated)",
-                "status": "SIMULATED_OUTCOME",
-                "ps1_bar": 215.8,
-                "fs1_lpm": 0.0,
-                "description": "Simulated post-cutoff outcome; excluded from Cycle 1811 evaluation.",
+                "cycle_id": 6,
+                "label": "Post-Cutoff Progression / Jun 8 Post-Repair Recovery",
+                "status": "POST_REPAIR_BL_V2",
+                "tp2_bar": 8.45,
+                "tp3_bar": 8.62,
+                "oil_temp_degc": 60.5,
+                "description": "Episode outcome or Stage 1/2 post-repair Baseline v2 recovery check.",
             },
         ],
     }

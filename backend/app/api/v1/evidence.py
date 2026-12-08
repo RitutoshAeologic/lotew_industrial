@@ -104,15 +104,15 @@ async def upload_csv(
         raise HTTPException(status_code=500, detail=f"Failed to process CSV: {str(e)}")
 
 
-@router.post("/ingest-cycle", response_model=EvidenceItem, summary="Ingest 17-Sensor Telemetry Cycle")
+@router.post("/ingest-cycle", response_model=EvidenceItem, summary="Ingest Profile-Specific Telemetry Window or Cycle")
 async def ingest_cycle(
     request: IngestCycleRequest,
     evidence_service: EvidenceService = Depends(get_evidence_service),
 ):
     """
-    Simultaneously aligns 17 sensors across 60-second operational cycle (1..2205).
+    Processes a single MetroPT-3 5-minute compressor window or Hydraulic 60s cycle.
     - Polars Parquet ZSTD compression
-    - Median / MAD statistical extraction
+    - Operating context classification & SHA-256 fingerprinting
     - Idempotency deduplication
     """
     try:
@@ -120,6 +120,8 @@ async def ingest_cycle(
             cycle_id=request.cycle_id,
             tenant_id=request.tenant_id,
             asset_id=request.asset_id,
+            profile_id=request.profile_id,
+            episode_id=request.episode_id,
             simulate_packet_loss_pct=request.simulate_packet_loss_pct,
             simulate_distortion=request.simulate_distortion,
         )
@@ -131,13 +133,13 @@ async def ingest_cycle(
         raise HTTPException(status_code=500, detail=f"Cycle ingestion failed: {str(e)}")
 
 
-@router.post("/ingest-range", response_model=List[EvidenceItem], summary="Ingest Range of 17-Sensor Telemetry Cycles")
+@router.post("/ingest-range", response_model=List[EvidenceItem], summary="Ingest Range of Telemetry Windows or Cycles")
 async def ingest_range(
     request: IngestRangeRequest,
     evidence_service: EvidenceService = Depends(get_evidence_service),
 ):
     """
-    High-throughput progressive ingestion for a sequence of cycles (e.g. 1 to 50, or 1 to 2205).
+    High-throughput progressive ingestion for a sequence of windows/cycles.
     """
     try:
         items = evidence_service.ingest_telemetry_range(
@@ -145,6 +147,8 @@ async def ingest_range(
             end_cycle=request.end_cycle,
             tenant_id=request.tenant_id,
             asset_id=request.asset_id,
+            profile_id=request.profile_id,
+            episode_id=request.episode_id,
         )
         return items
     except ValueError as ve:
@@ -188,8 +192,8 @@ async def upload_rig_zip(
 
 @router.get("/timeline", response_model=List[EvidenceItem], summary="Get Interleaved Machine Timeline")
 async def get_timeline(
-    tenant_id: str = Query(default="hydraulic_lab", description="Tenant ID"),
-    asset_id: str = Query(default="hydraulic_rig_01", description="Asset ID"),
+    tenant_id: str = Query(default="metro_porto", description="Tenant ID"),
+    asset_id: str = Query(default="APU-01", description="Asset ID"),
     evidence_service: EvidenceService = Depends(get_evidence_service),
 ):
     """
@@ -204,8 +208,8 @@ async def get_timeline(
 
 @router.delete("/clear-telemetry", summary="Clear All Ingested Telemetry Data")
 async def clear_telemetry(
-    tenant_id: str = Query(default="hydraulic_lab", description="Tenant ID"),
-    asset_id: str = Query(default="hydraulic_rig_01", description="Asset ID"),
+    tenant_id: str = Query(default="metro_porto", description="Tenant ID"),
+    asset_id: str = Query(default="APU-01", description="Asset ID"),
     evidence_service: EvidenceService = Depends(get_evidence_service),
 ):
     """

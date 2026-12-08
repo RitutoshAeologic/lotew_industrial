@@ -4,10 +4,10 @@ Evaluates whether causal evidence available at cutoff_time justifies a specific 
 against a frozen, versioned ActionStandard (ACT / WAIT / GET_MORE_EVIDENCE / ENGINE_ERROR).
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from ..models.authority import (
     ActionEvaluationRequest,
@@ -22,12 +22,73 @@ from ..models.authority import (
     DecisionRecord8Field,
     ProposedActionType,
 )
+from .dataset_profile_service import get_dataset_profile_service
+from .operating_context import classify_operating_context
 
 FROZEN_ACTION_STANDARDS: Dict[ProposedActionType, ActionStandardRule] = {
+    ProposedActionType.INSPECT_COMPRESSOR: ActionStandardRule(
+        action=ProposedActionType.INSPECT_COMPRESSOR,
+        standard_id="STD-COMP-INSP-v1",
+        version="1.0.0-provisional",
+        profile_id="metropt3_air_compressor",
+        provisional_status="PROVISIONAL_ILLUSTRATIVE",
+        required_channels=["TP2", "TP3", "Oil_temperature", "Motor_current", "COMP"],
+        freshness_max_cycles=90,
+        freshness_ttl_seconds=900,
+        requires_independent_inspection=False,
+        requires_verified_baseline=True,
+        blocks_act_on_active_alert=False,
+        rule_source="PROVISIONAL_ILLUSTRATIVE (MetroPT-3 Compressor Inspection Standard)",
+    ),
+    ProposedActionType.CONTINUE_OPERATION: ActionStandardRule(
+        action=ProposedActionType.CONTINUE_OPERATION,
+        standard_id="STD-COMP-CONT-v1",
+        version="1.0.0-provisional",
+        profile_id="metropt3_air_compressor",
+        provisional_status="PROVISIONAL_ILLUSTRATIVE",
+        required_channels=["TP2", "TP3", "Oil_temperature", "Motor_current", "LPS", "Oil_level"],
+        freshness_max_cycles=90,
+        freshness_ttl_seconds=900,
+        requires_independent_inspection=False,
+        requires_verified_baseline=True,
+        blocks_act_on_active_alert=True,
+        rule_source="PROVISIONAL_ILLUSTRATIVE (MetroPT-3 Compressor Continue Operation / 900s TTL)",
+    ),
+    ProposedActionType.POST_REPAIR_RESTART: ActionStandardRule(
+        action=ProposedActionType.POST_REPAIR_RESTART,
+        standard_id="STD-COMP-RESTART-v1",
+        version="1.0.0-provisional",
+        profile_id="metropt3_air_compressor",
+        provisional_status="PROVISIONAL_ILLUSTRATIVE",
+        required_channels=["TP2", "TP3", "Oil_temperature", "Motor_current", "LPS", "Oil_level"],
+        freshness_max_cycles=90,
+        freshness_ttl_seconds=900,
+        requires_independent_inspection=True,
+        requires_verified_baseline=True,
+        blocks_act_on_active_alert=True,
+        rule_source="PROVISIONAL_ILLUSTRATIVE (Two-Stage BL-v2 Maturation: 6 Clean Windows + Sign-Off)",
+    ),
+    ProposedActionType.ISOLATE_OR_REPAIR: ActionStandardRule(
+        action=ProposedActionType.ISOLATE_OR_REPAIR,
+        standard_id="STD-COMP-REPAIR-v1",
+        version="1.0.0-provisional",
+        profile_id="metropt3_air_compressor",
+        provisional_status="PROVISIONAL_ILLUSTRATIVE",
+        required_channels=["TP2", "Oil_temperature", "DV_pressure", "LPS", "Oil_level"],
+        freshness_max_cycles=90,
+        freshness_ttl_seconds=900,
+        requires_independent_inspection=True,
+        requires_verified_baseline=False,
+        blocks_act_on_active_alert=False,
+        rule_source="PROVISIONAL_ILLUSTRATIVE (Corroborated Critical Fault Isolation Standard)",
+    ),
+    # Legacy Hydraulic ActionStandards preserved for backwards compatibility & A01-A10 compliance suite
     ProposedActionType.INSPECT_PUMP: ActionStandardRule(
         action=ProposedActionType.INSPECT_PUMP,
         standard_id="STD-INSP-v1",
         version="1.0.0",
+        profile_id="uci_hydraulic_test_bench",
+        provisional_status="CONFIRMED",
         required_channels=["PS1", "FS1"],
         freshness_max_cycles=10,
         freshness_ttl_seconds=3600,
@@ -40,6 +101,8 @@ FROZEN_ACTION_STANDARDS: Dict[ProposedActionType, ActionStandardRule] = {
         action=ProposedActionType.REPLACE_PUMP,
         standard_id="STD-REPL-v1",
         version="1.0.0",
+        profile_id="uci_hydraulic_test_bench",
+        provisional_status="CONFIRMED",
         required_channels=["PS1", "FS1"],
         freshness_max_cycles=10,
         freshness_ttl_seconds=3600,
@@ -48,19 +111,22 @@ FROZEN_ACTION_STANDARDS: Dict[ProposedActionType, ActionStandardRule] = {
         blocks_act_on_active_alert=False,
         rule_source="ILLUSTRATIVE_HYDRAULIC_STANDARD (Appendix B.3)",
     ),
-    ProposedActionType.CONTINUE_OPERATION: ActionStandardRule(
-        action=ProposedActionType.CONTINUE_OPERATION,
-        standard_id="STD-CONT-v1",
-        version="1.0.0",
-        required_channels=["PS1", "FS1", "TS1"],
-        freshness_max_cycles=10,
-        freshness_ttl_seconds=3600,
-        requires_independent_inspection=False,
-        requires_verified_baseline=True,
-        blocks_act_on_active_alert=True,
-        rule_source="ILLUSTRATIVE_HYDRAULIC_STANDARD (Appendix B.3)",
-    ),
 }
+
+HYDRAULIC_CONTINUE_STANDARD = ActionStandardRule(
+    action=ProposedActionType.CONTINUE_OPERATION,
+    standard_id="STD-CONT-v1",
+    version="1.0.0",
+    profile_id="uci_hydraulic_test_bench",
+    provisional_status="CONFIRMED",
+    required_channels=["PS1", "FS1", "TS1"],
+    freshness_max_cycles=10,
+    freshness_ttl_seconds=3600,
+    requires_independent_inspection=False,
+    requires_verified_baseline=True,
+    blocks_act_on_active_alert=True,
+    rule_source="ILLUSTRATIVE_HYDRAULIC_STANDARD (Appendix B.3)",
+)
 
 
 def canonical_json_bytes(payload: Dict) -> bytes:
@@ -119,16 +185,32 @@ def evaluate_baseline_validity(
         )
 
     updated = baseline.model_copy(deep=True)
+    is_post_repair_v2 = ("v2" in updated.baseline_version.lower()) or ("post-repair" in updated.baseline_origin.lower())
     if repair_occurred:
         updated.validity_status = BaselineValidityStatus.REVIEW_REQUIRED
         updated.independently_verified = False
+        updated.clean_active_windows = 0
+        updated.maturation_stage = "STAGE_1_COLLECTING_WINDOWS"
         updated.drift_status = "UNKNOWN_POST_REPAIR"
+    elif is_post_repair_v2:
+        # Two-Stage Baseline v2 Maturation (PROVISIONAL_ILLUSTRATIVE: 6 clean LOADED windows + human sign-off)
+        if updated.clean_active_windows < updated.required_active_windows:
+            updated.validity_status = BaselineValidityStatus.UNVERIFIED_STABILITY
+            updated.maturation_stage = "STAGE_1_COLLECTING_WINDOWS"
+        elif not updated.independently_verified or not updated.signoff_actor:
+            updated.validity_status = BaselineValidityStatus.REVIEW_REQUIRED
+            updated.maturation_stage = "STAGE_2_AWAITING_SIGNOFF"
+        else:
+            updated.validity_status = BaselineValidityStatus.VERIFIED
+            updated.maturation_stage = "STAGE_2_VERIFIED"
     elif not updated.independently_verified:
         updated.validity_status = BaselineValidityStatus.UNVERIFIED_STABILITY
+        updated.maturation_stage = "UNVERIFIED"
         if updated.drift_status in ("0", "0.0", "ZERO"):
             updated.drift_status = "UNKNOWN"
     else:
         updated.validity_status = BaselineValidityStatus.VERIFIED
+        updated.maturation_stage = "STAGE_2_VERIFIED"
     return updated
 
 
@@ -166,25 +248,40 @@ class AuthorityEngine:
     ) -> DecisionRecord8Field:
         now = req.cutoff_time or datetime.now(timezone.utc)
         prev_hash = previous_hash or self.genesis_hash
-        std = FROZEN_ACTION_STANDARDS[req.proposed_action]
+
+        # Resolve dataset profile deterministically (explicit profile_id -> channels -> asset registry)
+        inferred_channels = {
+            c.channel for obs in req.observations for c in obs.channels
+        }
+        if req.profile_id:
+            profile_id = req.profile_id
+        elif req.proposed_action in (ProposedActionType.INSPECT_PUMP, ProposedActionType.REPLACE_PUMP) or (
+            "PS1" in inferred_channels and "TP2" not in inferred_channels
+        ):
+            profile_id = "uci_hydraulic_test_bench"
+        else:
+            profile_id = get_dataset_profile_service().get_profile_for_asset(req.asset_id).profile_id
+
+        if req.proposed_action == ProposedActionType.CONTINUE_OPERATION and profile_id == "uci_hydraulic_test_bench":
+            std = HYDRAULIC_CONTINUE_STANDARD
+        else:
+            std = FROZEN_ACTION_STANDARDS[req.proposed_action]
+
+        ttl_seconds = req.ttl_seconds if req.ttl_seconds is not None else std.freshness_ttl_seconds
         rec_id = record_id or f"DR-{req.asset_id}-{req.proposed_action.value[:4]}-{req.cutoff_cycle}"
 
         # A10: Technical failure must never be interpreted as ACT
         if req.simulate_engine_failure:
-            verdict = AuthorityVerdict.ENGINE_ERROR
-            rationale = "Evaluation engine technical failure. No authority verdict established; not ACT."
-            missing = ["ENGINE_AVAILABILITY"]
-            available = []
-            what_would_change = "Restore evaluation engine service and re-run causal evaluation."
             return self._build_record(
                 rec_id=rec_id,
                 req=req,
                 std=std,
-                verdict=verdict,
-                rationale=rationale,
-                available=available,
-                missing=missing,
-                what_would_change=what_would_change,
+                profile_id=profile_id,
+                verdict=AuthorityVerdict.ENGINE_ERROR,
+                rationale="Evaluation engine technical failure. No authority verdict established; not ACT.",
+                available=[],
+                missing=["ENGINE_AVAILABILITY"],
+                what_would_change="Restore evaluation engine service and re-run causal evaluation.",
                 does_not_authorize=True,
                 independent_sources=0,
                 fault_channels=[],
@@ -206,6 +303,7 @@ class AuthorityEngine:
                 rec_id=rec_id,
                 req=req,
                 std=std,
+                profile_id=profile_id,
                 verdict=AuthorityVerdict.GET_MORE_EVIDENCE,
                 rationale="No causal observations available for this tenant/asset at or before cutoff_time.",
                 available=[],
@@ -224,11 +322,11 @@ class AuthorityEngine:
         # A08: Freshness / time expiry check even without a new sensor reading
         age_seconds = (now - latest.available_time).total_seconds()
         cycle_gap = req.cutoff_cycle - latest.cycle_id
-        is_expired = age_seconds > std.freshness_ttl_seconds or cycle_gap > std.freshness_max_cycles
+        is_expired = age_seconds > ttl_seconds or cycle_gap > std.freshness_max_cycles
 
         # A02 & A04: Exclude fault channels while preserving usable channels
-        usable_channels = {}
-        fault_channels = []
+        usable_channels: Dict[str, Any] = {}
+        fault_channels: List[str] = []
         provenance_groups = set()
         for ch in latest.channels:
             if ch.is_fault or ch.value is None:
@@ -240,10 +338,23 @@ class AuthorityEngine:
         if latest.independent_inspection_present and latest.inspection_provenance_group:
             provenance_groups.add(latest.inspection_provenance_group)
 
+        # Operating context classification
+        channel_value_map = {
+            ch.channel: {"value": ch.value, "is_fault": ch.is_fault}
+            for ch in latest.channels
+        }
+        ctx = classify_operating_context(
+            channel_values=channel_value_map,
+            profile_id=profile_id,
+            gap_threshold_seconds=60.0 if profile_id == "metropt3_air_compressor" else 10.0,
+        )
+        effective_context = latest.operating_context or ctx.operating_context
+
         evidence_available = [
             f"{k}={v.value} {v.unit} [group={v.provenance_group}, {v.corroboration_status}]"
             for k, v in usable_channels.items()
         ]
+        evidence_available.append(f"OperatingContext={effective_context} ({ctx.rationale})")
         if latest.independent_inspection_present:
             evidence_available.append(
                 f"Independent physical inspection [group={latest.inspection_provenance_group}]"
@@ -254,7 +365,7 @@ class AuthorityEngine:
         missing_evidence: List[str] = []
         if is_expired:
             missing_evidence.append(
-                f"FRESH_OBSERVATION (latest cycle={latest.cycle_id}, age={int(age_seconds)}s exceeds TTL {std.freshness_ttl_seconds}s)"
+                f"FRESH_OBSERVATION (latest cycle={latest.cycle_id}, age={int(age_seconds)}s exceeds TTL {ttl_seconds}s)"
             )
 
         for req_ch in std.required_channels:
@@ -272,7 +383,19 @@ class AuthorityEngine:
 
         baseline_checked = evaluate_baseline_validity(req.baseline)
         if std.requires_verified_baseline and baseline_checked.validity_status != BaselineValidityStatus.VERIFIED:
-            missing_evidence.append(f"VERIFIED_BASELINE (current={baseline_checked.validity_status.value})")
+            is_v2_baseline = ("v2" in baseline_checked.baseline_version.lower()) or (
+                "post-repair" in baseline_checked.baseline_origin.lower()
+            )
+            if is_v2_baseline and baseline_checked.clean_active_windows < baseline_checked.required_active_windows:
+                missing_evidence.append(
+                    f"BASELINE_V2_STAGE_1_WINDOWS ({baseline_checked.clean_active_windows}/{baseline_checked.required_active_windows} clean active LOADED windows)"
+                )
+            elif is_v2_baseline and not baseline_checked.independently_verified:
+                missing_evidence.append("BASELINE_V2_STAGE_2_SIGNOFF (independent human sign-off required)")
+            else:
+                missing_evidence.append(f"VERIFIED_BASELINE (current={baseline_checked.validity_status.value})")
+
+        expires_at: Optional[datetime] = None
 
         # Determine verdict (A06: state_confidence cannot compensate for missing mandatory evidence)
         if missing_evidence:
@@ -282,6 +405,12 @@ class AuthorityEngine:
                 f"missing {', '.join(missing_evidence)}."
             )
             what_would_change = f"Provide {', '.join(missing_evidence)}."
+            does_not_authorize = True
+        elif effective_context == "SENSOR_GAP" and profile_id == "metropt3_air_compressor":
+            verdict = AuthorityVerdict.GET_MORE_EVIDENCE
+            rationale = f"Compressor telemetry in SENSOR_GAP state ({ctx.rationale}); fresh complete window required."
+            missing_evidence.append("COMPLETE_CONTINUOUS_WINDOW")
+            what_would_change = "Receive complete continuous telemetry rows with gap <= 60s."
             does_not_authorize = True
         elif req.proposed_action == ProposedActionType.INSPECT_PUMP:
             ps1_val = usable_channels["PS1"].value
@@ -295,13 +424,13 @@ class AuthorityEngine:
                 )
                 what_would_change = "Readings returning within nominal band or channel fault invalidation."
                 does_not_authorize = False
+                expires_at = latest.available_time + timedelta(seconds=ttl_seconds)
             else:
                 verdict = AuthorityVerdict.WAIT
                 rationale = "Observed pressure and flow remain within reference range; inspection not currently indicated."
                 what_would_change = "PS1 < 150.0 bar or FS1 < 18.5 L/min on a qualified cycle."
                 does_not_authorize = True
         elif req.proposed_action == ProposedActionType.REPLACE_PUMP:
-            # Check sustained degradation across >= 4 recent causal cycles
             degraded_cycles = [
                 o for o in causal_obs[-4:]
                 if any(c.channel == "PS1" and not c.is_fault and (c.value or 999) < 146.0 for c in o.channels)
@@ -323,7 +452,86 @@ class AuthorityEngine:
                 )
                 what_would_change = "4 consecutive causal cycles showing PS1 < 146.0 bar AND FS1 < 18.0 L/min."
                 does_not_authorize = True
-        else:  # CONTINUE_OPERATION
+        elif req.proposed_action == ProposedActionType.INSPECT_COMPRESSOR:
+            tp2 = usable_channels["TP2"].value or 0.0
+            oil_temp = usable_channels["Oil_temperature"].value or 0.0
+            dv_p = usable_channels["DV_pressure"].value if "DV_pressure" in usable_channels and usable_channels["DV_pressure"].value is not None else 0.0
+            if effective_context in ("UNLOADED", "OFFLINE"):
+                verdict = AuthorityVerdict.WAIT
+                rationale = (
+                    f"Compressor operating context is {effective_context} (COMP=1 or motor stopped). "
+                    f"Low TP2 ({tp2:.2f} bar) is expected idling behavior, not an air leak."
+                )
+                what_would_change = "Compressor enters LOADED state (COMP=0) with TP2 < 7.5 bar or Oil_temperature > 75.0 degC."
+                does_not_authorize = True
+            elif tp2 < 7.5 or oil_temp > 75.0 or dv_p > 1.0 or ctx.wait_restrictions:
+                verdict = AuthorityVerdict.ACT
+                rationale = (
+                    f"Fresh LOADED compressor deviation (TP2={tp2:.2f} bar, Oil_temperature={oil_temp:.1f} degC, "
+                    f"DV_pressure={dv_p:.2f} bar) satisfies {std.standard_id} for technical inspection."
+                )
+                what_would_change = "Deviation clearing inside LOADED reference band or window expiry."
+                does_not_authorize = False
+                expires_at = latest.available_time + timedelta(seconds=ttl_seconds)
+            else:
+                verdict = AuthorityVerdict.WAIT
+                rationale = (
+                    f"LOADED channels inside nominal band (TP2={tp2:.2f} bar, Oil_temperature={oil_temp:.1f} degC). "
+                    "Inspection condition is not triggered."
+                )
+                what_would_change = "LOADED observation with TP2 < 7.5 bar, Oil_temperature > 75.0 degC, or DV_pressure > 1.0 bar."
+                does_not_authorize = True
+        elif req.proposed_action == ProposedActionType.POST_REPAIR_RESTART:
+            tp2 = usable_channels["TP2"].value or 0.0
+            oil_temp = usable_channels["Oil_temperature"].value or 0.0
+            if ctx.wait_restrictions:
+                verdict = AuthorityVerdict.WAIT
+                rationale = (
+                    f"Active safety switch restriction ({'; '.join(ctx.wait_restrictions)}) blocks restart "
+                    "even after BL-v2 verification. WAIT does NOT authorize restart."
+                )
+                what_would_change = "Clear LPS=0 and restore Oil_level=1 before re-evaluating."
+                does_not_authorize = True
+            elif effective_context == "LOADED" and tp2 >= 7.5 and oil_temp <= 75.0:
+                verdict = AuthorityVerdict.ACT
+                rationale = (
+                    f"Two-stage Baseline v2 verified ({baseline_checked.clean_active_windows}/{baseline_checked.required_active_windows} "
+                    f"clean windows + independent sign-off by {baseline_checked.signoff_actor}), LPS=0, Oil_level=1, "
+                    f"and nominal LOADED telemetry satisfy {std.standard_id} for post-repair restart (TTL {ttl_seconds}s)."
+                )
+                what_would_change = "TTL expiry (> 900s without fresh data), LPS=1, Oil_level=0, or pressure/temp deviation."
+                does_not_authorize = False
+                expires_at = latest.available_time + timedelta(seconds=ttl_seconds)
+            else:
+                verdict = AuthorityVerdict.WAIT
+                rationale = (
+                    f"BL-v2 is verified, but current window ({effective_context}, TP2={tp2:.2f} bar, "
+                    f"Oil_temperature={oil_temp:.1f} degC) is not a healthy LOADED confirmation."
+                )
+                what_would_change = "Fresh LOADED window with TP2 >= 7.5 bar and Oil_temperature <= 75.0 degC."
+                does_not_authorize = True
+        elif req.proposed_action == ProposedActionType.ISOLATE_OR_REPAIR:
+            tp2 = usable_channels["TP2"].value or 0.0
+            oil_temp = usable_channels["Oil_temperature"].value or 0.0
+            dv_p = usable_channels["DV_pressure"].value or 0.0
+            if (effective_context == "LOADED" and (tp2 < 7.0 or oil_temp > 75.0 or dv_p > 1.0)) or ctx.wait_restrictions:
+                verdict = AuthorityVerdict.ACT
+                rationale = (
+                    f"Independent inspection corroborates severe LOADED fault or safety lock "
+                    f"(TP2={tp2:.2f} bar, Oil_temperature={oil_temp:.1f} degC, flags={ctx.wait_restrictions}). "
+                    f"Authorized to isolate/repair under {std.standard_id}."
+                )
+                what_would_change = "Post-repair re-baselining completion."
+                does_not_authorize = False
+            else:
+                verdict = AuthorityVerdict.WAIT
+                rationale = (
+                    "Independent inspection present, but sustained critical compressor isolation thresholds "
+                    "(LOADED TP2 < 7.0 bar, Oil_temperature > 75.0 degC, or active safety lock) are not met."
+                )
+                what_would_change = "Escalating LOADED fault corroborated across channels and inspection."
+                does_not_authorize = True
+        elif profile_id == "uci_hydraulic_test_bench":
             ps1_val = usable_channels["PS1"].value
             fs1_val = usable_channels["FS1"].value
             active_alert = (ps1_val is not None and ps1_val < 150.0) or (fs1_val is not None and fs1_val < 18.5)
@@ -340,11 +548,45 @@ class AuthorityEngine:
                 rationale = "Verified baseline and fresh nominal channels satisfy STD-CONT-v1."
                 what_would_change = "Any Level 2 deviation, baseline review trigger, or expired channel."
                 does_not_authorize = False
+                expires_at = latest.available_time + timedelta(seconds=ttl_seconds)
+        else:  # MetroPT-3 CONTINUE_OPERATION
+            tp2 = usable_channels["TP2"].value or 0.0
+            oil_temp = usable_channels["Oil_temperature"].value or 0.0
+            dv_p = usable_channels["DV_pressure"].value if "DV_pressure" in usable_channels and usable_channels["DV_pressure"].value is not None else 0.0
+            if ctx.wait_restrictions:
+                verdict = AuthorityVerdict.WAIT
+                rationale = (
+                    f"Active compressor safety restriction ({'; '.join(ctx.wait_restrictions)}) prohibits continued operation "
+                    f"under {std.standard_id}. WAIT does NOT authorize continued operation."
+                )
+                what_would_change = "Clear LPS=0, restore Oil_level=1, and ingest fresh qualified LOADED window."
+                does_not_authorize = True
+            elif effective_context == "LOADED" and (tp2 < 7.5 or oil_temp > 75.0 or dv_p > 1.0):
+                verdict = AuthorityVerdict.WAIT
+                rationale = (
+                    f"Active LOADED anomaly (TP2={tp2:.2f} bar, Oil_temperature={oil_temp:.1f} degC, DV_pressure={dv_p:.2f} bar) "
+                    f"blocks continued operation under {std.standard_id}."
+                )
+                what_would_change = "Maintenance inspection, repair, and BL-v2 maturation."
+                does_not_authorize = True
+            else:
+                verdict = AuthorityVerdict.ACT
+                rationale = (
+                    f"Verified baseline, fresh {effective_context} compressor channels, LPS=0, and Oil_level=1 satisfy "
+                    f"{std.standard_id} (provisional TTL {ttl_seconds}s)."
+                )
+                what_would_change = f"TTL expiry (> {ttl_seconds}s without fresh data), LPS=1, Oil_level=0, or LOADED deviation."
+                does_not_authorize = False
+                expires_at = latest.available_time + timedelta(seconds=ttl_seconds)
 
         return self._build_record(
             rec_id=rec_id,
             req=req,
             std=std,
+            profile_id=profile_id,
+            operating_context=effective_context,
+            documented_time=latest.documented_time,
+            expires_at=expires_at,
             verdict=verdict,
             rationale=rationale,
             available=evidence_available,
@@ -374,6 +616,11 @@ class AuthorityEngine:
         prev_hash: str,
         block_index: int,
         evaluated_at: datetime,
+        profile_id: str = "metropt3_air_compressor",
+        operating_context: Optional[str] = None,
+        documented_time: Optional[datetime] = None,
+        expires_at: Optional[datetime] = None,
+        supersedes_decision_id: Optional[str] = None,
     ) -> DecisionRecord8Field:
         rec = DecisionRecord8Field(
             record_id=rec_id,
@@ -388,14 +635,22 @@ class AuthorityEngine:
             verdict=verdict,
             rationale=rationale,
             decision_owner={
-                "lotew_evaluator": "Lotew Core Authority Engine v2.0",
-                "operational_owner": "Demo Site Supervisor (Pending operational decision)",
+                "lotew_evaluator": "Lotew Core Authority Engine v2.1",
+                "operational_owner": "Metro Fleet Supervisor (Pending operational decision)"
+                if profile_id == "metropt3_air_compressor"
+                else "Demo Site Supervisor (Pending operational decision)",
             },
             later_outcome="UNKNOWN",
             what_would_change_this=what_would_change,
             does_not_authorize_operation=does_not_authorize,
             independent_sources_count=independent_sources,
             excluded_fault_channels=fault_channels,
+            profile_id=profile_id,
+            operating_context=operating_context,
+            documented_time=documented_time,
+            expires_at=expires_at,
+            supersedes_decision_id=supersedes_decision_id,
+            provisional_status=std.provisional_status,
             canonical_data_sha256="",
             previous_hash=prev_hash,
             block_hash="",

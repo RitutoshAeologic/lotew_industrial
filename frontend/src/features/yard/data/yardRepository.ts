@@ -5,14 +5,17 @@ import type {
   BaselineCreateRequest,
   ClaimCreateRequest,
   ClaimItem,
+  PostRepairSignoffRequest,
+  PostRepairSignoffResponse,
 } from '../../../core/models/workspace';
 import { yardRepositoryApi } from './yardRepositoryApi';
 import { yardRepositoryMock } from './yardRepositoryMock';
 
 export interface YardRepository {
   getYardAssets(): Promise<AssetItem[]>;
-  getBaseline(assetId: string): Promise<AssetBaselineResponse>;
+  getBaseline(assetId: string, version?: string): Promise<AssetBaselineResponse>;
   saveBaseline(assetId: string, req: BaselineCreateRequest): Promise<AssetBaselineResponse>;
+  verifyBaselineSignoff(assetId: string, req: PostRepairSignoffRequest): Promise<PostRepairSignoffResponse>;
   getClaims(): Promise<ClaimItem[]>;
   createClaim(req: ClaimCreateRequest): Promise<ClaimItem>;
 }

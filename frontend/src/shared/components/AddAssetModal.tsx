@@ -5,11 +5,10 @@ import { adminRepository } from '../../features/admin/data/adminRepository';
 import { ModalDialog } from './ModalDialog';
 
 const ASSET_TYPES = [
-  'Excavator',
-  'Skid-steer loader',
-  'Wheel loader',
-  'Hydraulic test bench',
+  'Rotary Screw Air Compressor (APU)',
+  'Pneumatic Dryer Unit',
   'Industrial compressor',
+  'Hydraulic test bench (Deferred)',
 ];
 
 export const AddAssetModal: React.FC = () => {
@@ -20,9 +19,9 @@ export const AddAssetModal: React.FC = () => {
   const bumpRegistryVersion = useUiStore((s) => s.bumpRegistryVersion);
 
   const [tenants, setTenants] = useState<TenantItem[]>([]);
-  const [tenantName, setTenantName] = useState('Demo Rental Yard');
+  const [tenantName, setTenantName] = useState('Metro do Porto — Fleet Engineering');
   const [assetId, setAssetId] = useState('');
-  const [assetType, setAssetType] = useState('Excavator');
+  const [assetType, setAssetType] = useState('Rotary Screw Air Compressor (APU)');
   const [componentName, setComponentName] = useState('');
   const [zipFile, setZipFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);

@@ -17,7 +17,8 @@ interface ActionEvaluationCardProps {
 
 const NAME_ACCENT: Partial<Record<ActionKey, string>> = {
   inspect: '#16845b',
-  replace: '#bd4b4b',
+  restart: '#2b5bd7',
+  isolate: '#bd4b4b',
 };
 
 export const ActionEvaluationCard: React.FC<ActionEvaluationCardProps> = ({

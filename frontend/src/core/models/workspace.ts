@@ -6,6 +6,8 @@ export interface AdminOverviewResponse {
   users_count: number;
   sealed_records_count: number;
   evidence_streams_count?: number;
+  active_profile_id?: string;
+  active_dataset?: string;
   supabase_connected?: boolean;
   is_simulated_demo: boolean;
 }
@@ -23,23 +25,81 @@ export interface TenantCreateRequest {
   access?: string;
 }
 
+export interface ChannelSpec {
+  channel: string;
+  label: string;
+  unit: string;
+  component: string;
+  role: string;
+  safe_loaded?: [number, number] | null;
+  safe_unloaded?: [number, number] | null;
+  safe_min?: number | null;
+  safe_max?: number | null;
+  fault_value?: number | null;
+}
+
+export interface WindowConfig {
+  sampling_interval_seconds: number;
+  window_duration_seconds: number;
+  replay_point_resolution_seconds: number;
+  gap_threshold_seconds: number;
+  stale_ttl_seconds: number;
+}
+
+export interface DatasetProfile {
+  profile_id: string;
+  display_name: string;
+  asset_class: string;
+  adapter_key: string;
+  is_active: boolean;
+  status: string;
+  provisional_status: string;
+  provisional_notes?: string | null;
+  channels: ChannelSpec[];
+  operating_modes: string[];
+  chart_primary_channels: string[];
+  default_thresholds: Record<string, unknown>;
+  window_config: WindowConfig;
+  action_standard_ids: string[];
+}
+
+export interface MetroEpisodeMeta {
+  episode_id: string;
+  title: string;
+  start_utc: string;
+  end_utc: string;
+  baseline_id: string;
+  provisional_status: string;
+}
+
 export interface DatasetItem {
+  profile_id?: string;
   name: string;
   tenant: string;
   format: string;
   records: string;
-  status: 'PILOT_ENABLED' | 'DEFERRED';
+  status: 'PILOT_ENABLED' | 'DEFERRED' | 'ACTIVE' | 'STANDBY';
+  asset_class?: string;
+  provisional_status?: string;
+  window_config?: WindowConfig;
 }
 
 export interface DatasetsResponse {
   pilot_enabled: string;
+  active_profile_id?: string;
+  active_profile?: DatasetProfile;
+  profiles?: DatasetProfile[];
+  episodes?: MetroEpisodeMeta[];
   datasets: DatasetItem[];
 }
 
 export interface AssetItem {
   asset_id: string;
+  tenant_id?: string;
   tenant: string;
   type: string;
+  profile_id?: string;
+  operating_context?: string;
   components: string[];
   last?: string;
   status: string;
@@ -49,6 +109,7 @@ export interface AssetCreateRequest {
   asset_id: string;
   tenant_name: string;
   asset_type?: string;
+  profile_id?: string;
   components: string[];
 }
 
@@ -77,9 +138,17 @@ export interface UserUpdateRequest {
 
 export interface AssetBaselineResponse {
   asset_id: string;
+  baseline_id?: string;
+  profile_id?: string;
   cycle: number;
   baseline_version: string;
   validity_status: string;
+  maturation_stage?: string;
+  clean_active_windows?: number;
+  required_active_windows?: number;
+  independently_verified?: boolean;
+  signoff_actor?: string | null;
+  signoff_at?: string | null;
   note: string;
   channels: Array<{
     channel: string;
@@ -89,19 +158,63 @@ export interface AssetBaselineResponse {
   }>;
 }
 
+export interface PostRepairSignoffRequest {
+  asset_id: string;
+  baseline_id: string;
+  verifier_id: string;
+  notes?: string;
+}
+
+export interface PostRepairSignoffResponse {
+  baseline_id: string;
+  asset_id: string;
+  validity_status: string;
+  maturation_stage: string;
+  clean_active_windows: number;
+  required_active_windows: number;
+  independently_verified: boolean;
+  signoff_actor?: string | null;
+  signoff_at?: string | null;
+  message: string;
+}
+
+export interface ExpiryStatusResponse {
+  asset_id: string;
+  checked_at: string;
+  ttl_seconds: number;
+  last_telemetry_at?: string | null;
+  active_decision_id?: string | null;
+  active_verdict?: string | null;
+  expires_at?: string | null;
+  remaining_seconds?: number | null;
+  is_expired: boolean;
+  superseded_by_decision_id?: string | null;
+  sweeper_enabled: boolean;
+}
+
 export interface TelemetryHistoryPoint {
   cycle: number;
-  ps1: number | null;
-  fs1: number;
-  ts1: number;
+  timestamp?: string;
+  operating_context?: string;
+  values?: Record<string, number | null>;
+  ps1?: number | null;
+  fs1?: number;
+  ts1?: number;
 }
 
 export interface AssetTelemetryResponse {
   asset_id: string;
+  profile_id?: string;
+  episode_id?: string;
+  operating_context?: string;
+  wait_restrictions?: string[];
   cycle: number;
+  timestamp?: string;
   provenance_group: string;
   source_count: number;
   source_backed_by?: string;
+  chart_channels?: string[];
+  expiry_status?: ExpiryStatusResponse;
   channels: Array<{
     channel: string;
     value: number;

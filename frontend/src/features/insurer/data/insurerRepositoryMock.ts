@@ -18,9 +18,9 @@ import type { InsurerRepository } from './insurerRepository';
 export const insurerRepositoryMock: InsurerRepository = {
   async getClaims(): Promise<ClaimItem[]> {
     return [
-      { claim_id: 'DEMO-CLM-204', asset_id: 'EX-204', rental_party: 'Demo Contractor Ltd', component: 'Axial piston pump seizure (simulated outcome, $18,500 demo figure)', amount_demo_usd: 18500, status: 'Ready' },
-      { claim_id: 'DEMO-CLM-188', asset_id: 'BOB-018', rental_party: 'Demo Site Co.', component: 'Lift arm pin', amount_demo_usd: 3200, status: 'Evidence gap' },
-      { claim_id: 'DEMO-CLM-172', asset_id: 'EX-117', rental_party: 'Demo Contractor Ltd', component: 'Mechanical fatigue', amount_demo_usd: 4800, status: 'Ready' },
+      { claim_id: 'CLM-APU01-2020-04', asset_id: 'APU-01', rental_party: 'Metro do Porto — Line 3 Fleet', component: 'Air Leak / Pneumatic Pressure Loss (Apr 18, 2020)', amount_demo_usd: 14200, status: 'Under Claim Replay Review · Apr 18 Episode' },
+      { claim_id: 'CLM-APU01-2020-05', asset_id: 'APU-01', rental_party: 'Metro do Porto — Line 3 Fleet', component: 'High Oil Temp & Air Leak Progression (May 29–30, 2020)', amount_demo_usd: 22800, status: 'Evidence Audit · May 29–30 Episode' },
+      { claim_id: 'CLM-APU01-2020-06', asset_id: 'APU-01', rental_party: 'Metro do Porto — Line 3 Fleet', component: 'Air Leak Repair & Post-Repair Restart (Jun 5–8, 2020)', amount_demo_usd: 9600, status: 'Post-Repair Baseline v2 Verification' },
     ];
   },
 
@@ -39,23 +39,23 @@ export const insurerRepositoryMock: InsurerRepository = {
 
     return {
       decision_id: `DR-${scKey}-${step.cycle}`,
-      case_id: 'CASE-DEMO-204',
+      case_id: 'CLM-APU01-2020-04',
       asset_id: req.asset_id,
       tenant_id: req.tenant_id,
-      operator_id: 'OP-DEMO-01',
+      operator_id: 'OP-METRO-01',
       insurer_id: req.insurer_id || 'INS-DEMO-01',
-      policy_number: 'POL-DEMO-8812',
+      policy_number: 'POL-METRO-8812',
       scenario_id: req.scenario_id,
       cutoff_cycle: req.cutoff_cycle,
       cutoff_time_utc: new Date().toISOString(),
-      is_simulated: true,
-      proposed_action: 'INSPECT_PUMP',
+      is_simulated: false,
+      proposed_action: 'INSPECT_COMPRESSOR',
       evidence_available: step.evidence.map((e) => e.text),
       missing_evidence: step.evals?.inspect?.missing || [],
-      required_standard: 'STD-INSPECT v0.1-demo',
+      required_standard: 'STD-COMP-INSP-v1 v1-provisional',
       verdict: step.evals?.inspect?.verdict || 'WAIT',
       rationale: step.evals?.inspect?.rationale || '',
-      decision_owner: { operational_owner: 'Demo Contractor Ltd' },
+      decision_owner: { operational_owner: 'Metro Operations Control' },
       later_outcome: 'UNKNOWN',
       what_would_change_this: step.evals?.inspect?.change || '',
       evaluations_by_action: [],

@@ -15,17 +15,19 @@ export const HandoverBaselinePage: React.FC = () => {
   const registryVersion = useUiStore((s) => s.registryVersion);
 
   const [assets, setAssets] = useState<AssetItem[]>([]);
-  const [selectedAsset, setSelectedAsset] = useState('EX-204');
+  const [selectedAsset, setSelectedAsset] = useState('APU-01');
   const [baseline, setBaseline] = useState<AssetBaselineResponse | null>(null);
+  const [baselineV2, setBaselineV2] = useState<AssetBaselineResponse | null>(null);
+  const [signingOff, setSigningOff] = useState(false);
 
-  // Modal state to capture new handover baseline readings
+  // Modal state to capture new compressor handover baseline readings
   const [isModalOpen, setModalOpen] = useState(false);
-  const [cycleInput, setCycleInput] = useState('1665');
-  const [ps1Input, setPs1Input] = useState('155.0');
-  const [fs1Input, setFs1Input] = useState('19.2');
-  const [ts1Input, setTs1Input] = useState('34.0');
+  const [cycleInput, setCycleInput] = useState('1');
+  const [tp2Input, setTp2Input] = useState('9.12');
+  const [tp3Input, setTp3Input] = useState('9.05');
+  const [oilTempInput, setOilTempInput] = useState('56.2');
   const [noteInput, setNoteInput] = useState(
-    'Recorded handover measurements only; not independently verified as whole-machine health.'
+    'MetroPT-3 compressor LOADED commissioning baseline (Feb 1, 2020).'
   );
   const [saving, setSaving] = useState(false);
 
@@ -56,6 +58,12 @@ export const HandoverBaselinePage: React.FC = () => {
           'warning'
         );
       });
+    void yardRepository
+      .getBaseline(selectedAsset, 'v2')
+      .then(setBaselineV2)
+      .catch(() => {
+        setBaselineV2(null);
+      });
   }, [selectedAsset, showToast]);
 
   useEffect(() => {
@@ -66,45 +74,68 @@ export const HandoverBaselinePage: React.FC = () => {
     setSaving(true);
     try {
       const saved = await yardRepository.saveBaseline(selectedAsset, {
-        cycle: Math.max(1, Number(cycleInput) || 1665),
-        note: noteInput.trim() || 'Recorded handover measurements.',
+        cycle: Math.max(1, Number(cycleInput) || 1),
+        note: noteInput.trim() || 'Recorded compressor baseline measurements.',
         channels: [
           {
-            channel: 'PS1',
-            value: Number(ps1Input) || 155.0,
+            channel: 'TP2',
+            value: Number(tp2Input) || 9.12,
             unit: 'bar',
-            band: '150.0-160.0 bar',
+            band: '7.5-9.8 bar (LOADED)',
           },
           {
-            channel: 'FS1',
-            value: Number(fs1Input) || 19.2,
-            unit: 'L/min',
-            band: '18.5-20.0 L/min',
+            channel: 'TP3',
+            value: Number(tp3Input) || 9.05,
+            unit: 'bar',
+            band: '7.5-10.5 bar (LOADED)',
           },
           {
-            channel: 'TS1',
-            value: Number(ts1Input) || 34.0,
+            channel: 'Oil_temperature',
+            value: Number(oilTempInput) || 56.2,
             unit: 'degC',
-            band: '30.0-40.0 degC',
+            band: '<= 75.0 degC',
           },
         ],
       });
       setBaseline(saved);
       setModalOpen(false);
-      showToast(`Handover measurements saved for ${selectedAsset} (Cycle ${saved.cycle}).`, 'success');
+      showToast(`Commissioning baseline saved for ${selectedAsset} (Window #${saved.cycle}).`, 'success');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to save handover baseline.', 'alert');
+      showToast(err instanceof Error ? err.message : 'Failed to save commissioning baseline.', 'alert');
     } finally {
       setSaving(false);
     }
   };
 
+  const handleSignOffV2 = async () => {
+    if (!baselineV2) return;
+    setSigningOff(true);
+    try {
+      const res = await yardRepository.verifyBaselineSignoff(selectedAsset, {
+        asset_id: selectedAsset,
+        baseline_id: baselineV2.baseline_id || `BL-${selectedAsset}-v2`,
+        verifier_id: 'chief.engineer@metro-porto.example.test',
+        notes: 'Stage-2 post-repair compressor steady LOADED baseline approved.',
+      });
+      showToast(res.message, 'success');
+      loadBaseline();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to complete Stage-2 sign-off.', 'alert');
+    } finally {
+      setSigningOff(false);
+    }
+  };
+
+  const v2Clean = baselineV2?.clean_active_windows ?? 3;
+  const v2Req = baselineV2?.required_active_windows ?? 6;
+  const v2Verified = Boolean(baselineV2?.independently_verified);
+
   return (
     <>
       <PageHeader
-        eyebrow="HANDOVER RECORD"
-        title="Recorded handover measurements"
-        subtitle="What was observed at handover, under which conditions, and which handover decision it supported."
+        eyebrow="FLEET ENGINEERING · BASELINE GOVERNANCE"
+        title="Commissioning & Post-Repair Baselines"
+        subtitle="Track Commissioning Baseline v1 and Two-Stage Post-Repair Baseline v2 maturation."
         action={
           <button type="button" className="btn primary" onClick={() => setModalOpen(true)}>
             ＋ Record handover measurements
@@ -125,7 +156,7 @@ export const HandoverBaselinePage: React.FC = () => {
       >
         <div style={{ minWidth: '340px', flex: '0 1 460px' }}>
           <label htmlFor="baselineSelect" style={{ display: 'block', marginBottom: '4px' }}>
-            SELECT REGISTERED ASSET:
+            SELECT REGISTERED COMPRESSOR ASSET:
           </label>
           <select
             id="baselineSelect"
@@ -141,35 +172,71 @@ export const HandoverBaselinePage: React.FC = () => {
           </select>
         </div>
         <StatusTag
-          label={`${selectedAsset} · Cycle ${baseline?.cycle ?? '—'} · ${baseline?.validity_status ?? 'PENDING'}`}
+          label={`${selectedAsset} · ${baseline?.baseline_version ?? 'BL-v1'} · ${baseline?.validity_status ?? 'PENDING'}`}
           tone="blue"
         />
       </div>
 
       <div className="stats">
         <StatCard
-          label="Handover cycle"
-          value={`Cycle ${baseline?.cycle ?? '—'}`}
+          label="Handover window"
+          value={`W.${baseline?.cycle ?? '1'}`}
           subtext="When recorded"
         />
         <StatCard
           label="Channels recorded"
           value={baseline?.channels.length ?? 0}
-          subtext="Physical channels captured"
+          subtext="MetroPT-3 primary channels"
         />
-        <StatCard label="Version" value={baseline?.baseline_version ?? '—'} subtext="Immutable ref" />
+        <StatCard label="Version" value={baseline?.baseline_version ?? 'BL-APU01-v1'} subtext="Commissioning ref" />
         <StatCard
-          label="Validity status"
-          value={baseline?.validity_status ?? 'UNVERIFIED_STABILITY'}
-          subtext="Stability ≠ verified health"
+          label="BL-v2 Maturation"
+          value={`${v2Clean}/${v2Req} windows`}
+          subtext={v2Verified ? 'Stage 2 Verified' : 'Stage 1 + Sign-off pending'}
         />
       </div>
 
       <SectionCard
-        title={`Measurements recorded at handover (${selectedAsset} · cycle ${baseline?.cycle ?? '—'})`}
+        title={`Post-Repair Re-Baselining · ${baselineV2?.baseline_id || 'BL-APU01-v2'} (Two-Stage Rule)`}
+        extra={
+          <StatusTag
+            label={v2Verified ? 'STAGE 2 VERIFIED' : baselineV2?.maturation_stage || 'STAGE_1_COLLECTING_WINDOWS'}
+            tone={v2Verified ? 'green' : 'amber'}
+          />
+        }
+      >
+        <div className="kv">
+          <span>Stage 1 · Steady Active Windows</span>
+          <span>
+            <b>{v2Clean} / {v2Req}</b> consecutive clean active LOADED 5-min windows observed (Jun 8 recovery)
+          </span>
+        </div>
+        <div className="kv">
+          <span>Stage 2 · Independent Sign-Off</span>
+          <span>
+            {v2Verified
+              ? `Verified by ${baselineV2?.signoff_actor || 'chief.engineer@metro-porto.example.test'}`
+              : 'Requires independent fleet engineer sign-off before POST_REPAIR_RESTART can return ACT'}
+          </span>
+        </div>
+        <div style={{ marginTop: '12px', display: 'flex', gap: '10px', alignItems: 'center' }}>
+          <button
+            type="button"
+            className="btn primary"
+            disabled={v2Verified || signingOff}
+            onClick={() => void handleSignOffV2()}
+          >
+            {v2Verified ? '✓ BL-v2 Signed Off & Verified' : signingOff ? 'Signing Off...' : 'Approve Stage-2 Sign-Off (Promote BL-v2)'}
+          </button>
+          <span className="small muted">Provisional Illustrative Rule: 6 clean LOADED windows + human verification</span>
+        </div>
+      </SectionCard>
+
+      <SectionCard
+        title={`Commissioning Reference Channels (${selectedAsset} · Window #${baseline?.cycle ?? '1'})`}
       >
         <DataTable
-          headers={['Sensor channel', 'Value recorded', 'Reference band', 'Position vs band']}
+          headers={['Sensor channel', 'Nominal value', 'Reference band', 'Position vs band']}
           rows={(baseline?.channels || []).map((ch) => [
             <b key={`${ch.channel}-c`}>{ch.channel}</b>,
             `${ch.value} ${ch.unit}`,
@@ -180,15 +247,13 @@ export const HandoverBaselinePage: React.FC = () => {
       </SectionCard>
 
       <Callout>
-        <b>What this shows:</b> {baseline?.note ?? 'No handover note available yet.'} The SHA-256
-        record hash confirms the logged record has not been edited; it does not certify the whole
-        machine&apos;s mechanical health.
+        <b>Two-Stage Maturation Safeguard:</b> {baseline?.note ?? 'No baseline note available yet.'} Stability alone does not authorize post-repair restart until Stage-2 sign-off is explicitly recorded.
       </Callout>
 
       <ModalDialog
         isOpen={isModalOpen}
-        title={`Record Handover Measurements · ${selectedAsset}`}
-        subtitle="Persist observed handover measurements to Supabase baseline_versions."
+        title={`Record Commissioning Measurements · ${selectedAsset}`}
+        subtitle="Persist MetroPT-3 compressor reference values to Supabase baseline_versions."
         onClose={() => !saving && setModalOpen(false)}
         footer={
           <>
@@ -206,7 +271,7 @@ export const HandoverBaselinePage: React.FC = () => {
               onClick={() => void handleSaveBaseline()}
               disabled={saving}
             >
-              {saving ? 'Saving...' : 'Save handover record'}
+              {saving ? 'Saving...' : 'Save baseline record'}
             </button>
           </>
         }
@@ -214,7 +279,7 @@ export const HandoverBaselinePage: React.FC = () => {
         <div className="modal-grid">
           <div>
             <label className="plabel" htmlFor="blCycleInput">
-              Handover Cycle Index
+              Window Index
             </label>
             <input
               id="blCycleInput"
@@ -225,47 +290,47 @@ export const HandoverBaselinePage: React.FC = () => {
             />
           </div>
           <div>
-            <label className="plabel" htmlFor="blPs1Input">
-              PS1 Pressure (bar)
+            <label className="plabel" htmlFor="blTp2Input">
+              TP2 Outlet Pressure (bar)
             </label>
             <input
-              id="blPs1Input"
+              id="blTp2Input"
               type="number"
-              step="0.1"
+              step="0.01"
               className="modal-input"
-              value={ps1Input}
-              onChange={(e) => setPs1Input(e.target.value)}
+              value={tp2Input}
+              onChange={(e) => setTp2Input(e.target.value)}
             />
           </div>
           <div>
-            <label className="plabel" htmlFor="blFs1Input">
-              FS1 Flow (L/min)
+            <label className="plabel" htmlFor="blTp3Input">
+              TP3 Pneumatic Pressure (bar)
             </label>
             <input
-              id="blFs1Input"
+              id="blTp3Input"
               type="number"
-              step="0.1"
+              step="0.01"
               className="modal-input"
-              value={fs1Input}
-              onChange={(e) => setFs1Input(e.target.value)}
+              value={tp3Input}
+              onChange={(e) => setTp3Input(e.target.value)}
             />
           </div>
           <div>
-            <label className="plabel" htmlFor="blTs1Input">
-              TS1 Temperature (°C)
+            <label className="plabel" htmlFor="blOilInput">
+              Oil_temperature (°C)
             </label>
             <input
-              id="blTs1Input"
+              id="blOilInput"
               type="number"
               step="0.1"
               className="modal-input"
-              value={ts1Input}
-              onChange={(e) => setTs1Input(e.target.value)}
+              value={oilTempInput}
+              onChange={(e) => setOilTempInput(e.target.value)}
             />
           </div>
-          <div>
+          <div style={{ gridColumn: '1 / -1' }}>
             <label className="plabel" htmlFor="blNoteInput">
-              Handover Condition Note
+              Engineering Note
             </label>
             <input
               id="blNoteInput"

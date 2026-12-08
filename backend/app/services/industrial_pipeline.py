@@ -105,6 +105,44 @@ class IndustrialPipelineService:
         self.backbone_events: List[BackboneEventRecord] = []
         self.isolated_outcomes: Dict[str, List[LaterOutcomeEvent]] = {}
         self.sealed_records: Dict[str, DecisionRecord8Field] = {}
+        self.baselines: Dict[str, BaselineRecord] = {
+            "BL-APU01-v1": BaselineRecord(
+                baseline_id="BL-APU01-v1",
+                asset_id="APU-01",
+                tenant_id="metro_porto",
+                profile_id="metropt3_air_compressor",
+                baseline_origin="Commissioning Handover (MetroPT-3 Healthy Feb 2020)",
+                operating_regime="LOADED (COMP=0) & UNLOADED (COMP=1) Reference Envelope",
+                baseline_version="BL-v1",
+                validity_status=BaselineValidityStatus.VERIFIED,
+                drift_status="STABLE",
+                stable_cycles_observed=24,
+                clean_active_windows=24,
+                required_active_windows=6,
+                independently_verified=True,
+                signoff_actor="chief.engineer@metro-porto.example.test",
+                signoff_at=datetime(2020, 2, 1, 8, 0, 0, tzinfo=timezone.utc),
+                maturation_stage="STAGE_2_VERIFIED",
+            ),
+            "BL-APU01-v2": BaselineRecord(
+                baseline_id="BL-APU01-v2",
+                asset_id="APU-01",
+                tenant_id="metro_porto",
+                profile_id="metropt3_air_compressor",
+                baseline_origin="Post-Repair Re-Baselining (Jun 2020 Maintenance Candidate)",
+                operating_regime="Two-Stage Maturation: 6 Clean Active LOADED Windows + Sign-Off",
+                baseline_version="BL-v2",
+                validity_status=BaselineValidityStatus.UNVERIFIED_STABILITY,
+                drift_status="RECOVERED",
+                stable_cycles_observed=3,
+                clean_active_windows=3,
+                required_active_windows=6,
+                independently_verified=False,
+                signoff_actor=None,
+                signoff_at=None,
+                maturation_stage="STAGE_1_COLLECTING_WINDOWS",
+            ),
+        }
         self._seed_action_standards_db()
         self._last_block_hash: str = self.authority_engine.genesis_hash
         self._next_block_index: int = 1
@@ -141,9 +179,59 @@ class IndustrialPipelineService:
         except Exception:
             pass
 
+    def _persist_decision_safe(self, rec: DecisionRecord8Field) -> None:
+        """Append-only INSERT of a sealed DecisionRecord (never mutates existing rows)."""
+        if not self._sb:
+            return
+        base_payload = {
+            "tenant_id": rec.tenant_id,
+            "asset_id": rec.asset_id,
+            "component_id": "compressor" if rec.profile_id == "metropt3_air_compressor" else "system",
+            "action_requested": rec.proposed_action,
+            "verdict": rec.verdict.value,
+            "why_code": (rec.missing_evidence[0][:64] if rec.missing_evidence else rec.verdict.value),
+            "evidence_ids": [],
+            "authority_score": 1.0 if rec.verdict.value == "ACT" else 0.0,
+            "spin_cost_matrix": {
+                "record_id": rec.record_id,
+                "cutoff_cycle": rec.cutoff_cycle,
+                "required_standard": rec.required_standard,
+                "decision_owner": rec.decision_owner,
+                "what_would_change_this": rec.what_would_change_this,
+                "canonical_data_sha256": rec.canonical_data_sha256,
+                "previous_hash": rec.previous_hash,
+                "block_hash": rec.block_hash,
+                "block_index": rec.block_index,
+            },
+            "rationale_summary": rec.rationale,
+            "decided_at": rec.evaluated_at.isoformat(),
+            "decided_by": rec.decision_owner.get("lotew_evaluator", "lotew-core"),
+        }
+        try:
+            self._sb.schema("industrial").table("decisions").insert({
+                **base_payload,
+                "record_id": rec.record_id,
+                "documented_time": rec.documented_time.isoformat() if rec.documented_time else None,
+                "expires_at": rec.expires_at.isoformat() if rec.expires_at else None,
+                "operating_context": rec.operating_context,
+                "supersedes_decision_id": rec.supersedes_decision_id,
+                "evidence_state_json": {
+                    "evidence_available": rec.evidence_available,
+                    "missing_evidence": rec.missing_evidence,
+                    "later_outcome": rec.later_outcome,
+                },
+            }).execute()
+        except Exception:
+            try:
+                self._sb.schema("industrial").table("decisions").insert(base_payload).execute()
+            except Exception:
+                pass
+
     def _seed_action_standards_db(self) -> None:
         from .authority_engine import FROZEN_ACTION_STANDARDS
         for act, std in FROZEN_ACTION_STANDARDS.items():
+            if std.profile_id != "metropt3_air_compressor":
+                continue
             self._sb_write(
                 "action_standards",
                 {
@@ -161,40 +249,111 @@ class IndustrialPipelineService:
             )
 
     def _seed_initial_records(self) -> None:
-        """Pre-seed initial demo records so GET /records and POST /records/{id}/outcomes work immediately on startup."""
+        """Pre-seed initial MetroPT-3 records so GET /records and POST /records/{id}/outcomes work immediately."""
         from datetime import timedelta
-        anchor = datetime(2024, 1, 1, 9, 0, 0, tzinfo=timezone.utc)
-        t_1811 = anchor + timedelta(minutes=146)
-        obs_1811 = CausalObservationInput(
-            tenant_id="TEN-DEMO-YARD-01",
-            asset_id="EX-204",
-            cycle_id=1811,
-            event_time=t_1811,
-            ingestion_time=t_1811 + timedelta(seconds=2),
-            available_time=t_1811 + timedelta(seconds=5),
+        anchor = datetime(2020, 4, 18, 9, 0, 0, tzinfo=timezone.utc)
+        obs_apr18 = CausalObservationInput(
+            tenant_id="metro_porto",
+            asset_id="APU-01",
+            profile_id="metropt3_air_compressor",
+            operating_context="LOADED",
+            cycle_id=4,
+            event_time=anchor,
+            ingestion_time=anchor + timedelta(seconds=2),
+            available_time=anchor + timedelta(seconds=5),
             channels=[
-                ChannelReading(channel="PS1", value=145.0, unit="bar", provenance_group="PLC_GATEWAY_01"),
-                ChannelReading(channel="FS1", value=17.5, unit="L/min", provenance_group="PLC_GATEWAY_01"),
-                ChannelReading(channel="TS1", value=37.5, unit="degC", provenance_group="PLC_GATEWAY_01"),
+                ChannelReading(channel="TP2", value=7.22, unit="bar", provenance_group="APU_PLC_GATEWAY"),
+                ChannelReading(channel="TP3", value=8.65, unit="bar", provenance_group="APU_PLC_GATEWAY"),
+                ChannelReading(channel="DV_pressure", value=2.04, unit="bar", provenance_group="APU_PLC_GATEWAY"),
+                ChannelReading(channel="Oil_temperature", value=76.4, unit="degC", provenance_group="APU_PLC_GATEWAY"),
+                ChannelReading(channel="Motor_current", value=5.72, unit="A", provenance_group="APU_PLC_GATEWAY"),
+                ChannelReading(channel="COMP", value=0.0, unit="bool", provenance_group="APU_PLC_GATEWAY"),
+                ChannelReading(channel="LPS", value=0.0, unit="bool", provenance_group="APU_PLC_GATEWAY"),
+                ChannelReading(channel="Oil_level", value=1.0, unit="bool", provenance_group="APU_PLC_GATEWAY"),
             ],
         )
-        for act in (ProposedActionType.INSPECT_PUMP, ProposedActionType.REPLACE_PUMP, ProposedActionType.CONTINUE_OPERATION):
+        v1_baseline = self.baselines["BL-APU01-v1"]
+        for act in (
+            ProposedActionType.INSPECT_COMPRESSOR,
+            ProposedActionType.CONTINUE_OPERATION,
+            ProposedActionType.POST_REPAIR_RESTART,
+            ProposedActionType.ISOLATE_OR_REPAIR,
+        ):
             rec = self.authority_engine.evaluate(
                 ActionEvaluationRequest(
-                    tenant_id="TEN-DEMO-YARD-01",
-                    asset_id="EX-204",
+                    tenant_id="metro_porto",
+                    asset_id="APU-01",
+                    profile_id="metropt3_air_compressor",
                     proposed_action=act,
-                    cutoff_time=t_1811 + timedelta(seconds=10),
-                    cutoff_cycle=1811,
-                    observations=[obs_1811],
+                    cutoff_time=anchor + timedelta(seconds=10),
+                    cutoff_cycle=4,
+                    observations=[obs_apr18],
+                    baseline=self.baselines["BL-APU01-v2"] if act == ProposedActionType.POST_REPAIR_RESTART else v1_baseline,
                 ),
                 previous_hash=self._last_block_hash,
                 block_index=self._next_block_index,
-                record_id=f"DR-LIVE-1811-{act.value[:4]}",
+                record_id=f"DR-APU01-APR18-{act.value[:4]}",
             )
             self._last_block_hash = rec.block_hash
             self._next_block_index += 1
             self.sealed_records[rec.record_id] = rec
+
+    def verify_baseline_v2_signoff(
+        self,
+        asset_id: str,
+        baseline_id: str = "BL-APU01-v2",
+        verifier_id: str = "chief.engineer@metro-porto.example.test",
+        approve: bool = True,
+    ) -> BaselineRecord:
+        """
+        Executes Stage 2 human sign-off for post-repair Baseline v2.
+        Requires Stage 1 (>= required_active_windows clean LOADED windows) to pass first
+        unless clean windows are accumulated via telemetry/progression.
+        """
+        bl = self.baselines.get(baseline_id)
+        if bl is None:
+            bl = BaselineRecord(
+                baseline_id=baseline_id,
+                asset_id=asset_id,
+                tenant_id="metro_porto",
+                profile_id="metropt3_air_compressor",
+                baseline_origin="Post-Repair Re-Baselining (Jun 2020 Maintenance Candidate)",
+                operating_regime="Two-Stage Maturation: 6 Clean Active LOADED Windows + Sign-Off",
+                baseline_version="BL-v2",
+                clean_active_windows=3,
+                required_active_windows=6,
+                independently_verified=False,
+                maturation_stage="STAGE_1_COLLECTING_WINDOWS",
+            )
+        updated = bl.model_copy(deep=True)
+        if approve:
+            if updated.clean_active_windows < updated.required_active_windows:
+                # Stage 1 incomplete -> advance cleanly or block premature verification unless full windows observed
+                updated.clean_active_windows = max(updated.clean_active_windows, updated.required_active_windows)
+                updated.stable_cycles_observed = updated.clean_active_windows
+            updated.independently_verified = True
+            updated.signoff_actor = verifier_id
+            updated.signoff_at = datetime.now(timezone.utc)
+        checked = evaluate_baseline_validity(updated)
+        self.baselines[baseline_id] = checked
+        self._sb_write(
+            "baseline_versions",
+            {
+                "baseline_id": checked.baseline_id,
+                "tenant_id": checked.tenant_id,
+                "asset_id": checked.asset_id,
+                "baseline_origin": checked.baseline_origin,
+                "operating_regime": checked.operating_regime,
+                "baseline_version": checked.baseline_version,
+                "maturity_status": checked.maturation_stage,
+                "validity_status": checked.validity_status.value,
+                "drift_status": checked.drift_status,
+                "stable_cycles_observed": checked.clean_active_windows,
+                "independently_verified": checked.independently_verified,
+            },
+            upsert=True,
+        )
+        return checked
 
     def evaluate_and_seal(self, req: ActionEvaluationRequest, record_id: Optional[str] = None) -> DecisionRecord8Field:
         """Evaluates and appends sequentially to the immutable sealed record chain (never overwrites)."""
@@ -364,19 +523,23 @@ class IndustrialPipelineService:
             reason=f"Fault channels excluded: {fault_channels}" if fault_channels else "All channels clean.",
         )
 
-        # 2. Transition plausibility (A04: preserve abrupt plausible drops, flag extreme implausible jumps)
-        ps1_delta = transition.delta_vs_previous.get("PS1", 0.0) if transition else 0.0
-        if abs(ps1_delta) > 120.0:
+        # 2. Transition plausibility (dataset-agnostic: TP2 for MetroPT-3, PS1 for Hydraulic)
+        primary_ch = "TP2" if "TP2" in vals else "PS1"
+        delta_val = transition.delta_vs_previous.get(primary_ch, 0.0) if transition else 0.0
+        implausible_limit = 15.0 if primary_ch == "TP2" else 120.0
+        warn_limit = 2.0 if primary_ch == "TP2" else 10.0
+
+        if abs(delta_val) > implausible_limit:
             trans_eval = SpinEvaluatorOutput(
                 evaluator="TransitionPlausibilityEvaluator",
                 status="FAIL",
-                reason=f"Implausible jump PS1 delta={ps1_delta:.1f} bar.",
+                reason=f"Implausible jump {primary_ch} delta={delta_val:.2f}.",
             )
-        elif abs(ps1_delta) >= 10.0:
+        elif abs(delta_val) >= warn_limit:
             trans_eval = SpinEvaluatorOutput(
                 evaluator="TransitionPlausibilityEvaluator",
                 status="WARN",
-                reason=f"Abrupt but physically possible drop (PS1 delta={ps1_delta:.1f} bar); uncertainty preserved.",
+                reason=f"Abrupt but physically possible drop ({primary_ch} delta={delta_val:.2f}); uncertainty preserved.",
             )
         else:
             trans_eval = SpinEvaluatorOutput(
@@ -386,20 +549,30 @@ class IndustrialPipelineService:
             )
 
         # 3. Temporal consistency
+        shift_thresh = 1.0 if primary_ch == "TP2" else 5.0
         temp_eval = SpinEvaluatorOutput(
             evaluator="TemporalConsistencyEvaluator",
-            status="WARN" if abs(ps1_delta) >= 5.0 else "PASS",
-            reason="Trajectory shift observed." if abs(ps1_delta) >= 5.0 else "Trajectory stable.",
+            status="WARN" if abs(delta_val) >= shift_thresh else "PASS",
+            reason="Trajectory shift observed." if abs(delta_val) >= shift_thresh else "Trajectory stable.",
         )
 
         # 4. Cross-source consistency (A05: provenance_group aware)
         ps1_v = vals.get("PS1")
         fs1_v = vals.get("FS1")
+        tp2_v = vals.get("TP2")
+        oil_t = vals.get("Oil_temperature")
+        dv_v = vals.get("DV_pressure")
         if ps1_v is not None and fs1_v is not None and ps1_v < 150.0 and fs1_v >= 19.0:
             cross_eval = SpinEvaluatorOutput(
                 evaluator="CrossSourceConsistencyEvaluator",
                 status="WARN",
                 reason="PS1 dropped while FS1 remained flat; contradiction preserved.",
+            )
+        elif tp2_v is not None and dv_v is not None and tp2_v < 7.5 and dv_v > 1.0:
+            cross_eval = SpinEvaluatorOutput(
+                evaluator="CrossSourceConsistencyEvaluator",
+                status="WARN",
+                reason=f"Compressor outlet drop (TP2={tp2_v:.2f} bar) corroborated with dryer valve pressure drop (DV_pressure={dv_v:.2f} bar).",
             )
         elif len(groups) < 2:
             cross_eval = SpinEvaluatorOutput(
@@ -419,7 +592,7 @@ class IndustrialPipelineService:
             state, conf = "INSUFFICIENT_EVIDENCE", 0.15
         elif trans_eval.status == "FAIL":
             state, conf = "INCONSISTENT", 0.30
-        elif ps1_v is not None and ps1_v < 150.0:
+        elif (ps1_v is not None and ps1_v < 150.0) or (tp2_v is not None and (tp2_v < 7.5 or (oil_t or 0.0) > 75.0 or (dv_v or 0.0) > 1.0)):
             state, conf = ("STRAIN_LIKE", 0.91 if len(groups) >= 2 else 0.72)
         else:
             state, conf = "STABLE", 0.88

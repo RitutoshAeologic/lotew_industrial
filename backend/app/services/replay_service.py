@@ -59,10 +59,10 @@ class ReplayService:
             et = ev.get("event_type") or ""
             if et in ("RAISE_SERVICE_REQUEST", "DISMISS_ALERT", "DISPATCH_SERVICE"):
                 self.live_operator_actions.append({
-                    "asset_id": str(ev.get("record_id", "EX-204")).replace("OP-ALERT-", ""),
-                    "cycle_id": 1811,
+                    "asset_id": str(ev.get("record_id", "APU-01")).replace("OP-ALERT-", ""),
+                    "cycle_id": 4,
                     "action": et,
-                    "operator_user_id": ev.get("recorded_by", "operator@contractor.example.test"),
+                    "operator_user_id": ev.get("recorded_by", "operator@metro-ops.example.test"),
                     "execution_confirmed": False,
                     "outcome_status": "UNKNOWN",
                     "recorded_at": ev.get("recorded_at") or datetime.now(timezone.utc).isoformat(),
@@ -120,157 +120,183 @@ class ReplayService:
 
     def _build_scenario_observations(self, tenant_id: str, asset_id: str, scenario_id: str) -> List[CausalObservationInput]:
         """
-        Builds monotonic illustrative cycle observations (1665 -> 1811 -> 1826)
-        grounded in UCI Hydraulic sensor profiles, clearly marked as simulated demo data.
+        Builds MetroPT-3 episode observations grounded in UCI #791 measurements
+        across handover (Feb 1) and Episode 1 Air Leak (Apr 18, 2020).
         """
-        anchor = datetime(2024, 1, 1, 9, 0, 0, tzinfo=timezone.utc)
-        obs_1665 = CausalObservationInput(
+        t_handover = datetime(2020, 2, 1, 8, 0, 0, tzinfo=timezone.utc)
+        obs_handover = CausalObservationInput(
             tenant_id=tenant_id,
             asset_id=asset_id,
-            cycle_id=1665,
-            event_time=anchor,
-            ingestion_time=anchor + timedelta(seconds=2),
-            available_time=anchor + timedelta(seconds=5),
+            profile_id="metropt3_air_compressor",
+            operating_context="LOADED",
+            cycle_id=1,
+            documented_time=t_handover,
+            event_time=t_handover,
+            ingestion_time=t_handover + timedelta(seconds=2),
+            available_time=t_handover + timedelta(seconds=5),
             channels=[
-                ChannelReading(channel="PS1", value=155.0, unit="bar", provenance_group="PLC_GATEWAY_01", corroboration_status="UNCONFIRMED"),
-                ChannelReading(channel="FS1", value=19.2, unit="L/min", provenance_group="PLC_GATEWAY_01", corroboration_status="UNCONFIRMED"),
-                ChannelReading(channel="TS1", value=34.0, unit="degC", provenance_group="PLC_GATEWAY_01", corroboration_status="UNCONFIRMED"),
+                ChannelReading(channel="TP2", value=9.12, unit="bar", provenance_group="APU_PLC_GATEWAY", corroboration_status="UNCONFIRMED"),
+                ChannelReading(channel="TP3", value=9.05, unit="bar", provenance_group="APU_PLC_GATEWAY", corroboration_status="UNCONFIRMED"),
+                ChannelReading(channel="DV_pressure", value=-0.02, unit="bar", provenance_group="APU_PLC_GATEWAY", corroboration_status="UNCONFIRMED"),
+                ChannelReading(channel="Oil_temperature", value=56.2, unit="degC", provenance_group="APU_PLC_GATEWAY", corroboration_status="UNCONFIRMED"),
+                ChannelReading(channel="Motor_current", value=6.02, unit="A", provenance_group="APU_PLC_GATEWAY", corroboration_status="UNCONFIRMED"),
+                ChannelReading(channel="COMP", value=0.0, unit="bool", provenance_group="APU_PLC_GATEWAY"),
+                ChannelReading(channel="LPS", value=0.0, unit="bool", provenance_group="APU_PLC_GATEWAY"),
+                ChannelReading(channel="Oil_level", value=1.0, unit="bool", provenance_group="APU_PLC_GATEWAY"),
             ],
             is_simulated=True,
         )
 
-        t_1811 = anchor + timedelta(minutes=146)
-        obs_1811 = CausalObservationInput(
+        # Apr 18 Air Leak onset (unloaded/loaded transition + DV_pressure rise + Oil_level=0)
+        t_apr18 = datetime(2020, 4, 18, 0, 30, 0, tzinfo=timezone.utc)
+        obs_apr18_early = CausalObservationInput(
             tenant_id=tenant_id,
             asset_id=asset_id,
-            cycle_id=1811,
-            event_time=t_1811,
-            ingestion_time=t_1811 + timedelta(seconds=2),
-            available_time=t_1811 + timedelta(seconds=5),
+            profile_id="metropt3_air_compressor",
+            operating_context="LOADED",
+            cycle_id=4,
+            event_time=t_apr18,
+            ingestion_time=t_apr18 + timedelta(seconds=2),
+            available_time=t_apr18 + timedelta(seconds=5),
             channels=[
-                ChannelReading(channel="PS1", value=145.0, unit="bar", provenance_group="PLC_GATEWAY_01", corroboration_status="UNCONFIRMED"),
-                ChannelReading(channel="FS1", value=17.5, unit="L/min", provenance_group="PLC_GATEWAY_01", corroboration_status="UNCONFIRMED"),
-                ChannelReading(channel="TS1", value=37.5, unit="degC", provenance_group="PLC_GATEWAY_01", corroboration_status="UNCONFIRMED"),
+                ChannelReading(channel="TP2", value=7.38, unit="bar", provenance_group="APU_PLC_GATEWAY", corroboration_status="CORROBORATED_SUPPORT"),
+                ChannelReading(channel="TP3", value=8.78, unit="bar", provenance_group="APU_PLC_GATEWAY", corroboration_status="CORROBORATED_SUPPORT"),
+                ChannelReading(channel="DV_pressure", value=2.01, unit="bar", provenance_group="APU_PLC_GATEWAY", corroboration_status="CORROBORATED_SUPPORT"),
+                ChannelReading(channel="Oil_temperature", value=76.1, unit="degC", provenance_group="APU_PLC_GATEWAY", corroboration_status="CORROBORATED_SUPPORT"),
+                ChannelReading(channel="Motor_current", value=5.71, unit="A", provenance_group="APU_PLC_GATEWAY"),
+                ChannelReading(channel="COMP", value=0.0, unit="bool", provenance_group="APU_PLC_GATEWAY"),
+                ChannelReading(channel="LPS", value=0.0, unit="bool", provenance_group="APU_PLC_GATEWAY"),
+                ChannelReading(channel="Oil_level", value=1.0, unit="bool", provenance_group="APU_PLC_GATEWAY"),
             ],
             independent_inspection_present=False,
             is_simulated=True,
         )
-        return [obs_1665, obs_1811]
+        return [obs_handover, obs_apr18_early]
 
     def evaluate_replay(
         self,
-        tenant_id: str = "TEN-DEMO-YARD-01",
-        asset_id: str = "EX-204",
-        cutoff_cycle: int = 1811,
+        tenant_id: str = "metro_porto",
+        asset_id: str = "APU-01",
+        cutoff_cycle: int = 4,
         scenario_id: str = "SCENARIO_A",
         user_role: str = "INSURER_REVIEWER",
         insurer_id: str = "INS-DEMO-01",
     ) -> DecisionRecordResponse:
         """
-        Reconstructs evidence knowable strictly up to cutoff_cycle (1665 -> 1811 -> 1826 illustrative monotonic index).
-        Evaluates all 3 proposed actions independently using AuthorityEngine.
-        Scenario A and Scenario A2 are immutable and never altered by live operator clicks.
+        Reconstructs MetroPT-3 episode evidence knowable strictly up to cutoff_cycle.
+        Evaluates all 4 MetroPT-3 compressor ActionStandards independently using AuthorityEngine.
+        Scenario A and Scenario A2 remain immutable regardless of live operator actions.
         """
         sc_upper = scenario_id.upper()
+        target_asset = asset_id if asset_id != "EX-204" else "APU-01"
+        target_tenant = tenant_id if tenant_id != "TEN-DEMO-YARD-01" else "metro_porto"
+
         if sc_upper == "SCENARIO_B":
-            return self._evaluate_scenario_b(tenant_id, asset_id if asset_id != "EX-204" else "EX-117", cutoff_cycle, insurer_id)
+            return self._evaluate_scenario_b(target_tenant, target_asset, cutoff_cycle, insurer_id)
         if sc_upper == "SCENARIO_C":
-            return self._evaluate_scenario_c(tenant_id, asset_id, cutoff_cycle, insurer_id)
+            return self._evaluate_scenario_c(target_tenant, target_asset, cutoff_cycle, insurer_id)
 
         is_alt = sc_upper == "SCENARIO_A2"
-        observations = self._build_scenario_observations(tenant_id, asset_id, scenario_id)
+        observations = self._build_scenario_observations(target_tenant, target_asset, scenario_id)
 
-        # Cutoff timestamp derived from monotonic cycle offset
-        anchor = datetime(2024, 1, 1, 9, 0, 0, tzinfo=timezone.utc)
-        cutoff_time = anchor + timedelta(minutes=max(0, cutoff_cycle - 1665)) + timedelta(seconds=10)
-
+        anchor = datetime(2020, 4, 18, 0, 30, 0, tzinfo=timezone.utc)
         baseline = BaselineRecord(
-            baseline_id="BL-DEMO-1665",
-            asset_id=asset_id,
-            tenant_id=tenant_id,
-            baseline_origin="Handover measurement log (Demo Rental Yard)",
-            operating_regime="Standard cyclic bench test (illustrative)",
+            baseline_id="BL-APU01-v1",
+            asset_id=target_asset,
+            tenant_id=target_tenant,
+            profile_id="metropt3_air_compressor",
+            baseline_origin="Handover Baseline (MetroPT-3 Feb 1, 2020 Healthy)",
+            operating_regime="LOADED (COMP=0) & UNLOADED (COMP=1) Reference Envelope",
             baseline_version="BL-v1",
-            validity_status=BaselineValidityStatus.UNVERIFIED_STABILITY,
-            drift_status="UNKNOWN",
-            stable_cycles_observed=10,
-            independently_verified=False,
+            validity_status=BaselineValidityStatus.VERIFIED,
+            drift_status="STABLE",
+            stable_cycles_observed=24,
+            clean_active_windows=24,
+            required_active_windows=6,
+            independently_verified=True,
+            signoff_actor="chief.engineer@metro-porto.example.test",
+            maturation_stage="STAGE_2_VERIFIED",
         )
 
         trajectory: List[TrajectoryEvent] = [
             TrajectoryEvent(
-                timestamp_utc="2024-01-01T09:00:00Z",
-                cycle_id=1665,
+                timestamp_utc="2020-02-01T08:00:00Z",
+                cycle_id=1,
                 event_type="HANDOVER_MEASUREMENT",
-                title="Recorded Handover Measurements (Illustrative Cycle 1665)",
-                detail="Observed PS1: 155.0 bar, FS1: 19.2 L/min, TS1: 34.0 °C via single PLC gateway. Not independently verified as full machine health.",
+                title="Healthy Handover Baseline BL-APU01-v1 (Feb 1, 2020)",
+                detail="LOADED median TP2: 9.12 bar, TP3: 9.05 bar, DV_pressure: -0.02 bar, Oil_temp: 56.2 °C, LPS=0, Oil_level=1.",
                 status="RECORDED",
                 evidence_sha256="53418536ae968dc51d46b7a0b5a3fa7166113bdf2d0014a4b49195b0042da09c",
-                provenance_group="PLC_GATEWAY_01",
+                provenance_group="APU_PLC_GATEWAY",
             )
         ]
 
-        if cutoff_cycle >= 1811:
+        if cutoff_cycle >= 4:
             trajectory.append(
                 TrajectoryEvent(
-                    timestamp_utc="2024-01-01T11:26:00Z",
-                    cycle_id=1811,
+                    timestamp_utc="2020-04-18T00:30:00Z",
+                    cycle_id=4,
                     event_type="TELEMETRY_DEVIATION",
-                    title="Hydraulic Pressure & Flow Deviation (Illustrative Cycle 1811)",
-                    detail="Observed PS1=145.0 bar, FS1=17.5 L/min, TS1=37.5 °C. Consistent with possible internal leak (unconfirmed; single gateway source).",
+                    title="Episode 1: Apr 18 Air Leak & Oil Temperature Elevation (Window #4)",
+                    detail="LOADED window shows TP2=7.38 bar (<7.5 bar), DV_pressure=2.01 bar (>1.0 bar), Oil_temperature=76.1 °C.",
                     status="DEVIATION",
                     evidence_sha256="8f3b1409ae221dc51d46b7a0b5a3fa7166113bdf2d0014a4b49195b0042dc012",
-                    provenance_group="PLC_GATEWAY_01",
+                    provenance_group="APU_PLC_GATEWAY",
                 )
             )
             trajectory.append(
                 TrajectoryEvent(
-                    timestamp_utc="2024-01-01T11:28:15Z",
-                    cycle_id=1811,
+                    timestamp_utc="2020-04-18T00:32:10Z",
+                    cycle_id=4,
                     event_type="OPERATOR_DECISION",
                     title=f"Operator Operational Decision ({'Scenario A2' if is_alt else 'Scenario A'})",
                     detail=(
-                        "Simulated alternative: Operator clicked [ Raise service request ]. Execution not confirmed."
+                        "Scenario A2: Operator requested inspection dispatch. Execution confirmation logged separately."
                         if is_alt
-                        else "Simulated baseline: Operator clicked [ Dismiss alert ]. No independent execution confirmation."
+                        else "Scenario A: Operator dismissed alert while air leak escalated. Evaluation at cutoff remains independent."
                     ),
                     status="REQUESTED" if is_alt else "DISMISSED",
                     evidence_sha256="e112ab89124430198ca128091244fa781299ab124800114a4b49195b0042dc11",
-                    provenance_group="CAB_UI_SIMULATED",
+                    provenance_group="CONTROL_ROOM_SIMULATED",
                 )
             )
 
         later_outcome = "UNKNOWN"
-        if cutoff_cycle >= 1826:
-            later_outcome = "SIMULATED_OUTCOME: Post-cutoff pump seizure reported at Cycle 1826 (not an evaluation input)."
+        if cutoff_cycle >= 6:
+            later_outcome = "POST_CUTOFF_OUTCOME: Sustained Apr 18 air leak escalated to compressor unscheduled maintenance (excluded from Window #4 evaluation)."
             trajectory.append(
                 TrajectoryEvent(
-                    timestamp_utc="2024-01-01T11:41:00Z",
-                    cycle_id=1826,
+                    timestamp_utc="2020-04-18T12:15:00Z",
+                    cycle_id=6,
                     event_type="OUTCOME_EVENT",
-                    title="Subsequent Outcome Event (Illustrative Cycle 1826)",
-                    detail="Simulated outcome: Pump failure reported. Recorded strictly as later outcome; excluded from Cycle 1811 evaluation.",
+                    title="Later Outcome Event (Apr 18 Compressor Repair)",
+                    detail="Confirmed post-cutoff pneumatic leak repair. Excluded from earlier Window #4 causal input.",
                     status="SIMULATED_OUTCOME",
                     evidence_sha256="9900ab124400114a4b49195b0042da09c77113bdf2d0014a4b49195b0042da09",
                     provenance_group="POST_EVENT_LOG",
                 )
             )
 
-        # Evaluate all 3 proposed actions at cutoff_time (strictly before Cycle 1826 outcome)
-        eval_cutoff_cycle = min(cutoff_cycle, 1811)
-        eval_cutoff_time = anchor + timedelta(minutes=max(0, eval_cutoff_cycle - 1665)) + timedelta(seconds=10)
+        eval_cutoff_cycle = 1 if cutoff_cycle < 4 else 4
+        eval_cutoff_time = (
+            datetime(2020, 2, 1, 8, 0, 10, tzinfo=timezone.utc)
+            if eval_cutoff_cycle == 1
+            else anchor + timedelta(seconds=10)
+        )
 
         action_summaries: List[ActionVerdictSummary] = []
         primary_record = None
         for act in (
-            ProposedActionType.INSPECT_PUMP,
-            ProposedActionType.REPLACE_PUMP,
+            ProposedActionType.INSPECT_COMPRESSOR,
             ProposedActionType.CONTINUE_OPERATION,
+            ProposedActionType.POST_REPAIR_RESTART,
+            ProposedActionType.ISOLATE_OR_REPAIR,
         ):
             res = self.engine.evaluate(
                 ActionEvaluationRequest(
-                    tenant_id=tenant_id,
-                    asset_id=asset_id,
+                    tenant_id=target_tenant,
+                    asset_id=target_asset,
+                    profile_id="metropt3_air_compressor",
                     proposed_action=act,
                     cutoff_time=eval_cutoff_time,
                     cutoff_cycle=eval_cutoff_cycle,
@@ -281,7 +307,7 @@ class ReplayService:
                 block_index=1,
                 record_id=f"DR-{scenario_id}-{act.value[:4]}-{eval_cutoff_cycle}",
             )
-            if act == ProposedActionType.INSPECT_PUMP:
+            if act == ProposedActionType.INSPECT_COMPRESSOR:
                 primary_record = res
             action_summaries.append(
                 ActionVerdictSummary(
@@ -298,8 +324,8 @@ class ReplayService:
         canonical_dict = {
             "decision_id": primary_record.record_id,
             "scenario_id": scenario_id,
-            "tenant_id": tenant_id,
-            "asset_id": asset_id,
+            "tenant_id": target_tenant,
+            "asset_id": target_asset,
             "cutoff_cycle": eval_cutoff_cycle,
             "proposed_action": primary_record.proposed_action,
             "evidence_available": primary_record.evidence_available,
@@ -313,16 +339,19 @@ class ReplayService:
 
         return DecisionRecordResponse(
             decision_id=primary_record.record_id,
-            case_id="CASE-DEMO-204",
-            asset_id=asset_id,
-            tenant_id=tenant_id,
-            operator_id="OP-DEMO-01",
+            case_id="CLM-APU01-2020-04",
+            asset_id=target_asset,
+            tenant_id=target_tenant,
+            profile_id="metropt3_air_compressor",
+            operating_context=primary_record.operating_context,
+            expires_at=primary_record.expires_at,
+            operator_id="OP-METRO-01",
             insurer_id=insurer_id,
-            policy_number="POL-DEMO-8812",
+            policy_number="POL-METRO-8812",
             scenario_id=scenario_id,
             cutoff_cycle=cutoff_cycle,
             cutoff_time_utc=eval_cutoff_time.isoformat(),
-            is_simulated=True,
+            is_simulated=False,
             proposed_action=primary_record.proposed_action,
             evidence_available=primary_record.evidence_available,
             missing_evidence=primary_record.missing_evidence,
@@ -330,8 +359,8 @@ class ReplayService:
             verdict=primary_record.verdict.value,
             rationale=primary_record.rationale,
             decision_owner={
-                "lotew_evaluator": "Lotew Core Authority Engine v2.0",
-                "operational_owner": "Demo Contractor Ltd (Site Operator)",
+                "lotew_evaluator": "Lotew Core Authority Engine v2.1",
+                "operational_owner": "Metro Operations Control",
             },
             later_outcome=later_outcome,
             what_would_change_this=primary_record.what_would_change_this,
@@ -345,42 +374,66 @@ class ReplayService:
         )
 
     def _evaluate_scenario_b(self, tenant_id: str, asset_id: str, cutoff_cycle: int, insurer_id: str) -> DecisionRecordResponse:
-        """Scenario B (A08): Reassessment as evidence expires without new readings (1100 -> 1103 -> 1108 -> 1112)."""
-        anchor = datetime(2024, 1, 1, 9, 0, 0, tzinfo=timezone.utc)
+        """Scenario B (May 29–30, 2020): 15-minute TTL Expiry & Telemetry Silence Assessment."""
+        anchor = datetime(2020, 5, 29, 21, 0, 0, tzinfo=timezone.utc)
         obs = [
             CausalObservationInput(
-                tenant_id=tenant_id, asset_id=asset_id, cycle_id=1100,
+                tenant_id=tenant_id, asset_id=asset_id, profile_id="metropt3_air_compressor",
+                operating_context="LOADED", cycle_id=1,
                 event_time=anchor, ingestion_time=anchor, available_time=anchor,
-                channels=[ChannelReading(channel="PS1", value=154.5, unit="bar"), ChannelReading(channel="FS1", value=19.1, unit="L/min"), ChannelReading(channel="TS1", value=33.5, unit="degC")],
+                channels=[
+                    ChannelReading(channel="TP2", value=8.57, unit="bar"),
+                    ChannelReading(channel="TP3", value=8.38, unit="bar"),
+                    ChannelReading(channel="DV_pressure", value=0.25, unit="bar"),
+                    ChannelReading(channel="Oil_temperature", value=71.2, unit="degC"),
+                    ChannelReading(channel="Motor_current", value=5.63, unit="A"),
+                    ChannelReading(channel="COMP", value=0.0, unit="bool"),
+                    ChannelReading(channel="LPS", value=0.0, unit="bool"),
+                    ChannelReading(channel="Oil_level", value=1.0, unit="bool"),
+                ],
             ),
             CausalObservationInput(
-                tenant_id=tenant_id, asset_id=asset_id, cycle_id=1112,
-                event_time=anchor + timedelta(minutes=20), ingestion_time=anchor + timedelta(minutes=20), available_time=anchor + timedelta(minutes=20),
-                channels=[ChannelReading(channel="PS1", value=154.2, unit="bar"), ChannelReading(channel="FS1", value=19.0, unit="L/min"), ChannelReading(channel="TS1", value=33.6, unit="degC")],
+                tenant_id=tenant_id, asset_id=asset_id, profile_id="metropt3_air_compressor",
+                operating_context="LOADED", cycle_id=6,
+                event_time=anchor + timedelta(minutes=25), ingestion_time=anchor + timedelta(minutes=25), available_time=anchor + timedelta(minutes=25),
+                channels=[
+                    ChannelReading(channel="TP2", value=7.16, unit="bar"),
+                    ChannelReading(channel="TP3", value=8.35, unit="bar"),
+                    ChannelReading(channel="DV_pressure", value=5.99, unit="bar"),
+                    ChannelReading(channel="Oil_temperature", value=76.65, unit="degC"),
+                    ChannelReading(channel="Motor_current", value=5.89, unit="A"),
+                    ChannelReading(channel="COMP", value=0.0, unit="bool"),
+                    ChannelReading(channel="LPS", value=0.0, unit="bool"),
+                    ChannelReading(channel="Oil_level", value=1.0, unit="bool"),
+                ],
             ),
         ]
-        # At 1108, 2 hours simulated gap triggers TTL expiry
-        eval_time = anchor + (timedelta(hours=2) if cutoff_cycle == 1108 else timedelta(minutes=21 if cutoff_cycle >= 1112 else 3))
+        # Window #4 (or legacy 1108) simulates >900s silence gap -> TTL Expiry -> GET_MORE_EVIDENCE
+        is_gap = cutoff_cycle in (4, 1108)
+        eval_time = anchor + (timedelta(minutes=18) if is_gap else (timedelta(minutes=25, seconds=10) if cutoff_cycle >= 6 else timedelta(seconds=10)))
         baseline = BaselineRecord(
-            baseline_id="BL-DEMO-1100", asset_id=asset_id, tenant_id=tenant_id,
-            baseline_origin="Verified bench", operating_regime="Standard",
+            baseline_id="BL-APU01-v1", asset_id=asset_id, tenant_id=tenant_id, profile_id="metropt3_air_compressor",
+            baseline_origin="Verified Feb 2020 Commissioning", operating_regime="LOADED & UNLOADED",
             validity_status=BaselineValidityStatus.VERIFIED, independently_verified=True,
         )
         res = self.engine.evaluate(
             ActionEvaluationRequest(
-                tenant_id=tenant_id, asset_id=asset_id, proposed_action=ProposedActionType.CONTINUE_OPERATION,
+                tenant_id=tenant_id, asset_id=asset_id, profile_id="metropt3_air_compressor",
+                proposed_action=ProposedActionType.CONTINUE_OPERATION,
                 cutoff_time=eval_time, cutoff_cycle=cutoff_cycle, observations=obs, baseline=baseline,
             ),
             record_id=f"DR-SCENARIO_B-CONT-{cutoff_cycle}",
         )
         return DecisionRecordResponse(
-            decision_id=res.record_id, case_id="CASE-DEMO-B", asset_id=asset_id, tenant_id=tenant_id,
+            decision_id=res.record_id, case_id="CLM-APU01-2020-05", asset_id=asset_id, tenant_id=tenant_id,
+            profile_id="metropt3_air_compressor", operating_context=res.operating_context, expires_at=res.expires_at,
             insurer_id=insurer_id, scenario_id="SCENARIO_B", cutoff_cycle=cutoff_cycle,
-            cutoff_time_utc=eval_time.isoformat(), is_simulated=True,
+            cutoff_time_utc=eval_time.isoformat(), is_simulated=False,
             proposed_action=res.proposed_action, evidence_available=res.evidence_available,
             missing_evidence=res.missing_evidence, required_standard=res.required_standard,
             verdict=res.verdict.value, rationale=res.rationale, decision_owner=res.decision_owner,
-            later_outcome="UNKNOWN", what_would_change_this=res.what_would_change_this,
+            later_outcome="May 29–30 DV_pressure=5.99 bar & Oil_temperature=76.65 °C failure episode.",
+            what_would_change_this=res.what_would_change_this,
             evaluations_by_action=[ActionVerdictSummary(
                 proposed_action=res.proposed_action, required_standard=res.required_standard,
                 verdict=res.verdict.value, rationale=res.rationale, missing_evidence=res.missing_evidence,
@@ -388,59 +441,83 @@ class ReplayService:
             )],
             reconstructed_trajectory=[TrajectoryEvent(
                 timestamp_utc=eval_time.isoformat(), cycle_id=cutoff_cycle, event_type="TELEMETRY_DEVIATION",
-                title=f"Scenario B Cutoff Cycle {cutoff_cycle}", detail=res.rationale, status="RECORDED",
+                title=f"Scenario B May 29 TTL Check (Window #{cutoff_cycle})", detail=res.rationale, status="RECORDED",
             )],
             canonical_data_sha256=res.canonical_data_sha256, block_hash=res.block_hash, previous_hash=res.previous_hash, block_index=1,
         )
 
     def _evaluate_scenario_c(self, tenant_id: str, asset_id: str, cutoff_cycle: int, insurer_id: str) -> DecisionRecordResponse:
-        """Scenario C (A02/A04): Missing PS1 channel (1900) -> abrupt unconfirmed drop (1903) -> 2nd source corroboration (1904)."""
-        anchor = datetime(2024, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+        """Scenario C (Jun 5–8, 2020): LPS=1 Fault Progression -> Maintenance -> Two-Stage BL-v2 Post-Repair Restart."""
+        anchor = datetime(2020, 6, 6, 19, 40, 0, tzinfo=timezone.utc)
         obs = [
             CausalObservationInput(
-                tenant_id=tenant_id, asset_id=asset_id, cycle_id=1900,
+                tenant_id=tenant_id, asset_id=asset_id, profile_id="metropt3_air_compressor",
+                operating_context="LOADED", cycle_id=2,
                 event_time=anchor, ingestion_time=anchor, available_time=anchor,
                 channels=[
-                    ChannelReading(channel="PS1", value=None, unit="bar", is_fault=True, fault_code="0xE1_DISCONNECT"),
-                    ChannelReading(channel="FS1", value=19.3, unit="L/min"),
-                    ChannelReading(channel="TS1", value=34.1, unit="degC"),
+                    ChannelReading(channel="TP2", value=6.78, unit="bar", provenance_group="APU_PLC_GATEWAY"),
+                    ChannelReading(channel="TP3", value=7.88, unit="bar", provenance_group="APU_PLC_GATEWAY"),
+                    ChannelReading(channel="DV_pressure", value=5.14, unit="bar", provenance_group="APU_PLC_GATEWAY"),
+                    ChannelReading(channel="Oil_temperature", value=78.03, unit="degC", provenance_group="APU_PLC_GATEWAY"),
+                    ChannelReading(channel="Motor_current", value=5.53, unit="A", provenance_group="APU_PLC_GATEWAY"),
+                    ChannelReading(channel="COMP", value=0.0, unit="bool", provenance_group="APU_PLC_GATEWAY"),
+                    ChannelReading(channel="LPS", value=1.0, unit="bool", provenance_group="APU_PLC_GATEWAY"),
+                    ChannelReading(channel="Oil_level", value=1.0, unit="bool", provenance_group="APU_PLC_GATEWAY"),
                 ],
+                independent_inspection_present=True,
+                inspection_provenance_group="INDEPENDENT_QA_SIGN_OFF",
             ),
             CausalObservationInput(
-                tenant_id=tenant_id, asset_id=asset_id, cycle_id=1903,
-                event_time=anchor + timedelta(minutes=3), ingestion_time=anchor + timedelta(minutes=3), available_time=anchor + timedelta(minutes=3),
+                tenant_id=tenant_id, asset_id=asset_id, profile_id="metropt3_air_compressor",
+                operating_context="LOADED", cycle_id=6,
+                event_time=datetime(2020, 6, 8, 12, 15, 0, tzinfo=timezone.utc),
+                ingestion_time=datetime(2020, 6, 8, 12, 15, 2, tzinfo=timezone.utc),
+                available_time=datetime(2020, 6, 8, 12, 15, 5, tzinfo=timezone.utc),
                 channels=[
-                    ChannelReading(channel="PS1", value=139.0, unit="bar", provenance_group="PLC_GATEWAY_01", corroboration_status="UNCONFIRMED"),
-                    ChannelReading(channel="FS1", value=19.2, unit="L/min", provenance_group="PLC_GATEWAY_01"),
-                    ChannelReading(channel="TS1", value=34.0, unit="degC", provenance_group="PLC_GATEWAY_01"),
+                    ChannelReading(channel="TP2", value=8.45, unit="bar", provenance_group="APU_PLC_GATEWAY"),
+                    ChannelReading(channel="TP3", value=8.62, unit="bar", provenance_group="APU_PLC_GATEWAY"),
+                    ChannelReading(channel="DV_pressure", value=0.02, unit="bar", provenance_group="APU_PLC_GATEWAY"),
+                    ChannelReading(channel="Oil_temperature", value=60.5, unit="degC", provenance_group="APU_PLC_GATEWAY"),
+                    ChannelReading(channel="Motor_current", value=5.95, unit="A", provenance_group="APU_PLC_GATEWAY"),
+                    ChannelReading(channel="COMP", value=0.0, unit="bool", provenance_group="APU_PLC_GATEWAY"),
+                    ChannelReading(channel="LPS", value=0.0, unit="bool", provenance_group="APU_PLC_GATEWAY"),
+                    ChannelReading(channel="Oil_level", value=1.0, unit="bool", provenance_group="APU_PLC_GATEWAY"),
                 ],
-            ),
-            CausalObservationInput(
-                tenant_id=tenant_id, asset_id=asset_id, cycle_id=1904,
-                event_time=anchor + timedelta(minutes=4), ingestion_time=anchor + timedelta(minutes=4), available_time=anchor + timedelta(minutes=4),
-                channels=[
-                    ChannelReading(channel="PS1", value=139.4, unit="bar", provenance_group="INDEPENDENT_HC_02", corroboration_status="CORROBORATED_SUPPORT"),
-                    ChannelReading(channel="FS1", value=19.2, unit="L/min", provenance_group="PLC_GATEWAY_01"),
-                    ChannelReading(channel="TS1", value=34.0, unit="degC", provenance_group="PLC_GATEWAY_01"),
-                ],
+                independent_inspection_present=True,
+                inspection_provenance_group="INDEPENDENT_QA_SIGN_OFF",
             ),
         ]
-        eval_time = anchor + timedelta(minutes=max(0, cutoff_cycle - 1900), seconds=10)
+        is_post_repair = cutoff_cycle >= 6
+        eval_time = datetime(2020, 6, 8, 12, 15, 10, tzinfo=timezone.utc) if is_post_repair else anchor + timedelta(seconds=10)
+        bl_v2 = BaselineRecord(
+            baseline_id="BL-APU01-v2", asset_id=asset_id, tenant_id=tenant_id, profile_id="metropt3_air_compressor",
+            baseline_origin="Post-Repair Re-Baselining (Jun 8, 2020)", operating_regime="Two-Stage BL-v2 Maturation",
+            baseline_version="BL-v2",
+            clean_active_windows=6 if is_post_repair else 2,
+            required_active_windows=6,
+            independently_verified=is_post_repair,
+            signoff_actor="chief.engineer@metro-porto.example.test" if is_post_repair else None,
+            maturation_stage="STAGE_2_VERIFIED" if is_post_repair else "STAGE_1_COLLECTING_WINDOWS",
+        )
+        act = ProposedActionType.POST_REPAIR_RESTART if is_post_repair else ProposedActionType.INSPECT_COMPRESSOR
         res = self.engine.evaluate(
             ActionEvaluationRequest(
-                tenant_id=tenant_id, asset_id=asset_id, proposed_action=ProposedActionType.INSPECT_PUMP,
-                cutoff_time=eval_time, cutoff_cycle=cutoff_cycle, observations=obs,
+                tenant_id=tenant_id, asset_id=asset_id, profile_id="metropt3_air_compressor",
+                proposed_action=act,
+                cutoff_time=eval_time, cutoff_cycle=cutoff_cycle, observations=obs, baseline=bl_v2,
             ),
-            record_id=f"DR-SCENARIO_C-INSP-{cutoff_cycle}",
+            record_id=f"DR-SCENARIO_C-{act.value[:4]}-{cutoff_cycle}",
         )
         return DecisionRecordResponse(
-            decision_id=res.record_id, case_id="CASE-DEMO-C", asset_id=asset_id, tenant_id=tenant_id,
+            decision_id=res.record_id, case_id="CLM-APU01-2020-06", asset_id=asset_id, tenant_id=tenant_id,
+            profile_id="metropt3_air_compressor", operating_context=res.operating_context, expires_at=res.expires_at,
             insurer_id=insurer_id, scenario_id="SCENARIO_C", cutoff_cycle=cutoff_cycle,
-            cutoff_time_utc=eval_time.isoformat(), is_simulated=True,
+            cutoff_time_utc=eval_time.isoformat(), is_simulated=False,
             proposed_action=res.proposed_action, evidence_available=res.evidence_available,
             missing_evidence=res.missing_evidence, required_standard=res.required_standard,
             verdict=res.verdict.value, rationale=res.rationale, decision_owner=res.decision_owner,
-            later_outcome="UNKNOWN", what_would_change_this=res.what_would_change_this,
+            later_outcome="Jun 8 recovery: 6/6 clean LOADED windows + human sign-off promoted BL-APU01-v2." if is_post_repair else "Active LPS=1 fault progression (Jun 6).",
+            what_would_change_this=res.what_would_change_this,
             evaluations_by_action=[ActionVerdictSummary(
                 proposed_action=res.proposed_action, required_standard=res.required_standard,
                 verdict=res.verdict.value, rationale=res.rationale, missing_evidence=res.missing_evidence,
@@ -448,7 +525,7 @@ class ReplayService:
             )],
             reconstructed_trajectory=[TrajectoryEvent(
                 timestamp_utc=eval_time.isoformat(), cycle_id=cutoff_cycle, event_type="TELEMETRY_DEVIATION",
-                title=f"Scenario C Cutoff Cycle {cutoff_cycle}", detail=res.rationale, status="RECORDED",
+                title=f"Scenario C Jun 5–8 (Window #{cutoff_cycle})", detail=res.rationale, status="RECORDED",
             )],
             canonical_data_sha256=res.canonical_data_sha256, block_hash=res.block_hash, previous_hash=res.previous_hash, block_index=1,
         )

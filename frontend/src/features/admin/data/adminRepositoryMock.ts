@@ -1,5 +1,5 @@
 import { DEMO_IDENTITIES } from '../../../core/constants/appConstants';
-import type { ActionStandardRule, ProposedActionType } from '../../../core/models/authority';
+import type { ActionStandardRule } from '../../../core/models/authority';
 import type {
   AdminOverviewResponse,
   AssetCreateRequest,
@@ -17,24 +17,24 @@ import { useLedgerStore } from '../../../core/store/useLedgerStore';
 import type { AdminRepository } from './adminRepository';
 
 const mockTenants: TenantItem[] = [
-  { id: 'TEN-001', name: 'Demo Rental Yard', industry: 'Equipment rental', access: 'Active' },
-  { id: 'TEN-002', name: 'Demo Contractor Ltd', industry: 'Fleet operator', access: 'Active' },
-  { id: 'TEN-003', name: 'Demo Insurer Co.', industry: 'Insurance', access: 'Read-only' },
-  { id: 'TEN-004', name: 'Hydraulic Demo Lab', industry: 'Dataset sandbox', access: 'Sandbox' },
+  { id: 'metro_porto', name: 'Metro do Porto — Fleet Engineering', industry: 'Rail Pneumatic Fleet', access: 'Active' },
+  { id: 'metro_ops', name: 'Metro Operations Control', industry: 'Transit Operations', access: 'Active' },
+  { id: 'metro_insurer', name: 'Transit Equipment Insurer (Read-Only)', industry: 'Insurance', access: 'Read-only' },
+  { id: 'hydraulic_lab', name: 'UCI Hydraulic Systems Test Rig', industry: 'Dataset benchmark (Deferred)', access: 'DEFERRED' },
 ];
 
 let mockUsers: UserItem[] = [
-  { id: 1, name: 'Lotew Super Admin', email: 'admin@lotew.io', role: 'Platform admin', scope: 'All tenants', status: 'Active', active: 'Demo' },
-  { id: 2, name: 'Rental Yard Manager', email: 'manager@yard.example.test', role: 'Asset owner', scope: 'Demo Rental Yard', status: 'Active', active: 'Demo' },
-  { id: 3, name: 'Fleet Operator', email: 'operator@contractor.example.test', role: 'Operator', scope: 'Demo Contractor Ltd', status: 'Active', active: 'Demo' },
-  { id: 4, name: 'Insurer Claims Adjuster', email: 'claims@insurer.example.test', role: 'Insurer read-only', scope: 'Demo Insurer Co.', status: 'Active', active: 'Demo' },
+  { id: 1, name: 'Lotew Super Admin', email: 'admin@lotew.io', role: 'Platform admin', scope: 'All tenants', status: 'Active', active: 'Active' },
+  { id: 2, name: 'Metro Fleet Engineer', email: 'fleet@metro-porto.example.test', role: 'Asset owner', scope: 'Metro do Porto — Fleet Engineering', status: 'Active', active: 'Active' },
+  { id: 3, name: 'Control Room Operator', email: 'operator@metro-ops.example.test', role: 'Operator', scope: 'Metro Operations Control', status: 'Active', active: 'Active' },
+  { id: 4, name: 'Equipment Underwriting Reviewer', email: 'claims@metro-insurer.example.test', role: 'Insurer read-only', scope: 'Transit Equipment Insurer (Read-Only)', status: 'Active', active: 'Active' },
 ];
 
 const mockAssets: AssetItem[] = [
-  { asset_id: 'EX-204', tenant: 'Demo Rental Yard', type: 'Excavator', components: ['Axial piston main pump', 'Hydraulic circuit'], last: 'Demo', status: 'Active' },
-  { asset_id: 'BOB-018', tenant: 'Demo Rental Yard', type: 'Skid-steer loader', components: ['Hydraulic circuit'], last: 'Demo', status: 'Active' },
-  { asset_id: 'EX-117', tenant: 'Demo Contractor Ltd', type: 'Excavator', components: ['Main boom cylinder'], last: 'Demo', status: 'In operation' },
-  { asset_id: 'HYD-RIG-01', tenant: 'Hydraulic Demo Lab', type: 'Test rig', components: ['Hydraulic test circuit'], last: 'Demo', status: 'Sandbox' },
+  { asset_id: 'APU-01', tenant: 'Metro do Porto — Fleet Engineering', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'LOADED', components: ['Air Compressor', 'Dryer Towers', 'Oil Cooling Circuit'], last: 'Apr 18 · W.4', status: 'Active' },
+  { asset_id: 'APU-02', tenant: 'Metro do Porto — Fleet Engineering', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'UNLOADED', components: ['Air Compressor', 'Dryer Towers'], last: 'Feb 1 · W.1', status: 'Active' },
+  { asset_id: 'APU-03', tenant: 'Metro Operations Control', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'LOADED', components: ['Air Compressor', 'Dryer Valve DV'], last: 'May 29 · W.6', status: 'In operation' },
+  { asset_id: 'APU-04', tenant: 'Metro Operations Control', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'SENSOR_GAP', components: ['Air Compressor', 'Oil Level Sensor'], last: 'Jun 5–8 · W.2', status: 'Inspection due' },
 ];
 
 const mockCustomStandards: CustomActionStandard[] = [];
@@ -72,14 +72,17 @@ export const adminRepositoryMock: AdminRepository = {
 
   async getDatasets(): Promise<DatasetsResponse> {
     return {
-      pilot_enabled: 'UCI Hydraulic Systems',
+      pilot_enabled: 'MetroPT-3 Air Production Unit (APU)',
+      active_profile_id: 'metropt3_air_compressor',
       datasets: [
-        { name: 'UCI Hydraulic Systems', tenant: 'Hydraulic Demo Lab', format: 'CSV / TXT', records: '2,205 cycles (as typed; backend count not confirmed)', status: 'PILOT_ENABLED' },
-        { name: 'MetroPT-3', tenant: 'Not enabled', format: 'CSV', records: '—', status: 'DEFERRED' },
-        { name: 'SCANIA Component X', tenant: 'Not enabled', format: 'CSV', records: '—', status: 'DEFERRED' },
-        { name: 'Petrobras 3W', tenant: 'Not enabled', format: 'Parquet', records: '—', status: 'DEFERRED' },
+        { profile_id: 'metropt3_air_compressor', name: 'MetroPT-3 Air Production Unit (APU)', tenant: 'Metro do Porto — Fleet Engineering', format: 'CSV / ZSTD Parquet', records: '32,545 episode rows', status: 'PILOT_ENABLED', asset_class: 'AIR_COMPRESSOR', provisional_status: 'PROVISIONAL_ILLUSTRATIVE' },
+        { profile_id: 'uci_hydraulic_test_bench', name: 'UCI Hydraulic Test Bench (Deferred)', tenant: 'Hydraulic Demo Lab', format: 'TXT / Parquet', records: '2,205 cycles (Deferred)', status: 'DEFERRED', asset_class: 'HYDRAULIC_RIG' },
       ],
     };
+  },
+
+  async activateProfile(profileId: string): Promise<{ status: string; active_profile_id: string }> {
+    return { status: 'ACTIVATED', active_profile_id: profileId };
   },
 
   async getAssets(tenantName?: string): Promise<AssetItem[]> {
@@ -104,48 +107,62 @@ export const adminRepositoryMock: AdminRepository = {
 
   async getStandards(): Promise<{
     status: string;
-    standards: Record<ProposedActionType, ActionStandardRule>;
+    active_profile_id?: string;
+    standards: Record<string, ActionStandardRule>;
     custom_standards?: CustomActionStandard[];
   }> {
     return {
-      status: 'ILLUSTRATIVE_DEMO_STANDARDS',
+      status: 'PROVISIONAL_ILLUSTRATIVE',
+      active_profile_id: 'metropt3_air_compressor',
       custom_standards: [...mockCustomStandards],
       standards: {
-        INSPECT_PUMP: {
-          action: 'INSPECT_PUMP',
-          standard_id: 'STD-INSPECT',
-          version: 'v0.1-demo',
-          required_channels: ['PS1', 'FS1'],
-          freshness_max_cycles: 6,
-          freshness_ttl_seconds: 3600,
+        INSPECT_COMPRESSOR: {
+          action: 'INSPECT_COMPRESSOR',
+          standard_id: 'STD-COMP-INSP-v1',
+          version: '1.0.0-provisional',
+          required_channels: ['TP2', 'TP3', 'Oil_temperature', 'Motor_current', 'COMP'],
+          freshness_max_cycles: 90,
+          freshness_ttl_seconds: 900,
           requires_independent_inspection: false,
-          requires_verified_baseline: false,
+          requires_verified_baseline: true,
           blocks_act_on_active_alert: false,
-          rule_source: 'ILLUSTRATIVE_HYDRAULIC_STANDARD',
-        },
-        REPLACE_PUMP: {
-          action: 'REPLACE_PUMP',
-          standard_id: 'STD-REPLACE',
-          version: 'v0.1-demo',
-          required_channels: ['PS1', 'FS1'],
-          freshness_max_cycles: 6,
-          freshness_ttl_seconds: 3600,
-          requires_independent_inspection: true,
-          requires_verified_baseline: false,
-          blocks_act_on_active_alert: false,
-          rule_source: 'ILLUSTRATIVE_HYDRAULIC_STANDARD',
+          rule_source: 'PROVISIONAL_ILLUSTRATIVE',
         },
         CONTINUE_OPERATION: {
           action: 'CONTINUE_OPERATION',
-          standard_id: 'STD-CONTINUE',
-          version: 'v0.1-demo',
-          required_channels: ['PS1', 'FS1', 'TS1'],
-          freshness_max_cycles: 6,
-          freshness_ttl_seconds: 3600,
+          standard_id: 'STD-COMP-CONT-v1',
+          version: '1.0.0-provisional',
+          required_channels: ['TP2', 'TP3', 'Oil_temperature', 'Motor_current', 'LPS', 'Oil_level'],
+          freshness_max_cycles: 90,
+          freshness_ttl_seconds: 900,
           requires_independent_inspection: false,
           requires_verified_baseline: true,
           blocks_act_on_active_alert: true,
-          rule_source: 'ILLUSTRATIVE_HYDRAULIC_STANDARD',
+          rule_source: 'PROVISIONAL_ILLUSTRATIVE',
+        },
+        POST_REPAIR_RESTART: {
+          action: 'POST_REPAIR_RESTART',
+          standard_id: 'STD-COMP-RESTART-v1',
+          version: '1.0.0-provisional',
+          required_channels: ['TP2', 'TP3', 'Oil_temperature', 'Motor_current', 'LPS', 'Oil_level'],
+          freshness_max_cycles: 90,
+          freshness_ttl_seconds: 900,
+          requires_independent_inspection: true,
+          requires_verified_baseline: true,
+          blocks_act_on_active_alert: true,
+          rule_source: 'PROVISIONAL_ILLUSTRATIVE',
+        },
+        ISOLATE_OR_REPAIR: {
+          action: 'ISOLATE_OR_REPAIR',
+          standard_id: 'STD-COMP-REPAIR-v1',
+          version: '1.0.0-provisional',
+          required_channels: ['TP2', 'Oil_temperature', 'DV_pressure', 'LPS', 'Oil_level'],
+          freshness_max_cycles: 90,
+          freshness_ttl_seconds: 900,
+          requires_independent_inspection: true,
+          requires_verified_baseline: false,
+          blocks_act_on_active_alert: false,
+          rule_source: 'PROVISIONAL_ILLUSTRATIVE',
         },
       },
     };

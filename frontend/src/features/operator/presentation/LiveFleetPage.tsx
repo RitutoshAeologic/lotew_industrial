@@ -2,10 +2,11 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { APP_COLORS } from '../../../core/constants/appColors';
 import { DEMO_TELEMETRY_BY_ASSET } from '../../../core/data/demoFixtures';
-import type { AssetItem } from '../../../core/models/workspace';
+import type { AssetItem, ExpiryStatusResponse } from '../../../core/models/workspace';
 import { useOperatorStore } from '../../../core/store/useOperatorStore';
 import { useUiStore } from '../../../core/store/useUiStore';
 import { Callout } from '../../../shared/components/Callout';
+import { OperatingContextBadge } from '../../../shared/components/OperatingContextBadge';
 import { PageHeader } from '../../../shared/components/PageHeader';
 import { SectionCard } from '../../../shared/components/SectionCard';
 import { StatCard } from '../../../shared/components/StatCard';
@@ -31,6 +32,8 @@ export const LiveFleetPage: React.FC = () => {
   const setTelemetryForAsset = useOperatorStore((s) => s.setTelemetryForAsset);
 
   const [assets, setAssets] = useState<AssetItem[]>([]);
+  const [selectedEpisode, setSelectedEpisode] = useState<string>('APR_18');
+  const [expiryStatus, setExpiryStatus] = useState<ExpiryStatusResponse | null>(null);
   const [ingesting, setIngesting] = useState(false);
 
   useEffect(() => {
@@ -50,42 +53,70 @@ export const LiveFleetPage: React.FC = () => {
 
   useEffect(() => {
     void operatorRepository
-      .getTelemetry(liveSelectedAsset)
+      .getTelemetry(liveSelectedAsset, selectedEpisode)
       .then((data) => {
         setTelemetryForAsset(liveSelectedAsset, data);
-        const ps1 = data.channels.find((c) => c.channel === 'PS1');
-        if (ps1 && ps1.delta_pct <= -5 && !alertNotifiedOnEntry && opState.decision === 'Awaiting') {
+        if (data.expiry_status) {
+          setExpiryStatus(data.expiry_status);
+        }
+        const tp2 = data.channels.find((c) => c.channel === 'TP2');
+        const oil = data.channels.find((c) => c.channel === 'Oil_temperature');
+        if (
+          data.operating_context === 'LOADED' &&
+          ((tp2 && tp2.value < 7.5) || (oil && oil.value > 75.0)) &&
+          !alertNotifiedOnEntry &&
+          opState.decision === 'Awaiting'
+        ) {
           alertNotifiedOnEntry = true;
           showToast(
-            `${liveSelectedAsset}: PS1=${ps1.value} ${ps1.unit} (${ps1.delta_pct}%). Operator review required.`,
-            { tone: 'alert', title: 'Level 2 Hydraulic Alert Active' }
+            `${liveSelectedAsset}: TP2=${tp2?.value ?? '—'} bar, Oil_temp=${oil?.value ?? '—'} °C. Operator review required.`,
+            { tone: 'alert', title: 'Compressor Deviation Alert Active' }
           );
         }
       })
       .catch((err) => {
         showToast(
-          err instanceof Error ? err.message : `Unable to fetch live telemetry for ${liveSelectedAsset}.`,
+          err instanceof Error ? err.message : `Unable to fetch telemetry for ${liveSelectedAsset}.`,
           'warning'
         );
       });
-  }, [liveSelectedAsset, opState.decision, setTelemetryForAsset, showToast]);
+  }, [liveSelectedAsset, selectedEpisode, opState.decision, setTelemetryForAsset, showToast]);
+
+  // Poll /operations/expiry-status every 30s to reflect 15-min TTL countdown / auto-expiry
+  useEffect(() => {
+    const fetchExpiry = () => {
+      void operatorRepository
+        .getExpiryStatus(liveSelectedAsset)
+        .then(setExpiryStatus)
+        .catch(() => {});
+    };
+    fetchExpiry();
+    const timer = window.setInterval(fetchExpiry, 30_000);
+    return () => window.clearInterval(timer);
+  }, [liveSelectedAsset]);
 
   const feed =
     telemetryByAsset[liveSelectedAsset] ||
     DEMO_TELEMETRY_BY_ASSET[liveSelectedAsset] ||
-    DEMO_TELEMETRY_BY_ASSET['EX-204'];
+    DEMO_TELEMETRY_BY_ASSET['APU-01'];
 
   const isAlarmAsset =
-    liveSelectedAsset === 'EX-204' ||
-    feed.channels.some((c) => Math.abs(c.delta_pct) >= 5);
+    feed.operating_context === 'LOADED' &&
+    feed.channels.some(
+      (c) =>
+        (c.channel === 'TP2' && c.value < 7.5) ||
+        (c.channel === 'Oil_temperature' && c.value > 75.0) ||
+        (c.channel === 'DV_pressure' && c.value > 1.0)
+    );
 
   const assetOptions =
     assets.length > 0
       ? assets
       : [
-          { asset_id: 'EX-204', tenant: 'Demo Rental Yard', type: 'Excavator', components: ['Main pump'], status: 'Active' },
-          { asset_id: 'EX-117', tenant: 'Demo Contractor Ltd', type: 'Excavator', components: ['Main boom cylinder'], status: 'In operation' },
-          { asset_id: 'LD-032', tenant: 'Demo Contractor Ltd', type: 'Wheel loader', components: ['Transmission'], status: 'Inspection due' },
+          { asset_id: 'APU-01', tenant: 'Metro do Porto — Fleet Engineering', type: 'Rotary Screw Air Compressor (APU)', components: ['Air Compressor', 'Dryer Towers'], status: 'Active' },
+          { asset_id: 'APU-02', tenant: 'Metro do Porto — Fleet Engineering', type: 'Rotary Screw Air Compressor (APU)', components: ['Air Compressor'], status: 'Active' },
+          { asset_id: 'APU-03', tenant: 'Metro Operations Control', type: 'Rotary Screw Air Compressor (APU)', components: ['Air Compressor', 'Dryer Valve DV'], status: 'In operation' },
+          { asset_id: 'APU-04', tenant: 'Metro Operations Control', type: 'Rotary Screw Air Compressor (APU)', components: ['Air Compressor', 'Oil Level Sensor'], status: 'Inspection due' },
         ];
 
   const selectedMeta = assetOptions.find((a) => a.asset_id === liveSelectedAsset);
@@ -93,13 +124,13 @@ export const LiveFleetPage: React.FC = () => {
   const handleIngestNextCycle = async () => {
     setIngesting(true);
     try {
-      const nextCycle = Math.min(2205, Math.max(1, (feed.cycle || 1811) + 1));
-      await operatorRepository.ingestCycle(nextCycle, 'hydraulic_lab', 'hydraulic_rig_01');
-      const updated = await operatorRepository.getTelemetry(liveSelectedAsset);
+      const nextWindow = Math.max(1, (feed.cycle || 4) + 1);
+      await operatorRepository.ingestCycle(nextWindow, 'metro_porto', liveSelectedAsset);
+      const updated = await operatorRepository.getTelemetry(liveSelectedAsset, selectedEpisode);
       setTelemetryForAsset(liveSelectedAsset, updated);
-      showToast(`Live cycle #${nextCycle} ingested from hydraulic rig telemetry.`, 'success');
+      showToast(`5-minute telemetry window #${nextWindow} ingested for ${liveSelectedAsset}.`, 'success');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to ingest next telemetry cycle.', 'alert');
+      showToast(err instanceof Error ? err.message : 'Unable to ingest next telemetry window.', 'alert');
     } finally {
       setIngesting(false);
     }
@@ -118,17 +149,19 @@ export const LiveFleetPage: React.FC = () => {
 
   const channelSub = (delta: number): string => {
     if (Math.abs(delta) >= 5) {
-      return delta < 0 ? 'Below handover record' : 'Above handover record';
+      return delta < 0 ? 'Below handover baseline' : 'Above handover baseline';
     }
     return delta === 0 ? 'Inside reference band' : 'Within operating tolerance';
   };
 
+  const effectiveExpiry = expiryStatus || feed.expiry_status;
+
   return (
     <>
       <PageHeader
-        eyebrow="DEMO CONTRACTOR LTD · JOB-SITE OPERATIONS"
+        eyebrow="METRO OPERATIONS CONTROL · RAIL COMPRESSOR TELEMETRY"
         title="Live fleet & sensor streaming"
-        subtitle="Monitor telemetry, see what Lotew's evaluation says for each proposed action, and record your own decisions."
+        subtitle="Operating-context aware telemetry (LOADED/UNLOADED/OFFLINE/SENSOR_GAP), 15m TTL tracking, and action-specific authority."
         action={
           <div className="actions">
             <button
@@ -137,7 +170,7 @@ export const LiveFleetPage: React.FC = () => {
               onClick={() => void handleIngestNextCycle()}
               disabled={ingesting}
             >
-              {ingesting ? 'Streaming...' : '↻ Stream next cycle'}
+              {ingesting ? 'Streaming...' : '↻ Stream next 5m window'}
             </button>
             <button
               type="button"
@@ -152,30 +185,27 @@ export const LiveFleetPage: React.FC = () => {
 
       <div className="stats">
         <StatCard
-          label="Assigned assets"
+          label="Assigned APU fleet"
           value={assetOptions.length}
-          subtext="Live registry"
+          subtext="MetroPT-3 registry"
         />
-        <StatCard label="EX-204 alert" value={decisionText} subtext="Operator decision" />
+        <StatCard label={`${liveSelectedAsset} decision`} value={decisionText} subtext="Operator action" />
         <StatCard
           label="Execution confirmed"
           value={opState.exec ? 'Yes' : 'No'}
           subtext="Not assumed from a request"
         />
         <StatCard
-          label="Evaluation engine"
-          value={engineFailure ? 'Unavailable' : 'Available'}
-          subtext={engineFailure ? 'Simulated failure' : 'Action-specific evaluator'}
+          label="Authority TTL state"
+          value={effectiveExpiry?.is_expired ? 'EXPIRED' : effectiveExpiry?.active_verdict || 'Available'}
+          subtext={engineFailure ? 'Engine failure simulated' : '15-min provisional cap'}
         />
       </div>
 
       <div className="split">
         <div>
-          <SectionCard title="Live Fleet Sensor Waveform & Trend">
-            <div className="stream-selector-bar">
-              <span style={{ fontSize: '12px', fontWeight: 700 }}>
-                Select asset &amp; component:
-              </span>
+          <SectionCard title="Live Compressor Waveform & Operating Context">
+            <div className="stream-selector-bar" style={{ gap: '10px', flexWrap: 'wrap' }}>
               <select
                 id="waveformAssetSelect"
                 value={liveSelectedAsset}
@@ -183,17 +213,36 @@ export const LiveFleetPage: React.FC = () => {
               >
                 {assetOptions.map((opt) => (
                   <option key={opt.asset_id} value={opt.asset_id}>
-                    {opt.asset_id} · {opt.type} ({opt.components.join(', ')})
+                    {opt.asset_id} · {opt.type}
                   </option>
                 ))}
               </select>
+              <select
+                id="episodeSelector"
+                value={selectedEpisode}
+                onChange={(e) => setSelectedEpisode(e.target.value)}
+              >
+                <option value="APR_18">Apr 18 Episode (Air Leak)</option>
+                <option value="MAY_29">May 29–30 Episode (High Oil Temp)</option>
+                <option value="JUN_05_08">Jun 5–8 Episode (LPS Fault &amp; Recovery)</option>
+                <option value="FEB_HEALTHY">Feb 1 Baseline (Healthy)</option>
+              </select>
+            </div>
+
+            <div style={{ margin: '10px 0' }}>
+              <OperatingContextBadge
+                context={feed.operating_context}
+                waitRestrictions={feed.wait_restrictions}
+                ttlRemainingSeconds={effectiveExpiry?.remaining_seconds}
+                isExpired={effectiveExpiry?.is_expired}
+              />
             </div>
 
             <div className="stream-panel">
               <div className="stream-head">
                 <div>
                   <b>
-                    {liveSelectedAsset} · {selectedMeta?.type || 'Hydraulic asset'}
+                    {liveSelectedAsset} · {selectedMeta?.type || 'Air Compressor APU'}
                   </b>
                   <div className="small muted">
                     Gateway: {feed.provenance_group} · Sources: {feed.source_count}
@@ -201,15 +250,21 @@ export const LiveFleetPage: React.FC = () => {
                   </div>
                 </div>
                 <StatusTag
-                  label={isAlarmAsset ? 'LEVEL 2 ALARM · STREAMING' : 'STREAMING'}
+                  label={isAlarmAsset ? 'DEVIATION · STREAMING' : 'STREAMING'}
                   tone={isAlarmAsset ? 'amber' : 'green'}
                 />
               </div>
 
-              <TrendChartSvg assetId={liveSelectedAsset} history={feed.history_series} />
+              <TrendChartSvg
+                assetId={liveSelectedAsset}
+                history={feed.history_series}
+                primaryChannel="TP2"
+                secondaryChannel="Oil_temperature"
+                thresholdLow={7.5}
+                nominalRef={9.12}
+              />
               <div className="small muted" style={{ marginTop: '4px' }}>
-                Data-driven cycle trend (blue: PS1 bar, green: FS1 L/min). Missing channels stay
-                explicitly gapped. Readings are independent of operator button clicks.
+                5-minute windows over ~10s UCI MetroPT-3 telemetry (blue: TP2 bar, green: Oil_temperature °C). Gaps &gt;60s remain broken.
               </div>
 
               <div className="chgrid">
@@ -235,24 +290,20 @@ export const LiveFleetPage: React.FC = () => {
               <Callout variant={isAlarmAsset ? 'warn' : 'good'}>
                 {isAlarmAsset ? (
                   <>
-                    <b>Observed:</b> sensor channels deviate from the handover record.{' '}
-                    <b>Inferred, not confirmed:</b> readings are consistent with a possible internal
-                    leak. All channels reach Lotew through one gateway ({feed.provenance_group}), so
-                    they count as <b>1 source</b>, not multiple independent sources.
+                    <b>Observed ({feed.operating_context || 'LOADED'}):</b> compressor outlet or oil temp deviates from commissioning envelope. Single gateway ({feed.provenance_group}) counts as <b>1 source</b>.
                   </>
                 ) : (
                   <>
-                    <b>Observed:</b> channels are inside the reference band recorded at handover.
+                    <b>Operating Context {feed.operating_context || 'LOADED'}:</b> readings match expected reference envelope (UNLOADED COMP=1 low TP2 does not trigger leak alerts).
                   </>
                 )}
               </Callout>
             </div>
           </SectionCard>
-
-          <LiveEvaluationPanel />
         </div>
 
         <div>
+          <LiveEvaluationPanel />
           <AlertPanel />
         </div>
       </div>

@@ -5,27 +5,44 @@ import type {
   BaselineCreateRequest,
   ClaimCreateRequest,
   ClaimItem,
+  PostRepairSignoffRequest,
+  PostRepairSignoffResponse,
 } from '../../../core/models/workspace';
 import type { YardRepository } from './yardRepository';
 
 const mockYardAssets: AssetItem[] = [
-  { asset_id: 'EX-204', tenant: 'Demo Rental Yard', type: 'Excavator', components: ['Hydraulics', 'pump', 'engine'], status: 'Claim under insurer review' },
-  { asset_id: 'BOB-018', tenant: 'Demo Rental Yard', type: 'Skid-steer', components: ['Hydraulics', 'lift arm'], status: 'On rent' },
-  { asset_id: 'EX-117', tenant: 'Demo Rental Yard', type: 'Excavator', components: ['Hydraulics', 'tracks'], status: 'Operating' },
-  { asset_id: 'LD-032', tenant: 'Demo Rental Yard', type: 'Wheel loader', components: ['Engine', 'transmission'], status: 'Inspection due' },
+  { asset_id: 'APU-01', tenant: 'Metro do Porto — Fleet Engineering', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'LOADED', components: ['Air Compressor', 'Dryer Towers', 'Oil Cooling Circuit'], status: 'Claim under insurer review' },
+  { asset_id: 'APU-02', tenant: 'Metro do Porto — Fleet Engineering', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'UNLOADED', components: ['Air Compressor', 'Dryer Towers'], status: 'Active' },
+  { asset_id: 'APU-03', tenant: 'Metro Operations Control', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'LOADED', components: ['Air Compressor', 'Dryer Valve DV'], status: 'In operation' },
+  { asset_id: 'APU-04', tenant: 'Metro Operations Control', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'SENSOR_GAP', components: ['Air Compressor', 'Oil Level Sensor'], status: 'Inspection due' },
 ];
 
 const mockClaims: ClaimItem[] = [
-  { claim_id: 'DEMO-CLM-204', asset_id: 'EX-204', rental_party: 'Demo Contractor Ltd', component: 'Axial piston main pump', amount_demo_usd: 18500, status: 'Submitted · under insurer review' },
-  { claim_id: 'DEMO-CLM-188', asset_id: 'BOB-018', rental_party: 'Demo Site Co.', component: 'Lift arm pin', amount_demo_usd: 3200, status: 'Evidence requested' },
+  { claim_id: 'CLM-APU01-2020-04', asset_id: 'APU-01', rental_party: 'Metro do Porto — Line 3 Fleet', component: 'Air Leak / Pneumatic Pressure Loss (Apr 18, 2020)', amount_demo_usd: 14200, status: 'Under Claim Replay Review · Apr 18 Episode' },
+  { claim_id: 'CLM-APU01-2020-05', asset_id: 'APU-01', rental_party: 'Metro do Porto — Line 3 Fleet', component: 'High Oil Temp & Air Leak Progression (May 29–30, 2020)', amount_demo_usd: 22800, status: 'Evidence Audit · May 29–30 Episode' },
+  { claim_id: 'CLM-APU01-2020-06', asset_id: 'APU-01', rental_party: 'Metro do Porto — Line 3 Fleet', component: 'Air Leak Repair & Post-Repair Restart (Jun 5–8, 2020)', amount_demo_usd: 9600, status: 'Post-Repair Baseline v2 Verification' },
 ];
 
 export const yardRepositoryMock: YardRepository = {
   async getYardAssets(): Promise<AssetItem[]> {
     return [...mockYardAssets];
   },
-  async getBaseline(assetId: string): Promise<AssetBaselineResponse> {
-    return DEMO_BASELINES[assetId] || DEMO_BASELINES['EX-204'];
+  async getBaseline(assetId: string, version?: string): Promise<AssetBaselineResponse> {
+    if (version && version.toLowerCase().includes('v2')) {
+      return {
+        ...(DEMO_BASELINES[assetId] || DEMO_BASELINES['APU-01']),
+        baseline_id: `BL-${assetId.replace('-', '')}-v2`,
+        baseline_version: 'BL-v2',
+        validity_status: 'UNVERIFIED_STABILITY',
+        maturation_stage: 'STAGE_1_COLLECTING_WINDOWS',
+        clean_active_windows: 3,
+        required_active_windows: 6,
+        independently_verified: false,
+        signoff_actor: null,
+        note: 'Post-repair Baseline v2 candidate (Two-Stage maturation: Stage 1 active LOADED windows + Stage 2 sign-off).',
+      };
+    }
+    return DEMO_BASELINES[assetId] || DEMO_BASELINES['APU-01'];
   },
   async saveBaseline(assetId: string, req: BaselineCreateRequest): Promise<AssetBaselineResponse> {
     const bl: AssetBaselineResponse = {
@@ -34,19 +51,33 @@ export const yardRepositoryMock: YardRepository = {
       baseline_version: `BL-${assetId}-c${req.cycle}`,
       validity_status: 'UNVERIFIED_STABILITY',
       note: req.note,
-      channels: req.channels || DEMO_BASELINES['EX-204'].channels,
+      channels: req.channels || DEMO_BASELINES['APU-01'].channels,
     };
     DEMO_BASELINES[assetId] = bl;
     return bl;
+  },
+  async verifyBaselineSignoff(assetId: string, req: PostRepairSignoffRequest): Promise<PostRepairSignoffResponse> {
+    return {
+      baseline_id: req.baseline_id,
+      asset_id: assetId,
+      validity_status: 'VERIFIED',
+      maturation_stage: 'STAGE_2_VERIFIED',
+      clean_active_windows: 6,
+      required_active_windows: 6,
+      independently_verified: true,
+      signoff_actor: req.verifier_id,
+      signoff_at: new Date().toISOString(),
+      message: `${req.baseline_id} verified and promoted (6/6 clean active LOADED windows).`,
+    };
   },
   async getClaims(): Promise<ClaimItem[]> {
     return [...mockClaims];
   },
   async createClaim(req: ClaimCreateRequest): Promise<ClaimItem> {
     const item: ClaimItem = {
-      claim_id: `DEMO-CLM-${mockClaims.length + 205}`,
+      claim_id: `CLM-APU-${mockClaims.length + 1}`,
       asset_id: req.asset_id,
-      rental_party: req.rental_party || 'Demo Contractor Ltd',
+      rental_party: req.rental_party || 'Metro do Porto — Line 3 Fleet',
       component: req.component_name,
       amount_demo_usd: req.amount_demo_usd,
       status: 'Submitted · under insurer review',

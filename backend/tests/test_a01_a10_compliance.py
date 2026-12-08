@@ -69,6 +69,8 @@ def test_a01_causal_replay_equivalence():
 
     r_with_future = engine.evaluate(
         ActionEvaluationRequest(
+            tenant_id="TEN-DEMO-YARD-01",
+            asset_id="EX-204",
             proposed_action=ProposedActionType.INSPECT_PUMP,
             cutoff_time=cutoff,
             cutoff_cycle=1811,
@@ -77,6 +79,8 @@ def test_a01_causal_replay_equivalence():
     )
     r_without_future = engine.evaluate(
         ActionEvaluationRequest(
+            tenant_id="TEN-DEMO-YARD-01",
+            asset_id="EX-204",
             proposed_action=ProposedActionType.INSPECT_PUMP,
             cutoff_time=cutoff,
             cutoff_cycle=1811,
@@ -93,6 +97,8 @@ def test_a02_corrupted_channel_preserves_usable_channels():
     t0 = datetime(2024, 1, 1, 10, 0, 0, tzinfo=timezone.utc)
     res = engine.evaluate(
         ActionEvaluationRequest(
+            tenant_id="TEN-DEMO-YARD-01",
+            asset_id="EX-204",
             proposed_action=ProposedActionType.INSPECT_PUMP,
             cutoff_time=t0 + timedelta(seconds=10),
             cutoff_cycle=1811,
@@ -134,6 +140,8 @@ def test_a05_provenance_group_dependency():
     # Inspection flagged from SAME PLC gateway cannot satisfy independent inspection
     res = engine.evaluate(
         ActionEvaluationRequest(
+            tenant_id="TEN-DEMO-YARD-01",
+            asset_id="EX-204",
             proposed_action=ProposedActionType.REPLACE_PUMP,
             cutoff_time=t0 + timedelta(seconds=10),
             cutoff_cycle=1811,
@@ -154,6 +162,8 @@ def test_a06_high_state_confidence_cannot_override_missing_inspection():
     obs = [_obs(1808 + i, t0 + timedelta(minutes=i), ps1=144.0, fs1=17.0) for i in range(4)]
     res = engine.evaluate(
         ActionEvaluationRequest(
+            tenant_id="TEN-DEMO-YARD-01",
+            asset_id="EX-204",
             proposed_action=ProposedActionType.REPLACE_PUMP,
             cutoff_time=t0 + timedelta(minutes=4),
             cutoff_cycle=1811,
@@ -181,12 +191,15 @@ def test_a07_three_verdicts_one_evidence():
     )
 
     r_inspect = engine.evaluate(ActionEvaluationRequest(
+        tenant_id="TEN-DEMO-YARD-01", asset_id="EX-204",
         proposed_action=ProposedActionType.INSPECT_PUMP, cutoff_time=t0 + timedelta(seconds=10), cutoff_cycle=1811, observations=obs
     ))
     r_replace = engine.evaluate(ActionEvaluationRequest(
+        tenant_id="TEN-DEMO-YARD-01", asset_id="EX-204",
         proposed_action=ProposedActionType.REPLACE_PUMP, cutoff_time=t0 + timedelta(seconds=10), cutoff_cycle=1811, observations=obs
     ))
     r_continue = engine.evaluate(ActionEvaluationRequest(
+        tenant_id="TEN-DEMO-YARD-01", asset_id="EX-204",
         proposed_action=ProposedActionType.CONTINUE_OPERATION,
         cutoff_time=t0 + timedelta(seconds=10),
         cutoff_cycle=1811,
@@ -207,12 +220,14 @@ def test_a08_reassessment_and_time_expiry():
     obs1 = [_obs(1811, t0, ps1=145.0, fs1=17.5)]
 
     r1 = engine.evaluate(ActionEvaluationRequest(
+        tenant_id="TEN-DEMO-YARD-01", asset_id="EX-204",
         proposed_action=ProposedActionType.INSPECT_PUMP, cutoff_time=t0 + timedelta(minutes=5), cutoff_cycle=1811, observations=obs1
     ))
     assert r1.verdict == AuthorityVerdict.ACT
 
     # 2 hours pass without new readings (> 3600s TTL)
     r2_expired = engine.evaluate(ActionEvaluationRequest(
+        tenant_id="TEN-DEMO-YARD-01", asset_id="EX-204",
         proposed_action=ProposedActionType.INSPECT_PUMP, cutoff_time=t0 + timedelta(hours=2), cutoff_cycle=1811, observations=obs1
     ))
     assert r2_expired.verdict == AuthorityVerdict.GET_MORE_EVIDENCE
@@ -220,6 +235,7 @@ def test_a08_reassessment_and_time_expiry():
     # Fresh reading arrives
     obs2 = obs1 + [_obs(1812, t0 + timedelta(hours=2), ps1=144.5, fs1=17.2)]
     r3_restored = engine.evaluate(ActionEvaluationRequest(
+        tenant_id="TEN-DEMO-YARD-01", asset_id="EX-204",
         proposed_action=ProposedActionType.INSPECT_PUMP, cutoff_time=t0 + timedelta(hours=2, seconds=10), cutoff_cycle=1812, observations=obs2
     ))
     assert r3_restored.verdict == AuthorityVerdict.ACT
@@ -284,17 +300,17 @@ def test_a10_tenant_isolation_and_engine_error_safety(client: TestClient):
     assert res_err.verdict == AuthorityVerdict.ENGINE_ERROR
     assert res_err.does_not_authorize_operation is True
 
-    # Verify API endpoints live
+    # Verify MetroPT-3 live API endpoints
     replay_resp = client.post("/api/v1/industrial/replay/evaluate", json={
-        "tenant_id": "TEN-DEMO-YARD-01",
-        "asset_id": "EX-204",
-        "cutoff_cycle": 1811,
+        "tenant_id": "metro_porto",
+        "asset_id": "APU-01",
+        "cutoff_cycle": 4,
         "scenario_id": "SCENARIO_A",
     })
     assert replay_resp.status_code == 200
     body = replay_resp.json()
     assert body["verdict"] == "ACT"
-    assert len(body["evaluations_by_action"]) == 3
+    assert len(body["evaluations_by_action"]) == 4
     assert "DENY" not in body["verdict"]
     assert "Allianz" not in str(body)
 
@@ -356,29 +372,32 @@ def test_a02_and_a04_full_8_stage_pipeline_and_outcome_isolation():
 
 
 def test_workspace_crud_and_scenarios_b_c(client: TestClient):
-    """Verify all new UI domain endpoints and Scenario B / C replay evaluation."""
+    """Verify all new UI domain endpoints and MetroPT-3 Scenario B / C replay evaluation."""
     assert client.get("/api/v1/industrial/admin/overview").status_code == 200
-    assert len(client.get("/api/v1/industrial/tenants").json()) >= 4
-    assert client.get("/api/v1/industrial/datasets").json()["pilot_enabled"] == "UCI Hydraulic Systems"
-    assert client.get("/api/v1/industrial/assets/EX-204/baseline").json()["cycle"] == 1665
-    assert client.get("/api/v1/industrial/assets/EX-204/telemetry").json()["source_count"] == 1
+    assert len(client.get("/api/v1/industrial/tenants").json()) >= 3
+    ds = client.get("/api/v1/industrial/datasets").json()
+    assert ds["active_profile_id"] == "metropt3_air_compressor"
+    assert "MetroPT-3" in ds["pilot_enabled"]
+    assert client.get("/api/v1/industrial/assets/APU-01/baseline").json()["asset_id"] == "APU-01"
+    assert client.get("/api/v1/industrial/assets/APU-01/telemetry").json()["source_count"] == 1
     assert len(client.get("/api/v1/industrial/users").json()) >= 4
-    assert len(client.get("/api/v1/industrial/claims").json()) >= 2
+    assert len(client.get("/api/v1/industrial/claims").json()) >= 3
+    assert client.get("/api/v1/industrial/operations/expiry-status?asset_id=APU-01").status_code == 200
 
-    # Scenario B: cycle 1108 expires -> GET_MORE_EVIDENCE
-    sb = client.post("/api/v1/industrial/replay/evaluate", json={"scenario_id": "SCENARIO_B", "cutoff_cycle": 1108})
+    # Scenario B (May 29): >900s silence gap at cutoff window 4 expires -> GET_MORE_EVIDENCE
+    sb = client.post("/api/v1/industrial/replay/evaluate", json={"scenario_id": "SCENARIO_B", "cutoff_cycle": 4})
     assert sb.status_code == 200
     assert sb.json()["verdict"] == "GET_MORE_EVIDENCE"
 
-    # Scenario C: cycle 1903 abrupt drop -> ACT for inspection
-    sc = client.post("/api/v1/industrial/replay/evaluate", json={"scenario_id": "SCENARIO_C", "cutoff_cycle": 1903})
+    # Scenario C (Jun 5-8): cutoff window 6 post-repair verified BL-v2 -> ACT for POST_REPAIR_RESTART
+    sc = client.post("/api/v1/industrial/replay/evaluate", json={"scenario_id": "SCENARIO_C", "cutoff_cycle": 6})
     assert sc.status_code == 200
     assert sc.json()["verdict"] == "ACT"
 
     # Pre-seeded records available immediately & /authority/evaluate -> /records/{id}/outcomes works without 404
     recs = client.get("/api/v1/industrial/records")
     assert recs.status_code == 200
-    assert len(recs.json()) >= 3
+    assert len(recs.json()) >= 4
 
     t0 = datetime(2024, 1, 1, 10, 0, 0, tzinfo=timezone.utc)
     obs_4 = [_obs(1809 + i, t0 + timedelta(minutes=i), ps1=145.0, fs1=17.5, inspection=True) for i in range(4)]

@@ -5,9 +5,36 @@ import type { TelemetryHistoryPoint } from '../../core/models/workspace';
 interface TrendChartSvgProps {
   assetId: string;
   history: TelemetryHistoryPoint[];
+  primaryChannel?: string;
+  secondaryChannel?: string;
+  thresholdLow?: number;
+  nominalRef?: number;
 }
 
-export const TrendChartSvg: React.FC<TrendChartSvgProps> = ({ assetId, history }) => {
+const getPointValue = (pt: TelemetryHistoryPoint, channel: string): number | null => {
+  if (pt.values && channel in pt.values) {
+    return pt.values[channel] ?? null;
+  }
+  if (channel === 'PS1' || channel === 'TP2') {
+    return pt.ps1 ?? pt.values?.TP2 ?? null;
+  }
+  if (channel === 'FS1' || channel === 'Oil_temperature') {
+    return pt.values?.Oil_temperature ?? pt.fs1 ?? null;
+  }
+  if (channel === 'TS1' || channel === 'Motor_current') {
+    return pt.values?.Motor_current ?? pt.ts1 ?? null;
+  }
+  return null;
+};
+
+export const TrendChartSvg: React.FC<TrendChartSvgProps> = ({
+  assetId,
+  history,
+  primaryChannel = 'TP2',
+  secondaryChannel = 'Oil_temperature',
+  thresholdLow,
+  nominalRef,
+}) => {
   if (history.length === 0) {
     return (
       <div className="stream-preview">
@@ -17,104 +44,131 @@ export const TrendChartSvg: React.FC<TrendChartSvgProps> = ({ assetId, history }
   }
 
   const width = 620;
-  const height = 110;
-  const padLeft = 36;
+  const height = 115;
+  const padLeft = 40;
   const padRight = 24;
   const padTop = 14;
   const padBottom = 24;
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
 
-  const psValues = history.map((p) => p.ps1).filter((v): v is number => v !== null);
-  const psMin = Math.min(135, ...(psValues.length ? psValues.map((v) => v - 4) : [135]));
-  const psMax = Math.max(165, ...(psValues.length ? psValues.map((v) => v + 4) : [165]));
+  const isLegacyHydraulic = history.some((pt) => pt.ps1 !== undefined && !pt.values);
+  const effectivePrimary = isLegacyHydraulic ? 'PS1' : primaryChannel;
+  const effectiveSecondary = isLegacyHydraulic ? 'FS1' : secondaryChannel;
+  const refNominal = nominalRef ?? (effectivePrimary === 'PS1' ? 155 : 9.1);
+  const lowThresh = thresholdLow ?? (effectivePrimary === 'PS1' ? 146 : 7.5);
 
-  const fsValues = history.map((p) => p.fs1).filter((v) => Number.isFinite(v));
-  const fsMin = fsValues.length ? Math.min(...fsValues) - 2 : 14;
-  const fsMax = fsValues.length ? Math.max(...fsValues) + 2 : 21;
+  const primValues = history
+    .map((p) => getPointValue(p, effectivePrimary))
+    .filter((v): v is number => v !== null && Number.isFinite(v));
+  const primMin = primValues.length ? Math.min(lowThresh - 1, ...primValues) - 0.5 : 0;
+  const primMax = primValues.length ? Math.max(refNominal + 0.5, ...primValues) + 0.5 : 12;
+
+  const secValues = history
+    .map((p) => getPointValue(p, effectiveSecondary))
+    .filter((v): v is number => v !== null && Number.isFinite(v));
+  const secMin = secValues.length ? Math.min(...secValues) - 2 : 0;
+  const secMax = secValues.length ? Math.max(...secValues) + 2 : 100;
 
   const xPos = (idx: number): number => {
     if (history.length === 1) return padLeft + plotW / 2;
     return padLeft + (idx / (history.length - 1)) * plotW;
   };
 
-  const yPs1 = (val: number): number => {
-    const clamped = Math.max(psMin, Math.min(psMax, val));
-    return padTop + ((psMax - clamped) / Math.max(1, psMax - psMin)) * plotH;
+  const yPrim = (val: number): number => {
+    const clamped = Math.max(primMin, Math.min(primMax, val));
+    return padTop + ((primMax - clamped) / Math.max(0.5, primMax - primMin)) * plotH;
   };
 
-  const yFs1 = (val: number): number => {
-    const clamped = Math.max(fsMin, Math.min(fsMax, val));
-    return padTop + ((fsMax - clamped) / Math.max(1, fsMax - fsMin)) * plotH;
+  const ySec = (val: number): number => {
+    const clamped = Math.max(secMin, Math.min(secMax, val));
+    return padTop + ((secMax - clamped) / Math.max(0.5, secMax - secMin)) * plotH;
   };
 
-  // Build piecewise PS1 segments so null gaps stay visibly broken (never interpolated)
-  const psSegments: string[] = [];
+  const primSegments: string[] = [];
   let currentPath = '';
   history.forEach((pt, idx) => {
-    if (pt.ps1 === null) {
+    const v = getPointValue(pt, effectivePrimary);
+    if (v === null) {
       if (currentPath) {
-        psSegments.push(currentPath);
+        primSegments.push(currentPath);
         currentPath = '';
       }
     } else {
       const cmd = currentPath ? 'L' : 'M';
-      currentPath += `${cmd}${xPos(idx).toFixed(1)} ${yPs1(pt.ps1).toFixed(1)} `;
+      currentPath += `${cmd}${xPos(idx).toFixed(1)} ${yPrim(v).toFixed(1)} `;
     }
   });
-  if (currentPath) psSegments.push(currentPath);
+  if (currentPath) primSegments.push(currentPath);
 
-  const fsPath = history
-    .map((pt, idx) => `${idx === 0 ? 'M' : 'L'}${xPos(idx).toFixed(1)} ${yFs1(pt.fs1).toFixed(1)}`)
-    .join(' ');
+  const secSegments: string[] = [];
+  let secPath = '';
+  history.forEach((pt, idx) => {
+    const v = getPointValue(pt, effectiveSecondary);
+    if (v === null) {
+      if (secPath) {
+        secSegments.push(secPath);
+        secPath = '';
+      }
+    } else {
+      const cmd = secPath ? 'L' : 'M';
+      secPath += `${cmd}${xPos(idx).toFixed(1)} ${ySec(v).toFixed(1)} `;
+    }
+  });
+  if (secPath) secSegments.push(secPath);
 
   return (
     <div className="stream-preview">
       <svg
         viewBox={`0 0 ${width} ${height}`}
         preserveAspectRatio="none"
-        aria-label={`Historical cycle trend for ${assetId}`}
+        aria-label={`Historical telemetry trend for ${assetId}`}
       >
         <line
           x1={padLeft}
-          y1={yPs1(155)}
+          y1={yPrim(refNominal)}
           x2={width - padRight}
-          y2={yPs1(155)}
+          y2={yPrim(refNominal)}
           stroke="#dce5f2"
           strokeWidth="1"
           strokeDasharray="4 4"
         />
         <line
           x1={padLeft}
-          y1={yPs1(146)}
+          y1={yPrim(lowThresh)}
           x2={width - padRight}
-          y2={yPs1(146)}
+          y2={yPrim(lowThresh)}
           stroke="#f5c6c6"
           strokeWidth="1"
           strokeDasharray="3 3"
         />
-        <text x="4" y={yPs1(155) + 3} fontSize="8.5" fill={APP_COLORS.muted}>
-          155b
+        <text x="4" y={yPrim(refNominal) + 3} fontSize="8.5" fill={APP_COLORS.muted}>
+          {refNominal.toFixed(1)}b
         </text>
-        <text x="4" y={yPs1(146) + 3} fontSize="8.5" fill={APP_COLORS.red}>
-          146b
+        <text x="4" y={yPrim(lowThresh) + 3} fontSize="8.5" fill={APP_COLORS.red}>
+          {lowThresh.toFixed(1)}b
         </text>
 
-        <path d={fsPath} fill="none" stroke={APP_COLORS.green} strokeWidth="1.7" opacity="0.7" />
-        {psSegments.map((d, i) => (
-          <path key={i} d={d} fill="none" stroke={APP_COLORS.blue} strokeWidth="2.3" />
+        {secSegments.map((d, i) => (
+          <path key={`sec-${i}`} d={d} fill="none" stroke={APP_COLORS.green} strokeWidth="1.7" opacity="0.7" />
+        ))}
+        {primSegments.map((d, i) => (
+          <path key={`prim-${i}`} d={d} fill="none" stroke={APP_COLORS.blue} strokeWidth="2.3" />
         ))}
 
         {history.map((pt, idx) => {
           const cx = xPos(idx);
+          const v = getPointValue(pt, effectivePrimary);
+          const isUnloaded = pt.operating_context === 'UNLOADED';
+          const isGap = pt.operating_context === 'SENSOR_GAP' || v === null;
           return (
-            <g key={pt.cycle}>
-              {pt.ps1 !== null ? (
+            <g key={`${pt.cycle}-${idx}`}>
+              {!isGap && v !== null ? (
                 <circle
                   cx={cx}
-                  cy={yPs1(pt.ps1)}
+                  cy={yPrim(v)}
                   r="4"
-                  fill={pt.ps1 < 150 ? APP_COLORS.red : APP_COLORS.blue}
+                  fill={isUnloaded ? APP_COLORS.muted : v < lowThresh ? APP_COLORS.red : APP_COLORS.blue}
                   stroke={APP_COLORS.white}
                   strokeWidth="1.5"
                 />
@@ -136,7 +190,7 @@ export const TrendChartSvg: React.FC<TrendChartSvgProps> = ({ assetId, history }
                     fontWeight="700"
                     fill={APP_COLORS.amber}
                   >
-                    PS1 GAP
+                    GAP
                   </text>
                 </g>
               )}
@@ -144,10 +198,10 @@ export const TrendChartSvg: React.FC<TrendChartSvgProps> = ({ assetId, history }
                 x={cx}
                 y={height - 6}
                 textAnchor="middle"
-                fontSize="9"
+                fontSize="8.5"
                 fill={APP_COLORS.muted}
               >
-                Cy.{pt.cycle}
+                W.{pt.cycle}
               </text>
             </g>
           );

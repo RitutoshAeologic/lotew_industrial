@@ -33,14 +33,14 @@ export const YardAssetsPage: React.FC = () => {
   return (
     <>
       <PageHeader
-        eyebrow="DEMO RENTAL YARD"
+        eyebrow="METRO DO PORTO · FLEET ENGINEERING"
         title="My assets"
-        subtitle="Manage registered rental equipment and hydraulic components."
+        subtitle="Manage registered compressor units (APU-01..04) and pneumatic subsystem components."
         action={
           <button
             type="button"
             className="btn primary"
-            onClick={() => setAddAssetModalOpen(true, 'Demo Rental Yard')}
+            onClick={() => setAddAssetModalOpen(true, 'Metro do Porto — Fleet Engineering')}
           >
             ＋ Add asset
           </button>

@@ -61,7 +61,7 @@ interface OperatorState {
 }
 
 export const useOperatorStore = create<OperatorState>((set, get) => ({
-  liveSelectedAsset: 'EX-204',
+  liveSelectedAsset: 'APU-01',
   engineFailure: false,
   liveSet: buildLiveEvalSet(false),
   apiEvaluations: {},
@@ -112,7 +112,7 @@ export const useOperatorStore = create<OperatorState>((set, get) => ({
   },
   resetOperator: () =>
     set({
-      liveSelectedAsset: 'EX-204',
+      liveSelectedAsset: 'APU-01',
       engineFailure: false,
       liveSet: buildLiveEvalSet(false),
       apiEvaluations: {},

@@ -18,7 +18,23 @@ import type { OperatorRepository } from './operatorRepository';
 
 export const operatorRepositoryMock: OperatorRepository = {
   async getTelemetry(assetId: string): Promise<AssetTelemetryResponse> {
-    return DEMO_TELEMETRY_BY_ASSET[assetId] || DEMO_TELEMETRY_BY_ASSET['EX-204'];
+    return DEMO_TELEMETRY_BY_ASSET[assetId] || DEMO_TELEMETRY_BY_ASSET['APU-01'];
+  },
+
+  async getExpiryStatus(assetId: string): Promise<import('../../../core/models/workspace').ExpiryStatusResponse> {
+    return {
+      asset_id: assetId,
+      checked_at: new Date().toISOString(),
+      ttl_seconds: 900,
+      last_telemetry_at: new Date().toISOString(),
+      active_decision_id: `DR-${assetId}-APR18-INSP`,
+      active_verdict: 'ACT',
+      expires_at: new Date(Date.now() + 900_000).toISOString(),
+      remaining_seconds: 895,
+      is_expired: false,
+      superseded_by_decision_id: null,
+      sweeper_enabled: false,
+    };
   },
 
   async ingestCycle(): Promise<void> {
@@ -32,11 +48,13 @@ export const operatorRepositoryMock: OperatorRepository = {
     const hasInspection = req.observations.some((o) => o.independent_inspection_present);
     const liveEval = buildLiveEvalSet(hasInspection);
     const actKey =
-      req.proposed_action === 'INSPECT_PUMP'
+      req.proposed_action === 'INSPECT_COMPRESSOR' || req.proposed_action === 'INSPECT_PUMP'
         ? 'inspect'
-        : req.proposed_action === 'REPLACE_PUMP'
-          ? 'replace'
-          : 'continue';
+        : req.proposed_action === 'POST_REPAIR_RESTART'
+          ? 'restart'
+          : req.proposed_action === 'ISOLATE_OR_REPAIR' || req.proposed_action === 'REPLACE_PUMP'
+            ? 'isolate'
+            : 'continue';
     const snap = liveEval.evals[actKey];
     const verdict =
       snap.verdict === 'GET MORE EVIDENCE'
@@ -96,15 +114,15 @@ export const operatorRepositoryMock: OperatorRepository = {
     return {
       evaluation_id: `EVAL-${recordId}`,
       record_id: recordId,
-      tenant_id: 'TEN-DEMO-YARD-01',
-      asset_id: 'EX-204',
-      cutoff_cycle: 1811,
+      tenant_id: 'metro_porto',
+      asset_id: 'APU-01',
+      cutoff_cycle: 4,
       evaluated_at: new Date().toISOString(),
-      engine_version: 'mock-engine-2.0',
-      proposed_action: 'INSPECT_PUMP',
+      engine_version: 'mock-engine-2.1',
+      proposed_action: 'INSPECT_COMPRESSOR',
       evidence_available: [],
       missing_evidence: [],
-      required_standard: 'STD-INSPECT v0.1-demo',
+      required_standard: 'STD-COMP-INSP-v1 (Provisional)',
       verdict: 'ACT',
       rationale: 'Mock record outcome appended.',
       decision_owner: { operational_owner: 'Demo Contractor Ltd' },

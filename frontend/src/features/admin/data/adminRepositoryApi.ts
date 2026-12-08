@@ -1,6 +1,6 @@
 import { apiClient } from '../../../core/network/apiClient';
 import { API_ENDPOINTS } from '../../../core/network/apiEndpoints';
-import type { ActionStandardRule, ProposedActionType } from '../../../core/models/authority';
+import type { ActionStandardRule } from '../../../core/models/authority';
 import type {
   AdminOverviewResponse,
   AssetCreateRequest,
@@ -32,6 +32,12 @@ export const adminRepositoryApi: AdminRepository = {
     const res = await apiClient.get<DatasetsResponse>(API_ENDPOINTS.datasets);
     return res.data;
   },
+  async activateProfile(profileId: string): Promise<{ status: string; active_profile_id: string }> {
+    const res = await apiClient.post<{ status: string; active_profile_id: string }>(
+      API_ENDPOINTS.datasetActivate(profileId)
+    );
+    return res.data;
+  },
   async getAssets(tenantName?: string): Promise<AssetItem[]> {
     const res = await apiClient.get<AssetItem[]>(API_ENDPOINTS.assets, {
       params: tenantName ? { tenant_name: tenantName } : undefined,
@@ -53,12 +59,14 @@ export const adminRepositoryApi: AdminRepository = {
   },
   async getStandards(): Promise<{
     status: string;
-    standards: Record<ProposedActionType, ActionStandardRule>;
+    active_profile_id?: string;
+    standards: Record<string, ActionStandardRule>;
     custom_standards?: CustomActionStandard[];
   }> {
     const res = await apiClient.get<{
       status: string;
-      standards: Record<ProposedActionType, ActionStandardRule>;
+      active_profile_id?: string;
+      standards: Record<string, ActionStandardRule>;
       custom_standards?: CustomActionStandard[];
     }>(API_ENDPOINTS.authorityStandards);
     return res.data;

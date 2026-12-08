@@ -22,8 +22,8 @@ export const ActionStandardsPage: React.FC = () => {
   const [isModalOpen, setModalOpen] = useState(false);
   const [proposedAction, setProposedAction] = useState('');
   const [standardId, setStandardId] = useState('');
-  const [channelsText, setChannelsText] = useState('PS1, FS1');
-  const [freshCycles, setFreshCycles] = useState('10');
+  const [channelsText, setChannelsText] = useState('TP2, TP3, Oil_temperature, Motor_current, LPS, Oil_level');
+  const [freshCycles, setFreshCycles] = useState('90');
   const [requiresInsp, setRequiresInsp] = useState(false);
   const [requiresBaseline, setRequiresBaseline] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -46,7 +46,12 @@ export const ActionStandardsPage: React.FC = () => {
   }, [load]);
 
   const rows = ILLUSTRATIVE_STANDARD_ROWS.map((row, idx) => {
-    const keys: ProposedActionType[] = ['INSPECT_PUMP', 'REPLACE_PUMP', 'CONTINUE_OPERATION'];
+    const keys: ProposedActionType[] = [
+      'INSPECT_COMPRESSOR',
+      'CONTINUE_OPERATION',
+      'POST_REPAIR_RESTART',
+      'ISOLATE_OR_REPAIR',
+    ];
     const rule = backendStandards?.[keys[idx]];
     if (!rule) return row;
     return [
@@ -54,7 +59,7 @@ export const ActionStandardsPage: React.FC = () => {
       `${rule.standard_id} v${rule.version}`,
       row[2],
       row[3],
-      `Channels [${rule.required_channels.join(', ')}] max ${rule.freshness_max_cycles} cycles`,
+      `Channels [${rule.required_channels.join(', ')}] · TTL ${rule.freshness_ttl_seconds}s`,
       rule.requires_independent_inspection ? 'Mandatory distinct provenance_group' : 'Not required',
       row[6],
       row[7],
@@ -76,9 +81,9 @@ export const ActionStandardsPage: React.FC = () => {
 
   const openModal = () => {
     setProposedAction('');
-    setStandardId(`STD-CUSTOM-${customStandards.length + 1}`);
-    setChannelsText('PS1, FS1, TS1');
-    setFreshCycles('10');
+    setStandardId(`STD-COMP-CUSTOM-${customStandards.length + 1}`);
+    setChannelsText('TP2, TP3, Oil_temperature, Motor_current');
+    setFreshCycles('90');
     setRequiresInsp(false);
     setRequiresBaseline(false);
     setFormError(null);
@@ -141,7 +146,7 @@ export const ActionStandardsPage: React.FC = () => {
 
       <SectionCard
         title="Versioned action standards"
-        extra={<StatusTag label="FROZEN PILOT + CONFIGURED" tone="amber" />}
+        extra={<StatusTag label="PROVISIONAL ILLUSTRATIVE + CONFIGURED" tone="amber" />}
       >
         <DataTable
           wrap
@@ -160,9 +165,10 @@ export const ActionStandardsPage: React.FC = () => {
       </SectionCard>
 
       <Callout variant="warn">
-        <b>Source of every rule:</b> Core pilot standards (`STD-INSP-v1`, `STD-REPL-v1`,
-        `STD-CONT-v1`) test ACT, WAIT and GET MORE EVIDENCE semantics. Production thresholds must
-        be agreed with the client and frozen before retrospective replay.
+        <b>Source of every rule:</b> MetroPT-3 compressor standards (
+        <code>STD-COMP-INSP-v1</code>, <code>STD-COMP-CONT-v1</code>,{' '}
+        <code>STD-COMP-RESTART-v1</code>, <code>STD-COMP-REPAIR-v1</code>) are currently marked{' '}
+        <b>PROVISIONAL ILLUSTRATIVE</b> until client confirmation freezes final thresholds.
       </Callout>
 
       <div style={{ marginTop: '10px' }}>

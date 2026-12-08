@@ -20,9 +20,9 @@ describe('Replay Isolation & Chain Tamper Detection', () => {
     });
     useOperatorStore.getState().prependOperatorDecision({
       time: 'Today 12:00',
-      asset: 'EX-204',
-      observed: 'PS1 145.0 bar',
-      verdict: 'Inspection: ACT',
+      asset: 'APU-01',
+      observed: 'TP2 7.38 bar',
+      verdict: 'Inspect Compressor: ACT',
       decision: 'Service request raised',
       owner: 'OP-DEMO-1',
       exec: 'Not confirmed',

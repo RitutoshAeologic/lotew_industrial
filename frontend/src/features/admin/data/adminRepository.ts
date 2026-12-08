@@ -1,5 +1,5 @@
 import { USE_MOCK_API } from '../../../core/constants/appConstants';
-import type { ActionStandardRule, ProposedActionType } from '../../../core/models/authority';
+import type { ActionStandardRule } from '../../../core/models/authority';
 import type {
   AdminOverviewResponse,
   AssetCreateRequest,
@@ -20,11 +20,13 @@ export interface AdminRepository {
   getTenants(): Promise<TenantItem[]>;
   createTenant(req: TenantCreateRequest): Promise<TenantItem>;
   getDatasets(): Promise<DatasetsResponse>;
+  activateProfile?(profileId: string): Promise<{ status: string; active_profile_id: string }>;
   getAssets(tenantName?: string): Promise<AssetItem[]>;
   createAsset(req: AssetCreateRequest, zipFile?: File | null): Promise<AssetItem>;
   getStandards(): Promise<{
     status: string;
-    standards: Record<ProposedActionType, ActionStandardRule>;
+    active_profile_id?: string;
+    standards: Record<string, ActionStandardRule>;
     custom_standards?: CustomActionStandard[];
   }>;
   createStandard(req: CustomActionStandard): Promise<CustomActionStandard>;

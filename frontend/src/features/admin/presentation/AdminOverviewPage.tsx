@@ -121,7 +121,7 @@ export const AdminOverviewPage: React.FC = () => {
                 ],
                 [
                   'Sensor readings and waveform',
-                  <StatusTag key="2" label="UCI hydraulic & ingested streams" tone="blue" />,
+                  <StatusTag key="2" label={overview?.active_dataset || 'MetroPT-3 APU telemetry'} tone="blue" />,
                 ],
                 [
                   'Verdicts (ACT / WAIT / GET MORE EVIDENCE)',
