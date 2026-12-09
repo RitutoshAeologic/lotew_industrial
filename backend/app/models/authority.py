@@ -57,7 +57,7 @@ class BaselineRecord(BaseModel):
     independently_verified: bool = False
     signoff_actor: Optional[str] = None
     signoff_at: Optional[datetime] = None
-    maturation_stage: str = "STAGE_2_VERIFIED"
+    maturation_stage: str = "NOT_STARTED"
     recorded_at: datetime = Field(default_factory=utc_now)
 
 
@@ -109,7 +109,7 @@ class ActionStandardRule(BaseModel):
 
 class ActionEvaluationRequest(BaseModel):
     tenant_id: str = "metro_porto"
-    asset_id: str = "APU-01"
+    asset_id: str = "APU-TRN-01"
     profile_id: Optional[str] = None
     proposed_action: ProposedActionType
     cutoff_time: Optional[datetime] = None

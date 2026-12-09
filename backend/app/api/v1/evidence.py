@@ -193,7 +193,7 @@ async def upload_rig_zip(
 @router.get("/timeline", response_model=List[EvidenceItem], summary="Get Interleaved Machine Timeline")
 async def get_timeline(
     tenant_id: str = Query(default="metro_porto", description="Tenant ID"),
-    asset_id: str = Query(default="APU-01", description="Asset ID"),
+    asset_id: str = Query(default="APU-TRN-01", description="Asset ID"),
     evidence_service: EvidenceService = Depends(get_evidence_service),
 ):
     """
@@ -209,7 +209,7 @@ async def get_timeline(
 @router.delete("/clear-telemetry", summary="Clear All Ingested Telemetry Data")
 async def clear_telemetry(
     tenant_id: str = Query(default="metro_porto", description="Tenant ID"),
-    asset_id: str = Query(default="APU-01", description="Asset ID"),
+    asset_id: str = Query(default="APU-TRN-01", description="Asset ID"),
     evidence_service: EvidenceService = Depends(get_evidence_service),
 ):
     """

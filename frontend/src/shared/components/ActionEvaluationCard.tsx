@@ -72,9 +72,16 @@ export const ActionEvaluationCard: React.FC<ActionEvaluationCardProps> = ({
         const change = apiRec ? apiRec.what_would_change_this : snap?.change ?? '';
         const recordId = apiRec ? apiRec.record_id : `${idPrefix}-${cycle}-${meta.code}`;
         const evalCycle = apiRec ? apiRec.cutoff_cycle : cycle;
-        const validUntilTxt = snap?.validUntil
-          ? `evidence fresh until cycle ${snap.validUntil}`
-          : 'no validity window';
+        const isAutoExpired = Boolean(
+          apiRec?.superseded_by_expiry || apiRec?.supersedes_decision_id
+        );
+        const validUntilTxt = isAutoExpired
+          ? `TTL EXPIRED AUTOMATICALLY${apiRec?.supersedes_decision_id ? ` (supersedes ${apiRec.supersedes_decision_id})` : ''}`
+          : apiRec?.expires_at
+            ? `expires at ${apiRec.expires_at} (900s provisional TTL)`
+            : snap?.validUntil
+              ? `evidence fresh until window ${snap.validUntil}`
+              : 'no active ACT TTL window';
 
         const showWaitSafetyBanner = actKey === 'continue' && rawVerdict === 'WAIT';
 
@@ -88,6 +95,12 @@ export const ActionEvaluationCard: React.FC<ActionEvaluationCardProps> = ({
             {showWaitSafetyBanner ? (
               <Callout variant="warn" className="small">
                 <b>WAIT — Does NOT authorize continued operation.</b>
+              </Callout>
+            ) : null}
+
+            {isAutoExpired ? (
+              <Callout variant="danger" className="small">
+                <b>TTL EXPIRED AUTOMATICALLY (15m limit exceeded)</b> — superseded prior ACT in append-only log.
               </Callout>
             ) : null}
 

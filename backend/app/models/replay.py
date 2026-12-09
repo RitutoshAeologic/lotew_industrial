@@ -30,7 +30,7 @@ class TrajectoryEvent(BaseModel):
 
 class ReplayEvaluationRequest(BaseModel):
     tenant_id: str = "metro_porto"
-    asset_id: str = "APU-01"
+    asset_id: str = "APU-TRN-01"
     cutoff_cycle: int = 4
     scenario_id: str = "SCENARIO_A"  # SCENARIO_A (Apr 18) | SCENARIO_A2 (Apr 18 Mitigated) | SCENARIO_B (May 29) | SCENARIO_C (Jun 5-8 Post-Repair)
     user_role: str = "INSURER_REVIEWER"
@@ -50,7 +50,7 @@ class ActionVerdictSummary(BaseModel):
 class DecisionRecordResponse(BaseModel):
     decision_id: str
     case_id: str = "CLM-APU01-2020-04"
-    asset_id: str = "APU-01"
+    asset_id: str = "APU-TRN-01"
     tenant_id: str = "metro_porto"
     profile_id: str = "metropt3_air_compressor"
     operating_context: Optional[str] = None
@@ -107,7 +107,7 @@ class ClaimDeterminationResponse(BaseModel):
 
 
 class AlertActionRequest(BaseModel):
-    asset_id: str = "APU-01"
+    asset_id: str = "APU-TRN-01"
     cycle_id: int = 4
     action: str  # 'DISMISS_ALERT' or 'RAISE_SERVICE_REQUEST'
     operator_notes: Optional[str] = None
@@ -125,7 +125,7 @@ class AlertActionResponse(BaseModel):
 
 class PostRepairSignoffRequest(BaseModel):
     """Stage 2 independent sign-off for post-repair Baseline v2 promotion."""
-    asset_id: str = "APU-01"
+    asset_id: str = "APU-TRN-01"
     baseline_id: str = "BL-APU01-v2"
     verifier_id: str = "chief.engineer@metro-porto.example.test"
     verifier_provenance_group: str = "INDEPENDENT_QA_SIGN_OFF"

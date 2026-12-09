@@ -15,7 +15,7 @@ export const HandoverBaselinePage: React.FC = () => {
   const registryVersion = useUiStore((s) => s.registryVersion);
 
   const [assets, setAssets] = useState<AssetItem[]>([]);
-  const [selectedAsset, setSelectedAsset] = useState('APU-01');
+  const [selectedAsset, setSelectedAsset] = useState('APU-TRN-01');
   const [baseline, setBaseline] = useState<AssetBaselineResponse | null>(null);
   const [baselineV2, setBaselineV2] = useState<AssetBaselineResponse | null>(null);
   const [signingOff, setSigningOff] = useState(false);

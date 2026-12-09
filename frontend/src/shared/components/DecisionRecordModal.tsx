@@ -105,7 +105,7 @@ export const DecisionRecordModal: React.FC = () => {
           ))}
 
           <div className="plabel" style={{ marginTop: '14px' }}>
-            METADATA
+            METADATA &amp; 4-TIMESTAMP PROVENANCE
           </div>
           <div className="kv">
             <span>Engine / configuration</span>
@@ -114,11 +114,23 @@ export const DecisionRecordModal: React.FC = () => {
             </span>
           </div>
           <div className="kv">
-            <span>Evaluation time</span>
+            <span>Operating context</span>
+            <span>LOADED / Context-Aware Classification</span>
+          </div>
+          <div className="kv">
+            <span>1. Occurred (event_time)</span>
             <span>{entry.metadata.evaluation_time}</span>
           </div>
           <div className="kv">
-            <span>Evidence fresh until</span>
+            <span>2. Documented (documented_time)</span>
+            <span>Not supplied for live telemetry</span>
+          </div>
+          <div className="kv">
+            <span>3. Ingested (ingestion_time)</span>
+            <span>Recorded at API gateway receipt</span>
+          </div>
+          <div className="kv">
+            <span>4. Available to decision-maker</span>
             <span>{entry.metadata.valid_until}</span>
           </div>
           <div className="kv">

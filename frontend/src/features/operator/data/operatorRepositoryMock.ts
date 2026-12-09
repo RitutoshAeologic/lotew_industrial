@@ -18,7 +18,7 @@ import type { OperatorRepository } from './operatorRepository';
 
 export const operatorRepositoryMock: OperatorRepository = {
   async getTelemetry(assetId: string): Promise<AssetTelemetryResponse> {
-    return DEMO_TELEMETRY_BY_ASSET[assetId] || DEMO_TELEMETRY_BY_ASSET['APU-01'];
+    return DEMO_TELEMETRY_BY_ASSET[assetId] || DEMO_TELEMETRY_BY_ASSET['APU-TRN-01'];
   },
 
   async getExpiryStatus(assetId: string): Promise<import('../../../core/models/workspace').ExpiryStatusResponse> {
@@ -115,7 +115,7 @@ export const operatorRepositoryMock: OperatorRepository = {
       evaluation_id: `EVAL-${recordId}`,
       record_id: recordId,
       tenant_id: 'metro_porto',
-      asset_id: 'APU-01',
+      asset_id: 'APU-TRN-01',
       cutoff_cycle: 4,
       evaluated_at: new Date().toISOString(),
       engine_version: 'mock-engine-2.1',

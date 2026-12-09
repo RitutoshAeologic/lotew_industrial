@@ -212,25 +212,37 @@ class SupabaseWorkspaceClient:
         asset_type: str,
         components: List[str],
         status: str = "Active",
+        profile_id: str = "metropt3_air_compressor",
+        operating_context: str = "LOADED",
     ) -> bool:
         if not self._client:
             return False
         try:
             tenant_id = self.ensure_tenant(tenant_name)
-            self._table("industrial", "assets").upsert({
+            payload = {
                 "asset_id": asset_id,
                 "tenant_id": tenant_id,
                 "asset_name": f"{asset_id} ({asset_type})",
                 "asset_type": asset_type.upper().replace(" ", "_")[:64],
                 "status": status.upper().replace(" ", "_")[:32],
+                "profile_id": profile_id,
+                "operating_context": operating_context,
                 "metadata": {
                     "tenant_display": tenant_name,
                     "display_type": asset_type,
                     "display_status": status,
+                    "profile_id": profile_id,
+                    "operating_context": operating_context,
                     "components": components,
                     "last": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
                 },
-            }).execute()
+            }
+            try:
+                self._table("industrial", "assets").upsert(payload).execute()
+            except Exception:
+                payload.pop("profile_id", None)
+                payload.pop("operating_context", None)
+                self._table("industrial", "assets").upsert(payload).execute()
             for comp in components:
                 comp_id = _slug_id("comp", comp)[:64]
                 self._table("industrial", "components").upsert({
@@ -344,42 +356,63 @@ class SupabaseWorkspaceClient:
 
     # ── Live Telemetry Query from industrial.evidence_streams ─────────────────
 
-    def fetch_real_telemetry(self, asset_id: str) -> Optional[Dict[str, Any]]:
+    def fetch_real_telemetry(self, asset_id: str, episode: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """Reads real TELEMETRY_CYCLE rows from Supabase industrial.evidence_streams dynamically for any dataset profile."""
         if not self._client:
             return None
         try:
-            rows = (
+            q = (
                 self._table("industrial", "evidence_streams")
-                .select("cycle_id,event_time,canonical_data")
+                .select("cycle_id,event_time,profile_id,operating_context,canonical_data")
                 .eq("evidence_type", "TELEMETRY_CYCLE")
                 .eq("asset_id", asset_id)
-                .order("cycle_id", desc=True)
-                .limit(12)
-                .execute()
-                .data
-            ) or []
+            )
+            rows = q.order("cycle_id", desc=True).limit(24).execute().data or []
+            if episode:
+                ep_rows = [
+                    r for r in rows
+                    if ((r.get("canonical_data") or {}).get("source") or {}).get("episode_id") == episode
+                    or ((r.get("canonical_data") or {}).get("metadata") or {}).get("episode_id") == episode
+                ]
+                if ep_rows:
+                    rows = ep_rows[:12]
+                else:
+                    return None
+            else:
+                rows = rows[:12]
             rows = list(reversed(rows))
             if not rows:
                 return None
+
+            from .dataset_profile_service import get_dataset_profile_service
+            from .operating_context import classify_operating_context
 
             series: List[Dict[str, Any]] = []
             latest_channels: Dict[str, Any] = {}
             latest_cycle = 1
             latest_context = "LOADED"
+            latest_timestamp = None
+            wait_flags: List[str] = []
+            resolved_episode = episode or "APR_18"
             profile_id = "metropt3_air_compressor"
 
             for row in rows:
                 cy = int(row.get("cycle_id") or 0)
                 cdata = row.get("canonical_data") or {}
-                profile_id = cdata.get("profile_id") or profile_id
+                profile_id = row.get("profile_id") or cdata.get("profile_id") or profile_id
+                resolved_episode = (
+                    (cdata.get("source") or {}).get("episode_id")
+                    or (cdata.get("metadata") or {}).get("episode_id")
+                    or resolved_episode
+                )
                 meas = cdata.get("measurements") or {}
                 comps = meas.get("components") or {}
                 ctx_info = meas.get("operating_context") or {}
                 if isinstance(ctx_info, dict) and ctx_info.get("operating_context"):
                     latest_context = ctx_info["operating_context"]
-                elif cdata.get("operating_context"):
-                    latest_context = cdata["operating_context"]
+                    wait_flags = list(ctx_info.get("wait_restrictions") or [])
+                elif row.get("operating_context") or cdata.get("operating_context"):
+                    latest_context = row.get("operating_context") or cdata["operating_context"]
 
                 flat_vals: Dict[str, Optional[float]] = {}
                 for _comp_name, sensors in comps.items():
@@ -393,27 +426,40 @@ class SupabaseWorkspaceClient:
                                 "value": flat_vals[ch_name],
                                 "unit": stats.get("unit", ""),
                             }
+                if not wait_flags and flat_vals:
+                    wait_flags = classify_operating_context(flat_vals, profile_id=profile_id).wait_restrictions
+                latest_timestamp = row.get("event_time")
                 series.append({
                     "cycle": cy,
-                    "timestamp": row.get("event_time"),
+                    "timestamp": latest_timestamp,
                     "operating_context": latest_context,
                     "values": flat_vals,
                 })
                 latest_cycle = cy
 
-            out_channels = [
-                {"channel": ch, "value": info["value"], "unit": info["unit"], "delta_pct": 0.0}
-                for ch, info in latest_channels.items()
-                if info["value"] is not None
-            ]
+            prof = get_dataset_profile_service().get_profile(profile_id) or get_dataset_profile_service().get_active_profile()
+            nominal_map = {"TP2": 9.12, "TP3": 9.05, "Oil_temperature": 56.2, "Motor_current": 6.02, "DV_pressure": -0.02, "PS1": 155.0, "FS1": 19.2}
+            out_channels = []
+            for ch, info in latest_channels.items():
+                val = info["value"]
+                if val is None:
+                    continue
+                nom = nominal_map.get(ch)
+                delta = round(((val - nom) / abs(nom)) * 100.0, 1) if nom else 0.0
+                out_channels.append({"channel": ch, "value": val, "unit": info["unit"], "delta_pct": delta})
+
             return {
                 "asset_id": asset_id,
-                "profile_id": profile_id,
+                "profile_id": prof.profile_id,
+                "episode_id": resolved_episode,
                 "operating_context": latest_context,
+                "wait_restrictions": wait_flags,
                 "cycle": latest_cycle,
+                "timestamp": latest_timestamp,
                 "provenance_group": "APU_PLC_GATEWAY",
                 "source_count": 1,
                 "source_backed_by": f"supabase:industrial.evidence_streams ({asset_id})",
+                "chart_channels": prof.chart_primary_channels,
                 "channels": out_channels,
                 "history_series": series,
             }

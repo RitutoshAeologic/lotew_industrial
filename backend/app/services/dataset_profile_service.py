@@ -209,9 +209,64 @@ def build_default_profiles() -> Dict[str, DatasetProfile]:
         ],
     )
 
+    scania = DatasetProfile(
+        profile_id="scania_fleet",
+        display_name="SCANIA Component X Fleet (Deferred)",
+        asset_class="COMMERCIAL_TRUCK",
+        adapter_key="csv",
+        is_active=False,
+        status="DEFERRED",
+        provisional_status="DEFERRED",
+        provisional_notes="Deferred heavy truck fleet profile registered for plug-and-play dataset switching.",
+        operating_modes=["HIGHWAY_CRUISE", "IDLE", "WORKSHOP_HOLD"],
+        chart_primary_channels=["Spec_Air_Pressure", "Engine_Temp_Hist"],
+        window_config=WindowConfig(
+            sampling_interval_seconds=60,
+            window_duration_seconds=3600,
+            replay_point_resolution_seconds=60,
+            gap_threshold_seconds=300,
+            stale_ttl_seconds=3600,
+        ),
+        default_thresholds={"default_ttl_seconds": 3600},
+        action_standard_ids=[],
+        channels=[
+            ChannelSpec(channel="Spec_Air_Pressure", label="Air System Supply Histogram", unit="bar", component="component_x", role="primary"),
+            ChannelSpec(channel="Engine_Temp_Hist", label="Engine Thermal Histogram", unit="degC", component="engine", role="secondary"),
+        ],
+    )
+
+    petrobras = DatasetProfile(
+        profile_id="petrobras_3w",
+        display_name="Petrobras 3W Offshore Wells (Deferred)",
+        asset_class="OFFSHORE_WELL",
+        adapter_key="csv",
+        is_active=False,
+        status="DEFERRED",
+        provisional_status="DEFERRED",
+        provisional_notes="Deferred offshore well transient profile registered for plug-and-play dataset switching.",
+        operating_modes=["STEADY_FLOW", "SHUT_IN", "TRANSIENT_EVENT"],
+        chart_primary_channels=["P_PDG", "P_TPT", "T_TPT"],
+        window_config=WindowConfig(
+            sampling_interval_seconds=1,
+            window_duration_seconds=300,
+            replay_point_resolution_seconds=10,
+            gap_threshold_seconds=60,
+            stale_ttl_seconds=900,
+        ),
+        default_thresholds={"default_ttl_seconds": 900},
+        action_standard_ids=[],
+        channels=[
+            ChannelSpec(channel="P_PDG", label="Downhole Gauge Pressure", unit="bar", component="wellhead", role="primary"),
+            ChannelSpec(channel="P_TPT", label="Temperature/Pressure Transducer", unit="bar", component="choke", role="primary"),
+            ChannelSpec(channel="T_TPT", label="Subsea Wellhead Temperature", unit="degC", component="wellhead", role="secondary"),
+        ],
+    )
+
     return {
         metro.profile_id: metro,
         hydraulic.profile_id: hydraulic,
+        scania.profile_id: scania,
+        petrobras.profile_id: petrobras,
     }
 
 
@@ -269,14 +324,21 @@ class DatasetProfileService:
         lowered = (asset_id or "").lower()
         if lowered in {"hydraulic_rig_01", "ex-204", "bob-018", "ex-117", "ld-032"}:
             return self._profiles["uci_hydraulic_test_bench"]
+        if lowered.startswith(("scania", "trk-")):
+            return self._profiles["scania_fleet"]
+        if lowered.startswith(("well", "petrobras")):
+            return self._profiles["petrobras_3w"]
+        if lowered.startswith("apu"):
+            return self._profiles["metropt3_air_compressor"]
         return self.get_active_profile()
 
     def activate_profile(self, profile_id: str) -> DatasetProfile:
         if profile_id not in self._profiles:
             raise ValueError(f"Unknown dataset profile: {profile_id}")
+        deferred_ids = {"uci_hydraulic_test_bench", "scania_fleet", "petrobras_3w"}
         for pid, prof in self._profiles.items():
             prof.is_active = (pid == profile_id)
-            prof.status = "ACTIVE" if prof.is_active else ("DEFERRED" if pid == "uci_hydraulic_test_bench" else "STANDBY")
+            prof.status = "ACTIVE" if prof.is_active else ("DEFERRED" if pid in deferred_ids else "STANDBY")
         if self._supabase:
             try:
                 for pid, prof in self._profiles.items():

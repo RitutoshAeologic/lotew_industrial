@@ -163,7 +163,7 @@ class DatabaseService:
 
         # Save to Supabase if configured
         if self._supabase_client:
-            row_data = {
+            base_row = {
                 "id": item.id,
                 "tenant_id": item.tenant_id,
                 "asset_id": item.asset_id,
@@ -182,9 +182,18 @@ class DatabaseService:
                 "extracted_text": item.extracted_text,
                 "canonical_data": item.canonical_data,
             }
+            extended_row = {
+                **base_row,
+                "profile_id": item.profile_id,
+                "operating_context": item.operating_context,
+                "documented_time": item.documented_time.isoformat() if item.documented_time else None,
+                "causal_replay_time": item.causal_replay_time.isoformat() if item.causal_replay_time else None,
+                "availability_basis": item.availability_basis,
+            }
 
             # Safe JSON-serializable sanitization for Supabase postgrest
-            clean_row_data = json.loads(json.dumps(row_data, default=str))
+            clean_extended = json.loads(json.dumps(extended_row, default=str))
+            clean_base = json.loads(json.dumps(base_row, default=str))
 
             persisted = False
             last_err = None
@@ -193,14 +202,18 @@ class DatabaseService:
                 lambda: self._supabase_client.table("evidence_streams"),
             ]:
                 try:
-                    # Previous direct upsert:
-                    # tbl().upsert(row_data).execute()
-                    tbl().upsert(clean_row_data).execute()
+                    tbl().upsert(clean_extended).execute()
                     persisted = True
                     logger.info(f"Persisted evidence {item.id} to Supabase evidence_streams.")
                     break
                 except Exception as e:
-                    last_err = e
+                    try:
+                        tbl().upsert(clean_base).execute()
+                        persisted = True
+                        logger.info(f"Persisted base evidence {item.id} to Supabase evidence_streams.")
+                        break
+                    except Exception:
+                        last_err = e
 
             if not persisted and last_err:
                 logger.warning(f"Could not persist to Supabase: {last_err}. Saved in local memory.")
@@ -215,9 +228,10 @@ class DatabaseService:
             self._memory_store[item.id] = item
 
         if self._supabase_client and items:
-            rows_data = []
+            rows_extended = []
+            rows_base = []
             for item in items:
-                row = {
+                base_row = {
                     "id": item.id,
                     "tenant_id": item.tenant_id,
                     "asset_id": item.asset_id,
@@ -236,11 +250,21 @@ class DatabaseService:
                     "extracted_text": item.extracted_text,
                     "canonical_data": item.canonical_data,
                 }
-                rows_data.append(json.loads(json.dumps(row, default=str)))
+                ext_row = {
+                    **base_row,
+                    "profile_id": item.profile_id,
+                    "operating_context": item.operating_context,
+                    "documented_time": item.documented_time.isoformat() if item.documented_time else None,
+                    "causal_replay_time": item.causal_replay_time.isoformat() if item.causal_replay_time else None,
+                    "availability_basis": item.availability_basis,
+                }
+                rows_base.append(json.loads(json.dumps(base_row, default=str)))
+                rows_extended.append(json.loads(json.dumps(ext_row, default=str)))
 
             chunk_size = 50
-            for i in range(0, len(rows_data), chunk_size):
-                chunk = rows_data[i : i + chunk_size]
+            for i in range(0, len(rows_extended), chunk_size):
+                chunk_ext = rows_extended[i : i + chunk_size]
+                chunk_base = rows_base[i : i + chunk_size]
                 chunk_persisted = False
                 chunk_err = None
                 for tbl in [
@@ -248,12 +272,18 @@ class DatabaseService:
                     lambda: self._supabase_client.table("evidence_streams"),
                 ]:
                     try:
-                        tbl().upsert(chunk).execute()
+                        tbl().upsert(chunk_ext).execute()
                         chunk_persisted = True
-                        logger.info(f"Persisted batch of {len(chunk)} evidence rows to Supabase.")
+                        logger.info(f"Persisted batch of {len(chunk_ext)} evidence rows to Supabase.")
                         break
                     except Exception as e:
-                        chunk_err = e
+                        try:
+                            tbl().upsert(chunk_base).execute()
+                            chunk_persisted = True
+                            logger.info(f"Persisted base batch of {len(chunk_base)} evidence rows to Supabase.")
+                            break
+                        except Exception:
+                            chunk_err = e
 
                 if not chunk_persisted and chunk_err:
                     logger.warning(f"Could not persist batch to Supabase: {chunk_err}. Saved in local memory.")
@@ -434,23 +464,42 @@ class DatabaseService:
                     canonical_ordered[k] = v
             canonical_raw = canonical_ordered
 
+        documented_time = None
+        if row.get("documented_time"):
+            try:
+                documented_time = datetime.fromisoformat(str(row["documented_time"]).replace("Z", "+00:00"))
+            except Exception:
+                pass
+
+        causal_replay_time = None
+        if row.get("causal_replay_time"):
+            try:
+                causal_replay_time = datetime.fromisoformat(str(row["causal_replay_time"]).replace("Z", "+00:00"))
+            except Exception:
+                pass
+
         raw_ingest_lat = row.get("ingestion_latency_ms")
         if raw_ingest_lat is not None and (raw_ingest_lat >= 86400000.0 or raw_ingest_lat == 0.0):
             raw_ingest_lat = None
 
         return EvidenceItem(
             id=str(row["id"]),
-            tenant_id=str(row.get("tenant_id", "hydraulic_lab")),
-            asset_id=str(row.get("asset_id", "hydraulic_rig_01")),
+            tenant_id=str(row.get("tenant_id", "metro_porto")),
+            asset_id=str(row.get("asset_id", "APU-TRN-01")),
+            profile_id=row.get("profile_id") or canonical_raw.get("profile_id"),
+            operating_context=row.get("operating_context") or canonical_raw.get("operating_context"),
             component_id=row.get("component_id"),
             evidence_type=str(row.get("evidence_type", "TELEMETRY_CYCLE")),
             cycle_id=row.get("cycle_id"),
             raw_file_name=str(row.get("raw_file_name", "")),
             raw_storage_path=str(row.get("raw_storage_path", "")),
             raw_file_sha256=str(row.get("raw_file_sha256", "")),
+            documented_time=documented_time,
             event_time=event_time,
             ingestion_time=ingestion_time,
             available_time=available_time,
+            causal_replay_time=causal_replay_time,
+            availability_basis=row.get("availability_basis") or (canonical_raw.get("metadata") or {}).get("availability_basis"),
             ingestion_latency_ms=raw_ingest_lat,
             processing_latency_ms=row.get("processing_latency_ms"),
             quality_flag=str(row.get("quality_flag", "NOMINAL")),

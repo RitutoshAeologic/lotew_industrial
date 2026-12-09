@@ -303,7 +303,7 @@ def test_a10_tenant_isolation_and_engine_error_safety(client: TestClient):
     # Verify MetroPT-3 live API endpoints
     replay_resp = client.post("/api/v1/industrial/replay/evaluate", json={
         "tenant_id": "metro_porto",
-        "asset_id": "APU-01",
+        "asset_id": "APU-TRN-01",
         "cutoff_cycle": 4,
         "scenario_id": "SCENARIO_A",
     })
@@ -378,11 +378,12 @@ def test_workspace_crud_and_scenarios_b_c(client: TestClient):
     ds = client.get("/api/v1/industrial/datasets").json()
     assert ds["active_profile_id"] == "metropt3_air_compressor"
     assert "MetroPT-3" in ds["pilot_enabled"]
-    assert client.get("/api/v1/industrial/assets/APU-01/baseline").json()["asset_id"] == "APU-01"
-    assert client.get("/api/v1/industrial/assets/APU-01/telemetry").json()["source_count"] == 1
+    assert len(ds["datasets"]) == 4
+    assert client.get("/api/v1/industrial/assets/APU-TRN-01/baseline").json()["asset_id"] == "APU-TRN-01"
+    assert client.get("/api/v1/industrial/assets/APU-TRN-01/telemetry").json()["source_count"] == 1
     assert len(client.get("/api/v1/industrial/users").json()) >= 4
     assert len(client.get("/api/v1/industrial/claims").json()) >= 3
-    assert client.get("/api/v1/industrial/operations/expiry-status?asset_id=APU-01").status_code == 200
+    assert client.get("/api/v1/industrial/operations/expiry-status?asset_id=APU-TRN-01").status_code == 200
 
     # Scenario B (May 29): >900s silence gap at cutoff window 4 expires -> GET_MORE_EVIDENCE
     sb = client.post("/api/v1/industrial/replay/evaluate", json={"scenario_id": "SCENARIO_B", "cutoff_cycle": 4})

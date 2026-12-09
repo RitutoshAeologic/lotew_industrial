@@ -29,7 +29,7 @@ def test_metropt_real_csv_extraction_and_polarities():
     canonical, pq_bytes, sha, meta = adapter.extract_canonical(
         cycle_id=1,
         tenant_id="metro_porto",
-        asset_id="APU-01",
+        asset_id="APU-TRN-01",
         episode_id="APR_18",
     )
     assert len(pq_bytes) > 0
@@ -38,6 +38,8 @@ def test_metropt_real_csv_extraction_and_polarities():
     assert meta["operating_context"] in ("LOADED", "UNLOADED", "OFFLINE", "SENSOR_GAP")
     assert len(canonical.measurements["replay_points_10s"]) >= 1
     assert canonical.timestamps.event_time is not None
+    assert canonical.timestamps.causal_replay_time is not None
+    assert canonical.timestamps.availability_basis == "DECLARED_HISTORICAL_ASSUMPTION_5S"
 
 
 def test_metropt_simulation_distortions_and_packet_loss():

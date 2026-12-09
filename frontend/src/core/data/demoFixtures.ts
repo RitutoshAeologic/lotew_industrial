@@ -35,7 +35,7 @@ const SCENARIO_A_STEPS: ReplayScenarioDefinition['steps'] = [
       {
         id: 'EA1',
         kind: 'obs',
-        text: 'LOADED window: TP2 9.12 bar, TP3 9.05 bar, DV_pressure -0.02 bar, Oil_temperature 56.2 °C, Motor_current 6.02 A, COMP=0, LPS=0, Oil_level=1',
+        text: 'Feb 1 00:24:47Z LOADED window: TP2 10.062 bar, TP3 10.034 bar, DV_pressure -0.024 bar, Oil_temperature 50.03 °C, Motor_current 6.28 A, COMP=0, LPS=0, Oil_level=1',
       },
     ],
     evals: {
@@ -80,7 +80,7 @@ const SCENARIO_A_STEPS: ReplayScenarioDefinition['steps'] = [
       {
         id: 'EA2',
         kind: 'obs',
-        text: 'OperatingContext=UNLOADED (COMP=1, TP2=-0.01 bar, Motor_current=4.31 A). Context classifier suppresses false air-leak alarm.',
+        text: '2020-02-01T00:29:47Z UNLOADED (COMP=1, TP2=-0.01 bar, Motor_current=4.31 A). Context classifier suppresses false air-leak alarm (synthetic UNLOADED window).',
       },
     ],
     evals: {
@@ -170,7 +170,7 @@ const SCENARIO_A_STEPS: ReplayScenarioDefinition['steps'] = [
       {
         id: 'EA4',
         kind: 'obs',
-        text: 'LOADED window #4: TP2=7.38 bar (<7.5), TP3=8.78 bar, DV_pressure=2.01 bar (>1.0), Oil_temperature=76.1 °C (>75.0), COMP=0',
+        text: '2020-04-18T12:00:57Z LOADED window #4 (simulated leak profile): TP2=7.10 bar (<7.5), TP3=8.10 bar, DV_pressure=1.70 bar (>1.0), Oil_temperature=69.4 °C, COMP=0',
       },
       {
         id: 'DA1',
@@ -181,7 +181,7 @@ const SCENARIO_A_STEPS: ReplayScenarioDefinition['steps'] = [
     evals: {
       inspect: ev(
         'ACT',
-        'Fresh LOADED compressor deviation (TP2=7.38 bar, DV_pressure=2.01 bar, Oil_temperature=76.1 °C) satisfies STD-COMP-INSP-v1.',
+        'Fresh LOADED compressor deviation (TP2=7.10 bar, Oil_temperature=69.4 °C, DV_pressure=1.70 bar) satisfies STD-COMP-INSP-v1.',
         [],
         'Deviation clearing inside LOADED reference band or 900s window expiry.',
         5,
@@ -247,8 +247,8 @@ export const REPLAY_SCENARIOS: Record<ReplayScenarioDefinition['id'], ReplayScen
   A: {
     id: 'A',
     chain: 'A',
-    label: 'Episode A · Apr 18 Air Leak (APU-01)',
-    asset: 'APU-01',
+    label: 'Episode A · Apr 18 Air Leak (APU-TRN-01)',
+    asset: 'APU-TRN-01',
     banner: 'Episode A (Provisional MetroPT-3 MVP) · Apr 18 Air Leak progression up to Window #4 cutoff.',
     steps: SCENARIO_A_STEPS,
     defaultIdx: 3,
@@ -267,8 +267,8 @@ export const REPLAY_SCENARIOS: Record<ReplayScenarioDefinition['id'], ReplayScen
   A2: {
     id: 'A2',
     chain: 'A2',
-    label: 'Episode A2 · Apr 18 Service Request Dispatched (APU-01)',
-    asset: 'APU-01',
+    label: 'Episode A2 · Apr 18 Service Request Dispatched (APU-TRN-01)',
+    asset: 'APU-TRN-01',
     banner: 'Episode A2 · Same Apr 18 telemetry evidence, with inspection dispatch raised by operator.',
     steps: SCENARIO_A2_STEPS,
     defaultIdx: 3,
@@ -287,18 +287,18 @@ export const REPLAY_SCENARIOS: Record<ReplayScenarioDefinition['id'], ReplayScen
   B: {
     id: 'B',
     chain: 'B',
-    label: 'Episode B · May 29 15-Minute TTL Expiry (APU-01)',
-    asset: 'APU-01',
-    banner: 'Episode B (Provisional) · May 29–30 High Oil Temp & Air Leak showing automatic 900s (15m) TTL expiry.',
+    label: 'Episode B · May 29 15-Minute TTL Expiry (APU-TRN-01)',
+    asset: 'APU-TRN-01',
+    banner: 'Episode B (Provisional) · May 29–30 Real CSV gap (2020-05-30 07:45 -> 08:09Z) showing automatic 900s (15m) TTL expiry.',
     steps: [
       {
         cycle: 1,
-        title: 'Fresh LOADED window (May 29 21:00)',
+        title: 'Fresh LOADED window (May 30 07:44:58Z · may_29.csv)',
         evidence: [
           {
             id: 'EB1',
             kind: 'obs',
-            text: 'TP2=8.57 bar, TP3=8.38 bar, Oil_temperature=71.2 °C, LPS=0, Oil_level=1 (within 900s TTL)',
+            text: 'TP2=8.442 bar, TP3=8.374 bar, Oil_temperature=71.28 °C, LPS=0, Oil_level=1 (within 900s TTL)',
           },
         ],
         evals: {
@@ -356,12 +356,12 @@ export const REPLAY_SCENARIOS: Record<ReplayScenarioDefinition['id'], ReplayScen
       },
       {
         cycle: 6,
-        title: 'May 29 DV_pressure=5.99 bar & 76.65 °C failure',
+        title: 'May 30 08:09:59Z post-gap telemetry resumption',
         evidence: [
           {
             id: 'EB4',
             kind: 'obs',
-            text: 'Telemetry resumes with DV_pressure=5.99 bar, TP2=7.16 bar, Oil_temperature=76.65 °C.',
+            text: 'Telemetry resumes at 2020-05-30T08:09:59Z after 1,035s CSV gap (TP2=8.628 bar, TP3=8.524 bar, Oil_temperature=71.40 °C).',
           },
         ],
         evals: {
@@ -383,7 +383,7 @@ export const REPLAY_SCENARIOS: Record<ReplayScenarioDefinition['id'], ReplayScen
     id: 'C',
     chain: 'C',
     label: 'Episode C · Jun 5–8 LPS=1 Fault & BL-v2 Restart',
-    asset: 'APU-01',
+    asset: 'APU-TRN-01',
     banner: 'Episode C (Provisional) · Jun 6 LPS=1 WAIT lock followed by Jun 8 recovery & Two-Stage BL-APU01-v2 verification.',
     steps: [
       {
@@ -433,12 +433,12 @@ export const REPLAY_SCENARIOS: Record<ReplayScenarioDefinition['id'], ReplayScen
       },
       {
         cycle: 2,
-        title: 'Jun 6 LPS=1 Fault Alert -> WAIT Lock',
+        title: 'Jun 6 19:50:05Z LPS=1 Fault Alert -> WAIT Lock',
         evidence: [
           {
             id: 'EC2',
             kind: 'obs',
-            text: 'Jun 6 19:42: LOADED TP2=6.78 bar, DV_pressure=5.14 bar, Oil_temp=78.03 °C, LPS=1 active switch alert.',
+            text: '2020-06-06T19:50:05Z (jun_05_08.csv): LOADED TP2=4.686 bar, TP3=4.396 bar, DV_pressure=0.966 bar, Oil_temp=59.98 °C, LPS=1 active switch alert.',
           },
         ],
         evals: {
@@ -478,12 +478,12 @@ export const REPLAY_SCENARIOS: Record<ReplayScenarioDefinition['id'], ReplayScen
       },
       {
         cycle: 6,
-        title: 'Jun 8 Post-Repair Recovery & BL-v2 Sign-Off',
+        title: 'Jun 8 16:10:45Z Post-Repair Recovery & BL-v2 Sign-Off',
         evidence: [
           {
             id: 'EC3',
             kind: 'obs',
-            text: 'Jun 8 12:15: 6/6 clean active LOADED windows (TP2=8.45 bar, DV_pressure=0.02 bar, Oil_temp=60.5 °C, LPS=0, Oil_level=1) + independent sign-off.',
+            text: '2020-06-08T16:10:45Z (post-16:00 maintenance): 6/6 clean active LOADED windows (TP2=9.348 bar, TP3=8.938 bar, DV_pressure=-0.018 bar, Oil_temp=62.83 °C, LPS=0, Oil_level=1) + independent sign-off.',
           },
         ],
         evals: {
@@ -528,7 +528,7 @@ export const REPLAY_SCENARIOS: Record<ReplayScenarioDefinition['id'], ReplayScen
 };
 
 export const LIVE_EVIDENCE_TEXT: Record<string, string> = {
-  L1: 'Apr 18 Air Leak window: LOADED TP2=7.38 bar, TP3=8.78 bar, DV_pressure=2.01 bar, Oil_temperature=76.1 °C, LPS=0, Oil_level=1 via APU_PLC_GATEWAY',
+  L1: 'Apr 18 Air Leak window: LOADED TP2=7.10 bar, TP3=8.10 bar, DV_pressure=1.70 bar, Oil_temperature=69.4 °C, LPS=0, Oil_level=1 via APU_PLC_GATEWAY',
   L2: 'Independent QA inspection report (distinct provenance group): pneumatic air leak confirmed at dryer assembly',
 };
 
@@ -542,7 +542,7 @@ export function buildLiveEvalSet(withInspection: boolean): {
     evals: {
       inspect: ev(
         'ACT',
-        'Fresh LOADED readings (TP2=7.38 bar, DV_pressure=2.01 bar, Oil_temperature=76.1 °C) satisfy STD-COMP-INSP-v1 (provisional 900s TTL).',
+        'Fresh LOADED readings (TP2=7.10 bar, DV_pressure=1.70 bar, Oil_temperature=69.4 °C) satisfy STD-COMP-INSP-v1 (provisional 900s TTL).',
         [],
         '900s telemetry silence expiry or return inside LOADED envelope.',
         5,
@@ -594,8 +594,8 @@ export function buildLiveEvalSet(withInspection: boolean): {
   };
 }
 
-export const STATIC_LIVE_EVALS: Record<'APU-02' | 'APU-03' | 'APU-04', { cycle: number; evals: Record<ActionKey, EvaluationSnapshot> }> = {
-  'APU-02': {
+export const STATIC_LIVE_EVALS: Record<string, { cycle: number; evals: Record<ActionKey, EvaluationSnapshot> }> = {
+  'APU-TRN-02': {
     cycle: 1,
     evals: {
       inspect: ev('WAIT', 'Compressor in UNLOADED (COMP=1) idling mode; low TP2 is normal.', [], 'LOADED deviation.', 2, []),
@@ -604,16 +604,16 @@ export const STATIC_LIVE_EVALS: Record<'APU-02' | 'APU-03' | 'APU-04', { cycle: 
       isolate: ev('WAIT', 'No critical fault active.', [], 'Escalated LOADED fault.', 2, []),
     },
   },
-  'APU-03': {
+  'APU-TRN-03': {
     cycle: 6,
     evals: {
-      inspect: ev('ACT', 'May 29 LOADED DV_pressure=5.99 bar & Oil_temperature=76.65 °C triggers inspection.', [], 'Repair completion.', 7, []),
-      continue: ev('WAIT', 'Active May 29 compressor fault blocks continued operation.', [], 'Repair + BL-v2 verification.', 7, []),
+      inspect: ev('ACT', 'May 29–30 LOADED TP2=8.44 bar / high thermal window triggers inspection.', [], 'Repair completion.', 7, []),
+      continue: ev('WAIT', 'Active May 29–30 compressor fault blocks continued operation.', [], 'Repair + BL-v2 verification.', 7, []),
       restart: ev('GET MORE EVIDENCE', 'Stage 1 BL-v2 windows incomplete.', ['BASELINE_V2_STAGE_1_WINDOWS'], '6/6 clean windows + sign-off.', null, []),
       isolate: ev('GET MORE EVIDENCE', 'Independent QA inspection required for isolation.', ['INDEPENDENT_PHYSICAL_INSPECTION'], 'Inspector confirmation.', null, []),
     },
   },
-  'APU-04': {
+  'APU-TRN-04': {
     cycle: 2,
     evals: {
       inspect: ev('GET MORE EVIDENCE', 'Telemetry currently in SENSOR_GAP state (>60s gap).', ['COMPLETE_CONTINUOUS_WINDOW'], 'Fresh telemetry window.', null, []),
@@ -625,8 +625,8 @@ export const STATIC_LIVE_EVALS: Record<'APU-02' | 'APU-03' | 'APU-04', { cycle: 
 };
 
 export const DEMO_TELEMETRY_BY_ASSET: Record<string, AssetTelemetryResponse> = {
-  'APU-01': {
-    asset_id: 'APU-01',
+  'APU-TRN-01': {
+    asset_id: 'APU-TRN-01',
     profile_id: 'metropt3_air_compressor',
     episode_id: 'APR_18',
     operating_context: 'LOADED',
@@ -636,21 +636,21 @@ export const DEMO_TELEMETRY_BY_ASSET: Record<string, AssetTelemetryResponse> = {
     source_count: 1,
     chart_channels: ['TP2', 'TP3', 'Oil_temperature', 'Motor_current'],
     channels: [
-      { channel: 'TP2', value: 7.38, unit: 'bar', delta_pct: -19.1 },
-      { channel: 'TP3', value: 8.78, unit: 'bar', delta_pct: -3.0 },
-      { channel: 'Oil_temperature', value: 76.1, unit: 'degC', delta_pct: 35.4 },
-      { channel: 'Motor_current', value: 5.71, unit: 'A', delta_pct: -5.1 },
-      { channel: 'DV_pressure', value: 2.01, unit: 'bar', delta_pct: 0.0 },
+      { channel: 'TP2', value: 7.10, unit: 'bar', delta_pct: -29.4 },
+      { channel: 'TP3', value: 8.10, unit: 'bar', delta_pct: -19.3 },
+      { channel: 'Oil_temperature', value: 69.4, unit: 'degC', delta_pct: 38.7 },
+      { channel: 'Motor_current', value: 6.30, unit: 'A', delta_pct: 0.3 },
+      { channel: 'DV_pressure', value: 1.70, unit: 'bar', delta_pct: 0.0 },
     ],
     history_series: [
-      { cycle: 1, timestamp: '2020-04-18T00:05:00Z', operating_context: 'LOADED', values: { TP2: 8.92, TP3: 8.85, Oil_temperature: 71.2, Motor_current: 5.82 } },
-      { cycle: 2, timestamp: '2020-04-18T00:10:00Z', operating_context: 'UNLOADED', values: { TP2: -0.01, TP3: 8.82, Oil_temperature: 72.1, Motor_current: 4.31 } },
-      { cycle: 3, timestamp: '2020-04-18T00:15:00Z', operating_context: 'SENSOR_GAP', values: { TP2: null, TP3: 8.80, Oil_temperature: 74.9, Motor_current: null } },
-      { cycle: 4, timestamp: '2020-04-18T00:20:00Z', operating_context: 'LOADED', values: { TP2: 7.38, TP3: 8.78, Oil_temperature: 76.1, Motor_current: 5.71 } },
+      { cycle: 1, timestamp: '2020-02-01T00:24:47Z', operating_context: 'LOADED', values: { TP2: 10.062, TP3: 10.034, Oil_temperature: 50.03, Motor_current: 6.28 } },
+      { cycle: 2, timestamp: '2020-02-01T00:29:47Z', operating_context: 'UNLOADED', values: { TP2: -0.01, TP3: 8.82, Oil_temperature: 51.1, Motor_current: 4.31 } },
+      { cycle: 3, timestamp: '2020-04-18T11:55:57Z', operating_context: 'SENSOR_GAP', values: { TP2: null, TP3: 8.40, Oil_temperature: 67.2, Motor_current: null } },
+      { cycle: 4, timestamp: '2020-04-18T12:00:57Z', operating_context: 'LOADED', values: { TP2: 7.10, TP3: 8.10, Oil_temperature: 69.4, Motor_current: 6.30 } },
     ],
   },
-  'APU-02': {
-    asset_id: 'APU-02',
+  'APU-TRN-02': {
+    asset_id: 'APU-TRN-02',
     profile_id: 'metropt3_air_compressor',
     episode_id: 'FEB_HEALTHY',
     operating_context: 'UNLOADED',
@@ -666,15 +666,15 @@ export const DEMO_TELEMETRY_BY_ASSET: Record<string, AssetTelemetryResponse> = {
       { channel: 'Motor_current', value: 4.31, unit: 'A', delta_pct: 0.0 },
     ],
     history_series: [
-      { cycle: 1, timestamp: '2020-02-01T08:00:00Z', operating_context: 'LOADED', values: { TP2: 9.12, TP3: 9.05, Oil_temperature: 56.2, Motor_current: 6.02 } },
-      { cycle: 2, timestamp: '2020-02-01T08:05:00Z', operating_context: 'UNLOADED', values: { TP2: -0.01, TP3: 8.95, Oil_temperature: 55.4, Motor_current: 4.31 } },
+      { cycle: 1, timestamp: '2020-02-01T00:24:47Z', operating_context: 'LOADED', values: { TP2: 10.062, TP3: 10.034, Oil_temperature: 50.03, Motor_current: 6.28 } },
+      { cycle: 2, timestamp: '2020-02-01T00:29:47Z', operating_context: 'UNLOADED', values: { TP2: -0.01, TP3: 8.95, Oil_temperature: 51.1, Motor_current: 4.31 } },
     ],
   },
 };
 
 export const DEMO_BASELINES: Record<string, AssetBaselineResponse> = {
-  'APU-01': {
-    asset_id: 'APU-01',
+  'APU-TRN-01': {
+    asset_id: 'APU-TRN-01',
     baseline_id: 'BL-APU01-v1',
     profile_id: 'metropt3_air_compressor',
     cycle: 1,
@@ -699,8 +699,8 @@ export const DEMO_BASELINES: Record<string, AssetBaselineResponse> = {
 export const INITIAL_OPERATOR_DECISIONS: OperatorDecisionLogItem[] = [
   {
     time: 'Apr 18 · Window #4',
-    asset: 'APU-01',
-    observed: 'LOADED TP2=7.38 bar, DV_pressure=2.01 bar, Oil_temp=76.1 °C',
+    asset: 'APU-TRN-01',
+    observed: 'LOADED TP2=7.10 bar, DV_pressure=1.70 bar, Oil_temp=69.4 °C',
     verdict: 'Inspect Compressor: ACT | Continue: WAIT',
     decision: 'Pending operator action',
     owner: DEMO_IDENTITIES.OPERATOR_BADGE,
@@ -708,14 +708,14 @@ export const INITIAL_OPERATOR_DECISIONS: OperatorDecisionLogItem[] = [
     outcome: 'Unknown',
   },
   {
-    time: 'May 29 · Window #6',
-    asset: 'APU-03',
-    observed: 'LOADED DV_pressure=5.99 bar, Oil_temp=76.65 °C',
-    verdict: 'Inspect Compressor: ACT',
+    time: 'May 29–30 · Window #6',
+    asset: 'APU-TRN-03',
+    observed: 'LOADED TP2=8.442 bar, Oil_temp=71.28 °C -> >15m gap',
+    verdict: 'Continue Operation: GET MORE EVIDENCE (TTL expired)',
     decision: 'Line engineer inspection requested',
     owner: 'OP-METRO-2',
     exec: 'Confirmed',
-    outcome: 'Dryer assembly leak confirmed',
+    outcome: 'Post-gap telemetry resumed at 08:09:59Z',
   },
 ];
 

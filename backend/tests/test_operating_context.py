@@ -132,3 +132,111 @@ def test_lps_1_and_oil_level_0_block_continue_with_wait():
         )
         assert res.verdict == AuthorityVerdict.WAIT
         assert res.does_not_authorize_operation is True
+
+
+def test_startup_conflicting_and_inspect_without_baseline():
+    """Verify Batch 2 STARTUP, CONFLICTING, provenance, cross-context mismatch, and STD-COMP-INSP-v1 rules."""
+    startup = classify_operating_context(
+        {"TP2": 4.2, "TP3": 8.2, "Oil_temperature": 52.0, "Motor_current": 8.9, "COMP": 0.0, "LPS": 0.0, "Oil_level": 1.0}
+    )
+    assert startup.operating_context == "STARTUP"
+    assert startup.provenance == "INFERRED"
+    assert startup.is_active_loaded is False
+
+    conflicting = classify_operating_context(
+        {"TP2": 9.1, "TP3": 9.0, "Oil_temperature": 55.0, "Motor_current": 0.05, "COMP": 0.0, "LPS": 0.0, "Oil_level": 1.0}
+    )
+    assert conflicting.operating_context == "CONFLICTING"
+
+    supplied = classify_operating_context(
+        {"TP2": 9.0, "TP3": 9.0, "Oil_temperature": 55.0, "Motor_current": 6.1, "COMP": 0.0},
+        supplied_context="LOADED",
+    )
+    assert supplied.operating_context == "LOADED"
+    assert supplied.provenance == "DIRECTLY_SUPPLIED"
+
+    engine = AuthorityEngine()
+    t0 = datetime(2020, 4, 18, 12, 0, 0, tzinfo=timezone.utc)
+    # 1) CONFLICTING context must fail safe to GET_MORE_EVIDENCE
+    obs_conflict = CausalObservationInput(
+        tenant_id="metro_porto",
+        asset_id="APU-TRN-01",
+        profile_id="metropt3_air_compressor",
+        cycle_id=10,
+        event_time=t0,
+        ingestion_time=t0,
+        available_time=t0,
+        channels=_metro_channels(tp2=9.1, tp3=9.0, current=0.05, comp=0.0),
+    )
+    res_conflict = engine.evaluate(
+        ActionEvaluationRequest(
+            tenant_id="metro_porto",
+            asset_id="APU-TRN-01",
+            proposed_action=ProposedActionType.CONTINUE_OPERATION,
+            cutoff_time=t0 + timedelta(seconds=5),
+            cutoff_cycle=10,
+            observations=[obs_conflict],
+        )
+    )
+    assert res_conflict.verdict == AuthorityVerdict.GET_MORE_EVIDENCE
+    assert res_conflict.operating_context == "CONFLICTING"
+
+    # 2) INSPECT_COMPRESSOR can ACT on qualified LOADED pressure leak even WITHOUT verified baseline
+    obs_leak = CausalObservationInput(
+        tenant_id="metro_porto",
+        asset_id="APU-TRN-01",
+        profile_id="metropt3_air_compressor",
+        operating_context="LOADED",
+        cycle_id=11,
+        event_time=t0,
+        ingestion_time=t0,
+        available_time=t0,
+        channels=_metro_channels(tp2=6.8, tp3=7.9, dv=1.8, oil_temp=68.0, current=6.5, comp=0.0),
+    )
+    res_insp = engine.evaluate(
+        ActionEvaluationRequest(
+            tenant_id="metro_porto",
+            asset_id="APU-TRN-01",
+            proposed_action=ProposedActionType.INSPECT_COMPRESSOR,
+            cutoff_time=t0 + timedelta(seconds=5),
+            cutoff_cycle=11,
+            observations=[obs_leak],
+            baseline=None,
+        )
+    )
+    assert res_insp.verdict == AuthorityVerdict.ACT
+
+    # 3) Cross-context mismatch: STARTUP observation evaluated against LOADED_ONLY baseline -> GET_MORE_EVIDENCE
+    obs_startup = CausalObservationInput(
+        tenant_id="metro_porto",
+        asset_id="APU-TRN-01",
+        profile_id="metropt3_air_compressor",
+        operating_context="STARTUP",
+        cycle_id=12,
+        event_time=t0,
+        ingestion_time=t0,
+        available_time=t0,
+        channels=_metro_channels(tp2=5.0, tp3=8.2, current=9.0, comp=0.0),
+    )
+    bl_loaded_only = BaselineRecord(
+        baseline_id="BL-APU01-LOADED",
+        asset_id="APU-TRN-01",
+        tenant_id="metro_porto",
+        baseline_origin="Commissioning",
+        operating_regime="LOADED_ONLY",
+        validity_status=BaselineValidityStatus.VERIFIED,
+        independently_verified=True,
+    )
+    res_mismatch = engine.evaluate(
+        ActionEvaluationRequest(
+            tenant_id="metro_porto",
+            asset_id="APU-TRN-01",
+            proposed_action=ProposedActionType.CONTINUE_OPERATION,
+            cutoff_time=t0 + timedelta(seconds=5),
+            cutoff_cycle=12,
+            observations=[obs_startup],
+            baseline=bl_loaded_only,
+        )
+    )
+    assert res_mismatch.verdict == AuthorityVerdict.GET_MORE_EVIDENCE
+    assert any("MATCHING_OPERATING_CONTEXT" in m for m in res_mismatch.missing_evidence)

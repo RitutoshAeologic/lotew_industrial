@@ -89,7 +89,7 @@ def test_two_stage_bl_v2_maturation_and_signoff_api(client: TestClient):
     t0 = datetime(2020, 6, 8, 12, 30, 0, tzinfo=timezone.utc)
     obs = CausalObservationInput(
         tenant_id="metro_porto",
-        asset_id="APU-01",
+        asset_id="APU-TRN-01",
         profile_id="metropt3_air_compressor",
         operating_context="LOADED",
         cycle_id=12,
@@ -115,7 +115,7 @@ def test_two_stage_bl_v2_maturation_and_signoff_api(client: TestClient):
     r1 = pipeline.authority_engine.evaluate(
         ActionEvaluationRequest(
             tenant_id="metro_porto",
-            asset_id="APU-01",
+            asset_id="APU-TRN-01",
             proposed_action=ProposedActionType.POST_REPAIR_RESTART,
             cutoff_time=t0 + timedelta(seconds=5),
             cutoff_cycle=12,
@@ -131,7 +131,7 @@ def test_two_stage_bl_v2_maturation_and_signoff_api(client: TestClient):
     r2 = pipeline.authority_engine.evaluate(
         ActionEvaluationRequest(
             tenant_id="metro_porto",
-            asset_id="APU-01",
+            asset_id="APU-TRN-01",
             proposed_action=ProposedActionType.POST_REPAIR_RESTART,
             cutoff_time=t0 + timedelta(seconds=5),
             cutoff_cycle=12,
@@ -142,9 +142,49 @@ def test_two_stage_bl_v2_maturation_and_signoff_api(client: TestClient):
     assert r2.verdict == AuthorityVerdict.GET_MORE_EVIDENCE
     assert any("STAGE_2" in m for m in r2.missing_evidence)
 
-    # Signoff API promotes BL-APU01-v2
-    resp = client.post("/api/v1/industrial/assets/APU-01/baseline/verify-signoff", json={
-        "asset_id": "APU-01",
+    # Signoff API at 3/6 Stage-1 windows MUST NOT fabricate 6/6 or promote to VERIFIED
+    from app.services.industrial_pipeline import get_shared_pipeline_service
+    shared_pipe = get_shared_pipeline_service()
+    shared_pipe.baselines["BL-APU01-v2"] = shared_pipe.baselines["BL-APU01-v2"].model_copy(
+        update={"clean_active_windows": 3, "independently_verified": False}
+    )
+
+    resp_early = client.post("/api/v1/industrial/assets/APU-TRN-01/baseline/verify-signoff", json={
+        "asset_id": "APU-TRN-01",
+        "baseline_id": "BL-APU01-v2",
+        "verifier_id": "chief.engineer@metro-porto.example.test",
+    })
+    assert resp_early.status_code == 200
+    body_early = resp_early.json()
+    assert body_early["validity_status"] == "UNVERIFIED_STABILITY"
+    assert body_early["clean_active_windows"] == 3
+    assert body_early["independently_verified"] is True
+
+    # Observe 3 genuine clean LOADED windows via process_canonical_observation -> reaches 6/6 -> auto-promotes to VERIFIED
+    from app.models.canonical import CanonicalObservation, TimestampsBlock
+    for w_idx in (1001, 1002, 1003):
+        ts = datetime(2020, 6, 8, 22, 40 + (w_idx - 1000) * 5, 0, tzinfo=timezone.utc)
+        canon = CanonicalObservation(
+            tenant_id="metro_porto",
+            profile_id="metropt3_air_compressor",
+            operating_context="LOADED",
+            source={"adapter": "test_maturation", "source_file": "synthetic_clean_loaded"},
+            timestamps=TimestampsBlock(event_time=ts, ingestion_time=ts, available_time=ts),
+            asset={"asset_id": "APU-TRN-01", "asset_type": "AirCompressor_APU"},
+            measurements={
+                "components": {
+                    "compressor_motor": {"TP2": {"latest": 9.1, "unit": "bar"}, "Motor_current": {"latest": 6.1, "unit": "A"}, "COMP": {"latest": 0.0, "unit": "bool"}},
+                    "pneumatic_reservoir": {"TP3": {"latest": 9.1, "unit": "bar"}, "LPS": {"latest": 0.0, "unit": "bool"}},
+                    "oil_circuit": {"Oil_temperature": {"latest": 58.0, "unit": "degC"}, "Oil_level": {"latest": 1.0, "unit": "bool"}},
+                },
+                "operating_context": {"operating_context": "LOADED", "provenance": "DIRECTLY_SUPPLIED", "is_healthy_for_maturation": True},
+            },
+            metadata={"sha256_raw": "0" * 64, "row_count_raw": 30},
+        )
+        shared_pipe.process_canonical_observation(canon, cycle_id=w_idx)
+
+    resp = client.post("/api/v1/industrial/assets/APU-TRN-01/baseline/verify-signoff", json={
+        "asset_id": "APU-TRN-01",
         "baseline_id": "BL-APU01-v2",
         "verifier_id": "chief.engineer@metro-porto.example.test",
     })

@@ -35,7 +35,7 @@ export const YardAssetsPage: React.FC = () => {
       <PageHeader
         eyebrow="METRO DO PORTO · FLEET ENGINEERING"
         title="My assets"
-        subtitle="Manage registered compressor units (APU-01..04) and pneumatic subsystem components."
+        subtitle="Manage registered compressor units (APU-TRN-01..04) and pneumatic subsystem components."
         action={
           <button
             type="button"

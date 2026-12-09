@@ -97,6 +97,37 @@ INSERT INTO platform.dataset_profiles (
     '{"sampling_interval_seconds": 1, "window_duration_seconds": 60, "gap_threshold_seconds": 10, "stale_ttl_seconds": 600}'::jsonb,
     'Deferred legacy benchmark kept inactive for schema/test compatibility.',
     FALSE
+),
+(
+    'scania_fleet',
+    'SCANIA Component X Fleet (Deferred)',
+    'COMMERCIAL_TRUCK',
+    'csv',
+    '[
+        {"channel": "Spec_Air_Pressure", "label": "Air System Supply Histogram", "unit": "bar", "role": "primary"},
+        {"channel": "Engine_Temp_Hist", "label": "Engine Thermal Histogram", "unit": "degC", "role": "secondary"}
+    ]'::jsonb,
+    '["HIGHWAY_CRUISE", "IDLE", "WORKSHOP_HOLD"]'::jsonb,
+    '{"default_ttl_seconds": 3600}'::jsonb,
+    '{"sampling_interval_seconds": 60, "window_duration_seconds": 3600, "replay_point_resolution_seconds": 60, "gap_threshold_seconds": 300, "stale_ttl_seconds": 3600}'::jsonb,
+    'Deferred commercial truck fleet profile registered for plug-and-play multi-dataset switching.',
+    FALSE
+),
+(
+    'petrobras_3w',
+    'Petrobras 3W Offshore Wells (Deferred)',
+    'OFFSHORE_WELL',
+    'csv',
+    '[
+        {"channel": "P_PDG", "label": "Downhole Gauge Pressure", "unit": "bar", "role": "primary"},
+        {"channel": "P_TPT", "label": "Temperature/Pressure Transducer", "unit": "bar", "role": "primary"},
+        {"channel": "T_TPT", "label": "Subsea Wellhead Temperature", "unit": "degC", "role": "secondary"}
+    ]'::jsonb,
+    '["STEADY_FLOW", "SHUT_IN", "TRANSIENT_EVENT"]'::jsonb,
+    '{"default_ttl_seconds": 900}'::jsonb,
+    '{"sampling_interval_seconds": 1, "window_duration_seconds": 300, "replay_point_resolution_seconds": 10, "gap_threshold_seconds": 60, "stale_ttl_seconds": 900}'::jsonb,
+    'Deferred offshore oil & gas well transient dataset registered for plug-and-play multi-dataset switching.',
+    FALSE
 )
 ON CONFLICT (profile_id) DO UPDATE SET
     display_name = EXCLUDED.display_name,
@@ -118,6 +149,8 @@ ALTER TABLE industrial.assets
 ALTER TABLE industrial.evidence_streams
     ADD COLUMN IF NOT EXISTS operating_context TEXT,
     ADD COLUMN IF NOT EXISTS documented_time TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS causal_replay_time TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS availability_basis TEXT,
     ADD COLUMN IF NOT EXISTS profile_id TEXT;
 
 ALTER TABLE industrial.decisions
@@ -128,6 +161,11 @@ ALTER TABLE industrial.decisions
     ADD COLUMN IF NOT EXISTS superseded_by_expiry BOOLEAN DEFAULT FALSE,
     ADD COLUMN IF NOT EXISTS supersedes_decision_id TEXT,
     ADD COLUMN IF NOT EXISTS evidence_state_json JSONB DEFAULT '{}'::jsonb;
+
+-- A06 Realignment: authority_score must never act as a verdict substitute
+ALTER TABLE industrial.decisions
+    ALTER COLUMN authority_score DROP NOT NULL,
+    ALTER COLUMN authority_score SET DEFAULT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_decisions_expires_at
     ON industrial.decisions (asset_id, verdict, expires_at);

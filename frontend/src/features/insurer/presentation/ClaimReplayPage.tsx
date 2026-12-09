@@ -1,11 +1,12 @@
 import React, { useEffect } from 'react';
 import {
+  BACKEND_ACTION_TO_KEY,
   DEMO_IDENTITIES,
   REPLAY_SPEEDS,
   SCENARIO_ORDER,
 } from '../../../core/constants/appConstants';
 import { REPLAY_SCENARIOS } from '../../../core/data/demoFixtures';
-import type { BackendScenarioId, ScenarioId } from '../../../core/models/authority';
+import type { ActionKey, AuthorityVerdict, BackendScenarioId, DecisionRecord8Field, ScenarioId } from '../../../core/models/authority';
 import type { ScenarioEvidenceItem } from '../../../core/models/replay';
 import { useReplayStore } from '../../../core/store/useReplayStore';
 import { useUiStore } from '../../../core/store/useUiStore';
@@ -39,6 +40,7 @@ export const ClaimReplayPage: React.FC = () => {
   const replaySpeed = useReplayStore((s) => s.replaySpeed);
   const isPlaying = useReplayStore((s) => s.isPlaying);
   const insurerNote = useReplayStore((s) => s.insurerNote);
+  const apiReplayResult = useReplayStore((s) => s.apiReplayResult);
   const setScenarioId = useReplayStore((s) => s.setScenarioId);
   const setMilestoneIndex = useReplayStore((s) => s.setMilestoneIndex);
   const seekDelta = useReplayStore((s) => s.seekDelta);
@@ -129,6 +131,47 @@ export const ClaimReplayPage: React.FC = () => {
   const decision = scenario.decision;
   const decStepIdx = decision ? steps.findIndex((s) => s.cycle === decision.cycle) : -1;
 
+  const liveApiRecords = React.useMemo(() => {
+    if (!apiReplayResult?.evaluations_by_action?.length) return undefined;
+    const mapped: Partial<Record<ActionKey, DecisionRecord8Field>> = {};
+    for (const item of apiReplayResult.evaluations_by_action) {
+      const k = BACKEND_ACTION_TO_KEY[item.proposed_action as keyof typeof BACKEND_ACTION_TO_KEY];
+      if (!k) continue;
+      mapped[k] = {
+        evaluation_id: apiReplayResult.decision_id,
+        record_id: `${apiReplayResult.decision_id}-${k.toUpperCase()}`,
+        tenant_id: apiReplayResult.tenant_id,
+        asset_id: apiReplayResult.asset_id,
+        cutoff_cycle: apiReplayResult.cutoff_cycle,
+        evaluated_at: apiReplayResult.created_at,
+        engine_version: 'lotew-core-2.1',
+        proposed_action: item.proposed_action,
+        evidence_available: apiReplayResult.evidence_available,
+        missing_evidence: item.missing_evidence,
+        required_standard: item.required_standard,
+        verdict: item.verdict as AuthorityVerdict,
+        rationale: item.rationale,
+        decision_owner: apiReplayResult.decision_owner,
+        later_outcome: apiReplayResult.later_outcome,
+        what_would_change_this: item.what_would_change_this,
+        does_not_authorize_operation: item.does_not_authorize_operation,
+        independent_sources_count: 1,
+        excluded_fault_channels: [],
+        linked_events: [],
+        profile_id: apiReplayResult.profile_id,
+        operating_context: apiReplayResult.operating_context,
+        expires_at: apiReplayResult.expires_at,
+        supersedes_decision_id: apiReplayResult.supersedes_decision_id,
+        superseded_by_expiry: apiReplayResult.superseded_by_expiry,
+        canonical_data_sha256: apiReplayResult.canonical_data_sha256,
+        previous_hash: apiReplayResult.previous_hash,
+        block_hash: apiReplayResult.block_hash,
+        block_index: apiReplayResult.block_index,
+      };
+    }
+    return Object.keys(mapped).length ? mapped : undefined;
+  }, [apiReplayResult]);
+
   return (
     <>
       <PageHeader
@@ -160,7 +203,18 @@ export const ClaimReplayPage: React.FC = () => {
             </div>
 
             <Callout variant={scenarioId === 'A' ? 'info' : 'warn'}>
-              <StatusTag label="SIMULATED" tone="amber" /> {scenario.banner}
+              <StatusTag
+                label={apiReplayResult && !apiReplayResult.is_simulated ? 'AUTHENTIC CSV' : 'SIMULATED / ILLUSTRATIVE'}
+                tone={apiReplayResult && !apiReplayResult.is_simulated ? 'green' : 'amber'}
+              />{' '}
+              {scenario.banner}
+              {apiReplayResult ? (
+                <div className="small muted" style={{ marginTop: '4px' }}>
+                  Live Backend Cutoff: <b>{apiReplayResult.cutoff_time_utc}</b> · Context:{' '}
+                  <b>{apiReplayResult.operating_context || 'UNKNOWN'}</b>
+                  {apiReplayResult.expires_at ? ` · TTL Expires: ${apiReplayResult.expires_at}` : ''}
+                </div>
+              ) : null}
             </Callout>
 
             <div className="row">
@@ -245,6 +299,7 @@ export const ClaimReplayPage: React.FC = () => {
                   </div>
                   <ActionEvaluationCard
                     evals={currentStep.evals}
+                    apiRecords={liveApiRecords}
                     cycle={currentStep.cycle}
                     idPrefix={`DR-${scenario.id}`}
                   />
@@ -262,6 +317,7 @@ export const ClaimReplayPage: React.FC = () => {
                   {evalStep.evals ? (
                     <ActionEvaluationCard
                       evals={evalStep.evals}
+                      apiRecords={liveApiRecords}
                       cycle={evalStep.cycle}
                       idPrefix={`DR-${scenario.id}`}
                     />

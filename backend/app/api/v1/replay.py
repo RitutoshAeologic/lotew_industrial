@@ -28,7 +28,7 @@ from ...models.replay import (
     ReplayEvaluationRequest,
 )
 from ...services.authority_engine import AuthorityEngine, FROZEN_ACTION_STANDARDS
-from ...services.industrial_pipeline import EndToEndPipelineResponse, IndustrialPipelineService
+from ...services.industrial_pipeline import EndToEndPipelineResponse, IndustrialPipelineService, get_shared_pipeline_service
 from ...services.replay_service import ReplayService
 
 logger = logging.getLogger("lotew.industrial.api.replay")
@@ -45,9 +45,8 @@ def get_authority_engine() -> AuthorityEngine:
     return AuthorityEngine()
 
 
-@lru_cache()
 def get_pipeline_service() -> IndustrialPipelineService:
-    return IndustrialPipelineService()
+    return get_shared_pipeline_service()
 
 
 @router.post("/authority/evaluate", response_model=DecisionRecord8Field, summary="Evaluate Proposed Action Against Frozen ActionStandard")

@@ -26,7 +26,7 @@ export const CYCLE_CONSTANTS = {
 export const DEMO_IDENTITIES = {
   PRIMARY_ADMIN_EMAIL: 'admin@lotew.io',
   DEFAULT_TENANT_ID: 'metro_porto',
-  DEFAULT_ASSET_ID: 'APU-01',
+  DEFAULT_ASSET_ID: 'APU-TRN-01',
   DEFAULT_CASE_ID: 'CLM-APU01-2020-04',
   DEFAULT_POLICY_NUMBER: 'POL-METRO-8812',
   DEFAULT_INSURER_ID: 'INS-DEMO-01',
@@ -156,7 +156,7 @@ export const CHAIN_LABELS: Record<string, string> = {
   A2: 'Episode A2 · Apr 18 Inspection Dispatched',
   B: 'Episode B · May 29 15m TTL Expiry Reassessment',
   C: 'Episode C · Jun 5–8 Fault & BL-v2 Post-Repair Restart',
-  LIVE: 'Live workspace · APU-01 (operator)',
+  LIVE: 'Live workspace · APU-TRN-01 (operator)',
 };
 
 export const VISIBLE_CHAINS_BY_ROLE: Record<'yard' | 'operator' | 'insurer', string[]> = {

@@ -207,7 +207,7 @@ class MetroPTAdapter(BaseIndustryAdapter):
         self,
         cycle_id: int = 1,
         tenant_id: str = "metro_porto",
-        asset_id: str = "APU-01",
+        asset_id: str = "APU-TRN-01",
         episode_id: Optional[str] = None,
         window_df: Optional[pl.DataFrame] = None,
         simulate_packet_loss_pct: float = 0.0,
@@ -368,6 +368,8 @@ class MetroPTAdapter(BaseIndustryAdapter):
         t_avail = datetime.now(timezone.utc)
         proc_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         ingest_ms = max(1.0, round((t_avail - t_ingest).total_seconds() * 1000.0, 2))
+        causal_replay_dt = event_dt + timedelta(seconds=5)
+        avail_basis = "DECLARED_HISTORICAL_ASSUMPTION_5S"
 
         quality_flag = "NOMINAL"
         if ctx.operating_context == "SENSOR_GAP" or anomalies_detected:
@@ -396,6 +398,8 @@ class MetroPTAdapter(BaseIndustryAdapter):
                 event_time=event_dt,
                 ingestion_time=t_ingest,
                 available_time=t_avail,
+                causal_replay_time=causal_replay_dt,
+                availability_basis=avail_basis,
                 ingestion_latency_ms=ingest_ms,
                 processing_latency_ms=proc_ms,
             ),
@@ -409,6 +413,8 @@ class MetroPTAdapter(BaseIndustryAdapter):
                 "operating_context": ctx.operating_context,
                 "wait_restrictions": ctx.wait_restrictions,
                 "episode_id": ep_key,
+                "causal_replay_time": causal_replay_dt.isoformat(),
+                "availability_basis": avail_basis,
             },
         )
 
@@ -418,5 +424,7 @@ class MetroPTAdapter(BaseIndustryAdapter):
             "wait_restrictions": ctx.wait_restrictions,
             "raw_file_name": f"metropt3_{ep_key.lower()}_w{resolved_cycle}.parquet",
             "anomalies": anomalies_detected,
+            "causal_replay_time": causal_replay_dt,
+            "availability_basis": avail_basis,
         }
         return canonical, parquet_bytes, file_sha, meta

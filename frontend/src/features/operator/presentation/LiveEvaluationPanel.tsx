@@ -7,6 +7,7 @@ import {
   DEMO_IDENTITIES,
 } from '../../../core/constants/appConstants';
 import {
+  DEMO_TELEMETRY_BY_ASSET,
   LIVE_EVIDENCE_TEXT,
   STATIC_LIVE_EVALS,
   buildLiveEvalSet,
@@ -33,17 +34,54 @@ export const LiveEvaluationPanel: React.FC = () => {
   const setApiEvaluation = useOperatorStore((s) => s.setApiEvaluation);
   const liveHistory = useOperatorStore((s) => s.liveHistory);
   const appendHistoryItems = useOperatorStore((s) => s.appendHistoryItems);
+  const telemetryByAsset = useOperatorStore((s) => s.telemetryByAsset);
 
   const appendEntry = useLedgerStore((s) => s.appendEntry);
   const showToast = useUiStore((s) => s.showToast);
 
-  const isPrimary = liveSelectedAsset === 'APU-01';
-  const fallbackStatic =
-    liveSelectedAsset === 'APU-02' || liveSelectedAsset === 'APU-03' || liveSelectedAsset === 'APU-04'
-      ? STATIC_LIVE_EVALS[liveSelectedAsset]
-      : liveSet;
+  const isPrimary = liveSelectedAsset === DEMO_IDENTITIES.DEFAULT_ASSET_ID;
+  const fallbackStatic = STATIC_LIVE_EVALS[liveSelectedAsset] ?? liveSet;
   const activeSet = isPrimary ? liveSet : fallbackStatic;
   const prefix = isPrimary ? 'DR-LIVE' : `DR-LIVE-${liveSelectedAsset.replace(/[^A-Za-z0-9]/g, '')}`;
+  const currentFeed = telemetryByAsset[liveSelectedAsset] || DEMO_TELEMETRY_BY_ASSET[liveSelectedAsset];
+
+  React.useEffect(() => {
+    if (!currentFeed || !currentFeed.channels?.length) return;
+    const obsTs = currentFeed.timestamp || new Date().toISOString();
+    const obs: CausalObservationInput = {
+      tenant_id: DEMO_IDENTITIES.DEFAULT_TENANT_ID,
+      asset_id: liveSelectedAsset,
+      profile_id: currentFeed.profile_id || 'metropt3_air_compressor',
+      operating_context: currentFeed.operating_context,
+      cycle_id: currentFeed.cycle || 1,
+      event_time: obsTs,
+      ingestion_time: obsTs,
+      available_time: obsTs,
+      independent_inspection_present: false,
+      is_simulated: false,
+      channels: currentFeed.channels.map((c) => ({
+        channel: c.channel,
+        value: c.value,
+        unit: c.unit,
+        provenance_group: currentFeed.provenance_group || 'APU_PLC_GATEWAY',
+      })),
+    };
+    for (const actKey of ACTION_ISSUE_ORDER) {
+      void operatorRepository
+        .evaluateAction({
+          tenant_id: DEMO_IDENTITIES.DEFAULT_TENANT_ID,
+          asset_id: liveSelectedAsset,
+          profile_id: currentFeed.profile_id || 'metropt3_air_compressor',
+          proposed_action: ACTION_KEY_TO_BACKEND[actKey],
+          cutoff_cycle: currentFeed.cycle || 1,
+          cutoff_time: obsTs,
+          observations: [obs],
+          simulate_engine_failure: engineFailure,
+        })
+        .then((res) => setApiEvaluation(actKey, res, null))
+        .catch(() => {});
+    }
+  }, [liveSelectedAsset, currentFeed, engineFailure, setApiEvaluation]);
 
   const handleToggleFailure = () => {
     const next = !engineFailure;
@@ -63,9 +101,9 @@ export const LiveEvaluationPanel: React.FC = () => {
       const ts = new Date(baseMs + idx * 300_000).toISOString();
       return {
         tenant_id: DEMO_IDENTITIES.DEFAULT_TENANT_ID,
-        asset_id: 'APU-01',
-        profile_id: 'metropt3_air_compressor',
-        operating_context: 'LOADED',
+        asset_id: liveSelectedAsset,
+        profile_id: currentFeed?.profile_id || 'metropt3_air_compressor',
+        operating_context: currentFeed?.operating_context || 'LOADED',
         cycle_id: cy,
         event_time: ts,
         ingestion_time: ts,
@@ -73,16 +111,20 @@ export const LiveEvaluationPanel: React.FC = () => {
         independent_inspection_present: cy === 5,
         inspection_provenance_group: cy === 5 ? 'INDEPENDENT_QA_SIGN_OFF' : null,
         is_simulated: false,
-        channels: [
-          { channel: 'TP2', value: 7.38, unit: 'bar', provenance_group: 'APU_PLC_GATEWAY' },
-          { channel: 'TP3', value: 8.78, unit: 'bar', provenance_group: 'APU_PLC_GATEWAY' },
-          { channel: 'DV_pressure', value: 2.01, unit: 'bar', provenance_group: 'APU_PLC_GATEWAY' },
-          { channel: 'Oil_temperature', value: 76.1, unit: 'degC', provenance_group: 'APU_PLC_GATEWAY' },
-          { channel: 'Motor_current', value: 5.71, unit: 'A', provenance_group: 'APU_PLC_GATEWAY' },
-          { channel: 'COMP', value: 0.0, unit: 'bool', provenance_group: 'APU_PLC_GATEWAY' },
-          { channel: 'LPS', value: 0.0, unit: 'bool', provenance_group: 'APU_PLC_GATEWAY' },
-          { channel: 'Oil_level', value: 1.0, unit: 'bool', provenance_group: 'APU_PLC_GATEWAY' },
-        ],
+        channels: (currentFeed?.channels?.length
+          ? currentFeed.channels.map((c) => ({
+              channel: c.channel,
+              value: c.value,
+              unit: c.unit,
+              provenance_group: currentFeed.provenance_group || 'APU_PLC_GATEWAY',
+            }))
+          : [
+              { channel: 'TP2', value: 7.1, unit: 'bar', provenance_group: 'APU_PLC_GATEWAY' },
+              { channel: 'TP3', value: 8.1, unit: 'bar', provenance_group: 'APU_PLC_GATEWAY' },
+              { channel: 'DV_pressure', value: 1.7, unit: 'bar', provenance_group: 'APU_PLC_GATEWAY' },
+              { channel: 'Oil_temperature', value: 69.4, unit: 'degC', provenance_group: 'APU_PLC_GATEWAY' },
+              { channel: 'Motor_current', value: 6.3, unit: 'A', provenance_group: 'APU_PLC_GATEWAY' },
+            ]),
       };
     });
 
@@ -91,15 +133,15 @@ export const LiveEvaluationPanel: React.FC = () => {
       try {
         const res = await operatorRepository.evaluateAction({
           tenant_id: DEMO_IDENTITIES.DEFAULT_TENANT_ID,
-          asset_id: 'APU-01',
-          profile_id: 'metropt3_air_compressor',
+          asset_id: liveSelectedAsset,
+          profile_id: currentFeed?.profile_id || 'metropt3_air_compressor',
           proposed_action: ACTION_KEY_TO_BACKEND[actKey],
           cutoff_cycle: CYCLE_CONSTANTS.REASSESSMENT,
           cutoff_time: new Date(baseMs + 310_000).toISOString(),
           observations: obs2,
           baseline: {
             baseline_id: 'BL-APU01-v1',
-            asset_id: 'APU-01',
+            asset_id: liveSelectedAsset,
             tenant_id: DEMO_IDENTITIES.DEFAULT_TENANT_ID,
             baseline_origin: 'Feb 2020 Commissioning',
             operating_regime: 'LOADED & UNLOADED',
@@ -184,7 +226,7 @@ export const LiveEvaluationPanel: React.FC = () => {
 
       <ActionEvaluationCard
         evals={activeSet.evals}
-        apiRecords={isPrimary ? apiEvaluations : undefined}
+        apiRecords={Object.keys(apiEvaluations).length > 0 ? apiEvaluations : undefined}
         cycle={activeSet.cycle}
         idPrefix={prefix}
         engineFailure={engineFailure}

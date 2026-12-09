@@ -33,7 +33,7 @@ export const OperatorAssetsPage: React.FC = () => {
   }[opState.decision];
 
   const toneFor = (assetId: string, status: string) => {
-    if (assetId === 'APU-01' && opState.decision === 'Awaiting') return 'amber';
+    if (assetId === 'APU-TRN-01' && opState.decision === 'Awaiting') return 'amber';
     if (status.toLowerCase().includes('due') || status.toLowerCase().includes('alert')) return 'amber';
     if (status.toLowerCase().includes('operation')) return 'blue';
     return 'green';
@@ -66,7 +66,7 @@ export const OperatorAssetsPage: React.FC = () => {
             a.components.join(', '),
             <StatusTag
               key={`${a.asset_id}-s`}
-              label={a.asset_id === 'APU-01' ? apu01Status : a.status}
+              label={a.asset_id === 'APU-TRN-01' ? apu01Status : a.status}
               tone={toneFor(a.asset_id, a.status)}
             />,
           ])}

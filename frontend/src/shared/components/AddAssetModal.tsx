@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { TenantItem } from '../../core/models/workspace';
+import type { DatasetItem, TenantItem } from '../../core/models/workspace';
 import { useUiStore } from '../../core/store/useUiStore';
 import { adminRepository } from '../../features/admin/data/adminRepository';
 import { ModalDialog } from './ModalDialog';
@@ -19,8 +19,10 @@ export const AddAssetModal: React.FC = () => {
   const bumpRegistryVersion = useUiStore((s) => s.bumpRegistryVersion);
 
   const [tenants, setTenants] = useState<TenantItem[]>([]);
+  const [datasets, setDatasets] = useState<DatasetItem[]>([]);
   const [tenantName, setTenantName] = useState('Metro do Porto — Fleet Engineering');
   const [assetId, setAssetId] = useState('');
+  const [profileId, setProfileId] = useState('metropt3_air_compressor');
   const [assetType, setAssetType] = useState('Rotary Screw Air Compressor (APU)');
   const [componentName, setComponentName] = useState('');
   const [zipFile, setZipFile] = useState<File | null>(null);
@@ -47,6 +49,15 @@ export const AddAssetModal: React.FC = () => {
       .catch((err) => {
         showToast(err instanceof Error ? err.message : 'Unable to load tenant list.', 'alert');
       });
+    void adminRepository
+      .getDatasets()
+      .then((res) => {
+        setDatasets(res.datasets || []);
+        if (res.active_profile_id) {
+          setProfileId(res.active_profile_id);
+        }
+      })
+      .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, defaultTenant]);
 
@@ -71,6 +82,7 @@ export const AddAssetModal: React.FC = () => {
           asset_id: assetId.trim(),
           tenant_name: tenantName,
           asset_type: assetType,
+          profile_id: profileId,
           components: componentName
             .split(',')
             .map((s) => s.trim())
@@ -95,7 +107,7 @@ export const AddAssetModal: React.FC = () => {
     <ModalDialog
       isOpen={isOpen}
       title="Add New Asset"
-      subtitle="Register an industrial asset in Supabase and optionally upload a 17-sensor ZIP package."
+      subtitle="Register an industrial asset in Supabase under a configured dataset profile."
       onClose={close}
       footer={
         <>
@@ -140,7 +152,7 @@ export const AddAssetModal: React.FC = () => {
             id="modalAssetName"
             type="text"
             className="modal-input"
-            placeholder="e.g. EX-305"
+            placeholder="e.g. APU-TRN-05"
             value={assetId}
             onChange={(e) => {
               setAssetId(e.target.value);
@@ -169,6 +181,33 @@ export const AddAssetModal: React.FC = () => {
         </div>
 
         <div>
+          <label className="plabel" htmlFor="modalProfileId">
+            3b. Dataset Profile *
+          </label>
+          <select
+            id="modalProfileId"
+            className="modal-select"
+            value={profileId}
+            onChange={(e) => setProfileId(e.target.value)}
+          >
+            {datasets.length > 0 ? (
+              datasets.map((d) => (
+                <option key={d.profile_id || d.name} value={d.profile_id || 'metropt3_air_compressor'}>
+                  {d.name} ({d.status})
+                </option>
+              ))
+            ) : (
+              <>
+                <option value="metropt3_air_compressor">MetroPT-3 Air Production Unit (PILOT_ENABLED)</option>
+                <option value="uci_hydraulic_test_bench">UCI Hydraulic Test Bench (DEFERRED)</option>
+                <option value="scania_fleet">SCANIA Component X Fleet (DEFERRED)</option>
+                <option value="petrobras_3w">Petrobras 3W Oil Well (DEFERRED)</option>
+              </>
+            )}
+          </select>
+        </div>
+
+        <div>
           <label className="plabel" htmlFor="modalComponentType">
             4. Primary Component(s) *
           </label>
@@ -176,7 +215,7 @@ export const AddAssetModal: React.FC = () => {
             id="modalComponentType"
             type="text"
             className="modal-input"
-            placeholder="e.g. Axial Piston Main Pump, Hydraulic Circuit"
+            placeholder="e.g. Air Compressor, Dryer Towers, Oil Cooling Circuit"
             value={componentName}
             onChange={(e) => {
               setComponentName(e.target.value);

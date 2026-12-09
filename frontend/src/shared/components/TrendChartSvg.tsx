@@ -7,6 +7,7 @@ interface TrendChartSvgProps {
   history: TelemetryHistoryPoint[];
   primaryChannel?: string;
   secondaryChannel?: string;
+  primaryUnit?: string;
   thresholdLow?: number;
   nominalRef?: number;
 }
@@ -15,23 +16,19 @@ const getPointValue = (pt: TelemetryHistoryPoint, channel: string): number | nul
   if (pt.values && channel in pt.values) {
     return pt.values[channel] ?? null;
   }
-  if (channel === 'PS1' || channel === 'TP2') {
-    return pt.ps1 ?? pt.values?.TP2 ?? null;
-  }
-  if (channel === 'FS1' || channel === 'Oil_temperature') {
-    return pt.values?.Oil_temperature ?? pt.fs1 ?? null;
-  }
-  if (channel === 'TS1' || channel === 'Motor_current') {
-    return pt.values?.Motor_current ?? pt.ts1 ?? null;
-  }
+  const lowKey = channel.toLowerCase();
+  if (lowKey === 'ps1' && pt.ps1 !== undefined) return pt.ps1 ?? null;
+  if (lowKey === 'fs1' && pt.fs1 !== undefined) return pt.fs1 ?? null;
+  if (lowKey === 'ts1' && pt.ts1 !== undefined) return pt.ts1 ?? null;
   return null;
 };
 
 export const TrendChartSvg: React.FC<TrendChartSvgProps> = ({
   assetId,
   history,
-  primaryChannel = 'TP2',
-  secondaryChannel = 'Oil_temperature',
+  primaryChannel,
+  secondaryChannel,
+  primaryUnit,
   thresholdLow,
   nominalRef,
 }) => {
@@ -52,11 +49,20 @@ export const TrendChartSvg: React.FC<TrendChartSvgProps> = ({
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
 
+  const inferredKeys = Object.keys(history.find((pt) => pt.values && Object.keys(pt.values).length > 0)?.values || {});
   const isLegacyHydraulic = history.some((pt) => pt.ps1 !== undefined && !pt.values);
-  const effectivePrimary = isLegacyHydraulic ? 'PS1' : primaryChannel;
-  const effectiveSecondary = isLegacyHydraulic ? 'FS1' : secondaryChannel;
-  const refNominal = nominalRef ?? (effectivePrimary === 'PS1' ? 155 : 9.1);
-  const lowThresh = thresholdLow ?? (effectivePrimary === 'PS1' ? 146 : 7.5);
+  const effectivePrimary = primaryChannel || (isLegacyHydraulic ? 'PS1' : inferredKeys[0] || 'TP2');
+  const effectiveSecondary =
+    secondaryChannel || (isLegacyHydraulic ? 'FS1' : inferredKeys[1] || inferredKeys[0] || 'Oil_temperature');
+
+  const rawPrimValues = history
+    .map((p) => getPointValue(p, effectivePrimary))
+    .filter((v): v is number => v !== null && Number.isFinite(v));
+  const dataMax = rawPrimValues.length ? Math.max(...rawPrimValues) : 10;
+  const dataMin = rawPrimValues.length ? Math.min(...rawPrimValues) : 0;
+  const refNominal = nominalRef ?? (rawPrimValues.length ? dataMax : 9.1);
+  const lowThresh = thresholdLow ?? (rawPrimValues.length ? Math.max(0, dataMin + (dataMax - dataMin) * 0.25) : 7.5);
+  const unitSuffix = primaryUnit || (effectivePrimary === 'PS1' || effectivePrimary === 'TP2' ? 'b' : '');
 
   const primValues = history
     .map((p) => getPointValue(p, effectivePrimary))
@@ -143,10 +149,10 @@ export const TrendChartSvg: React.FC<TrendChartSvgProps> = ({
           strokeDasharray="3 3"
         />
         <text x="4" y={yPrim(refNominal) + 3} fontSize="8.5" fill={APP_COLORS.muted}>
-          {refNominal.toFixed(1)}b
+          {refNominal.toFixed(1)}{unitSuffix}
         </text>
         <text x="4" y={yPrim(lowThresh) + 3} fontSize="8.5" fill={APP_COLORS.red}>
-          {lowThresh.toFixed(1)}b
+          {lowThresh.toFixed(1)}{unitSuffix}
         </text>
 
         {secSegments.map((d, i) => (

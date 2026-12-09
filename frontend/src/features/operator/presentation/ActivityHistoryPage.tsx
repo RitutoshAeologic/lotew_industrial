@@ -58,11 +58,11 @@ export const ActivityHistoryPage: React.FC = () => {
     });
     items.push({
       title: 'Apr 18 compressor deviation delivered',
-      detail: 'LOADED TP2 7.38 bar, DV_pressure 2.01 bar, Oil_temperature 76.1 °C (observed)',
+      detail: 'LOADED TP2 7.10 bar, DV_pressure 1.70 bar, Oil_temperature 69.4 °C (observed)',
     });
     items.push({
       title: 'Commissioning baseline BL-APU01-v1 recorded',
-      detail: 'APU-01 · Feb 1, 2020 Healthy LOADED envelope',
+      detail: 'APU-TRN-01 · Feb 1, 2020 Healthy LOADED envelope',
     });
   }
 

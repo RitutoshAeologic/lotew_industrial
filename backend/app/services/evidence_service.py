@@ -7,7 +7,7 @@ Enforces deduplication, cryptographic hashing, and millisecond latency calculati
 from datetime import datetime
 import logging
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, List, Optional
 
 from ..adapters.hydraulic_adapter import HydraulicRigAdapter
 from ..adapters.metropt_adapter import MetroPTAdapter
@@ -17,6 +17,7 @@ from ..core.config import Settings, get_settings
 from ..core.database import DatabaseService
 from ..models.canonical import EvidenceItem
 from .dataset_profile_service import get_dataset_profile_service
+from .industrial_pipeline import get_shared_pipeline_service
 from .storage_service import StorageService
 
 logger = logging.getLogger("lotew.industrial.evidence")
@@ -194,14 +195,15 @@ class EvidenceService:
         self,
         cycle_id: int,
         tenant_id: str = "metro_porto",
-        asset_id: str = "APU-01",
+        asset_id: str = "APU-TRN-01",
         profile_id: Optional[str] = None,
         episode_id: Optional[str] = None,
         simulate_packet_loss_pct: float = 0.0,
         simulate_distortion: Optional[str] = None,
     ) -> EvidenceItem:
         """
-        Processes 5-min MetroPT-3 or 60s Hydraulic telemetry cycle according to asset profile.
+        Processes 5-min MetroPT-3 or 60s Hydraulic telemetry cycle according to asset profile,
+        persists raw Parquet + CanonicalObservation, and automatically triggers the 8-stage pipeline.
         Enforces idempotency: deduplicates if cycle has already been processed.
         """
         existing = self.database.find_cycle(tenant_id, asset_id, cycle_id)
@@ -234,15 +236,23 @@ class EvidenceService:
                 raw_file_name=raw_file_name,
                 raw_storage_path=storage_path,
                 raw_file_sha256=raw_sha256,
+                documented_time=canonical.timestamps.documented_time,
                 event_time=canonical.timestamps.event_time,
                 ingestion_time=canonical.timestamps.ingestion_time,
                 available_time=canonical.timestamps.available_time,
+                causal_replay_time=canonical.timestamps.causal_replay_time,
+                availability_basis=canonical.timestamps.availability_basis,
                 ingestion_latency_ms=canonical.timestamps.ingestion_latency_ms,
                 processing_latency_ms=canonical.timestamps.processing_latency_ms,
                 quality_flag=quality_flag,
                 canonical_data=canonical.model_dump(by_alias=True, mode="json"),
             )
-            return self.database.save_evidence(evidence_item)
+            saved = self.database.save_evidence(evidence_item)
+            try:
+                get_shared_pipeline_service().process_canonical_observation(canonical, cycle_id)
+            except Exception as exc:
+                logger.warning("Automatic 8-stage pipeline hook skipped for %s/%s: %s", asset_id, cycle_id, exc)
+            return saved
 
         canonical, parquet_bytes, raw_sha256, extra_meta = self.hydraulic_adapter.extract_canonical(
             cycle_id=cycle_id,
@@ -288,7 +298,7 @@ class EvidenceService:
         start_cycle: int = 1,
         end_cycle: int = 10,
         tenant_id: str = "metro_porto",
-        asset_id: str = "APU-01",
+        asset_id: str = "APU-TRN-01",
         profile_id: Optional[str] = None,
         episode_id: Optional[str] = None,
     ) -> List[EvidenceItem]:
@@ -302,6 +312,7 @@ class EvidenceService:
         existing_map = self.database.find_cycles_in_range(tenant_id, asset_id, start_cycle, end_cycle)
         cycles_to_process = [c for c in range(start_cycle, end_cycle + 1) if c not in existing_map]
         newly_created_items: List[EvidenceItem] = []
+        newly_canonicals: List[tuple[int, Any]] = []
         uploads_to_execute = []
 
         if resolved_profile.adapter_key == "metropt3" and cycles_to_process:
@@ -342,12 +353,15 @@ class EvidenceService:
                             event_time=canonical.timestamps.event_time,
                             ingestion_time=canonical.timestamps.ingestion_time,
                             available_time=canonical.timestamps.available_time,
+                            causal_replay_time=canonical.timestamps.causal_replay_time,
+                            availability_basis=canonical.timestamps.availability_basis,
                             ingestion_latency_ms=canonical.timestamps.ingestion_latency_ms,
                             processing_latency_ms=canonical.timestamps.processing_latency_ms,
                             quality_flag=extra_meta.get("quality_flag", "NOMINAL"),
                             canonical_data=canonical.model_dump(by_alias=True, mode="json"),
                         )
                     )
+                    newly_canonicals.append((cycle_id, canonical))
                 except Exception as e:
                     logger.error(f"Error processing MetroPT-3 window {cycle_id}: {e}", exc_info=True)
         else:
@@ -402,9 +416,14 @@ class EvidenceService:
             with ThreadPoolExecutor(max_workers=8) as executor:
                 list(executor.map(_upload_task, uploads_to_execute))
 
-        # 4. Batch Database Persistence (single chunked write)
+        # 4. Batch Database Persistence (single chunked write) & Auto-Pipeline Sync
         if newly_created_items:
             self.database.save_evidence_batch(newly_created_items)
+            for cy_id, can_obj in newly_canonicals:
+                try:
+                    get_shared_pipeline_service().process_canonical_observation(can_obj, cy_id)
+                except Exception as exc:
+                    logger.warning("Range pipeline hook skipped for %s/%s: %s", asset_id, cy_id, exc)
 
         # 5. Assemble and return full requested range in order
         all_results: List[EvidenceItem] = []

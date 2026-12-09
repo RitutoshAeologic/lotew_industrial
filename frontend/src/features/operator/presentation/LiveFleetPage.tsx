@@ -2,7 +2,11 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { APP_COLORS } from '../../../core/constants/appColors';
 import { DEMO_TELEMETRY_BY_ASSET } from '../../../core/data/demoFixtures';
-import type { AssetItem, ExpiryStatusResponse } from '../../../core/models/workspace';
+import type {
+  AssetItem,
+  DatasetProfile,
+  ExpiryStatusResponse,
+} from '../../../core/models/workspace';
 import { useOperatorStore } from '../../../core/store/useOperatorStore';
 import { useUiStore } from '../../../core/store/useUiStore';
 import { Callout } from '../../../shared/components/Callout';
@@ -32,9 +36,20 @@ export const LiveFleetPage: React.FC = () => {
   const setTelemetryForAsset = useOperatorStore((s) => s.setTelemetryForAsset);
 
   const [assets, setAssets] = useState<AssetItem[]>([]);
+  const [activeProfile, setActiveProfile] = useState<DatasetProfile | null>(null);
   const [selectedEpisode, setSelectedEpisode] = useState<string>('APR_18');
   const [expiryStatus, setExpiryStatus] = useState<ExpiryStatusResponse | null>(null);
   const [ingesting, setIngesting] = useState(false);
+  const prevExpiredRef = React.useRef<boolean>(false);
+
+  useEffect(() => {
+    void adminRepository
+      .getDatasets()
+      .then((res) => {
+        if (res.active_profile) setActiveProfile(res.active_profile);
+      })
+      .catch(() => {});
+  }, [registryVersion]);
 
   useEffect(() => {
     void adminRepository
@@ -84,21 +99,33 @@ export const LiveFleetPage: React.FC = () => {
 
   // Poll /operations/expiry-status every 30s to reflect 15-min TTL countdown / auto-expiry
   useEffect(() => {
+    prevExpiredRef.current = false;
     const fetchExpiry = () => {
       void operatorRepository
         .getExpiryStatus(liveSelectedAsset)
-        .then(setExpiryStatus)
+        .then((next) => {
+          setExpiryStatus(next);
+          if (next.is_expired && !prevExpiredRef.current) {
+            prevExpiredRef.current = true;
+            showToast(
+              `${liveSelectedAsset}: ${Math.round((next.ttl_seconds || 900) / 60)}-min TTL expired automatically — append-only GET MORE EVIDENCE issued.`,
+              { tone: 'alert', title: 'Automatic TTL Expiry' }
+            );
+          } else if (!next.is_expired) {
+            prevExpiredRef.current = false;
+          }
+        })
         .catch(() => {});
     };
     fetchExpiry();
     const timer = window.setInterval(fetchExpiry, 30_000);
     return () => window.clearInterval(timer);
-  }, [liveSelectedAsset]);
+  }, [liveSelectedAsset, showToast]);
 
   const feed =
     telemetryByAsset[liveSelectedAsset] ||
     DEMO_TELEMETRY_BY_ASSET[liveSelectedAsset] ||
-    DEMO_TELEMETRY_BY_ASSET['APU-01'];
+    DEMO_TELEMETRY_BY_ASSET['APU-TRN-01'];
 
   const isAlarmAsset =
     feed.operating_context === 'LOADED' &&
@@ -113,10 +140,10 @@ export const LiveFleetPage: React.FC = () => {
     assets.length > 0
       ? assets
       : [
-          { asset_id: 'APU-01', tenant: 'Metro do Porto — Fleet Engineering', type: 'Rotary Screw Air Compressor (APU)', components: ['Air Compressor', 'Dryer Towers'], status: 'Active' },
-          { asset_id: 'APU-02', tenant: 'Metro do Porto — Fleet Engineering', type: 'Rotary Screw Air Compressor (APU)', components: ['Air Compressor'], status: 'Active' },
-          { asset_id: 'APU-03', tenant: 'Metro Operations Control', type: 'Rotary Screw Air Compressor (APU)', components: ['Air Compressor', 'Dryer Valve DV'], status: 'In operation' },
-          { asset_id: 'APU-04', tenant: 'Metro Operations Control', type: 'Rotary Screw Air Compressor (APU)', components: ['Air Compressor', 'Oil Level Sensor'], status: 'Inspection due' },
+          { asset_id: 'APU-TRN-01', tenant: 'Metro do Porto — Fleet Engineering', type: 'Rotary Screw Air Compressor (APU)', components: ['Air Compressor', 'Dryer Towers'], status: 'Active' },
+          { asset_id: 'APU-TRN-02', tenant: 'Metro do Porto — Fleet Engineering', type: 'Rotary Screw Air Compressor (APU)', components: ['Air Compressor'], status: 'Active' },
+          { asset_id: 'APU-TRN-03', tenant: 'Metro Operations Control', type: 'Rotary Screw Air Compressor (APU)', components: ['Air Compressor', 'Dryer Valve DV'], status: 'In operation' },
+          { asset_id: 'APU-TRN-04', tenant: 'Metro Operations Control', type: 'Rotary Screw Air Compressor (APU)', components: ['Air Compressor', 'Oil Level Sensor'], status: 'Inspection due' },
         ];
 
   const selectedMeta = assetOptions.find((a) => a.asset_id === liveSelectedAsset);
@@ -258,13 +285,44 @@ export const LiveFleetPage: React.FC = () => {
               <TrendChartSvg
                 assetId={liveSelectedAsset}
                 history={feed.history_series}
-                primaryChannel="TP2"
-                secondaryChannel="Oil_temperature"
-                thresholdLow={7.5}
-                nominalRef={9.12}
+                primaryChannel={
+                  activeProfile?.chart_primary_channels?.[0] ||
+                  feed.chart_channels?.[0] ||
+                  feed.channels?.[0]?.channel
+                }
+                secondaryChannel={
+                  activeProfile?.chart_primary_channels?.[2] ||
+                  activeProfile?.chart_primary_channels?.[1] ||
+                  feed.chart_channels?.[2] ||
+                  feed.channels?.[1]?.channel
+                }
+                primaryUnit={
+                  activeProfile?.channels?.find(
+                    (c) =>
+                      c.channel ===
+                      (activeProfile?.chart_primary_channels?.[0] || feed.chart_channels?.[0])
+                  )?.unit || feed.channels?.[0]?.unit
+                }
+                thresholdLow={
+                  typeof activeProfile?.default_thresholds?.tp2_min_bar === 'number'
+                    ? activeProfile.default_thresholds.tp2_min_bar
+                    : typeof activeProfile?.default_thresholds?.ps1_inspect_min_bar === 'number'
+                      ? activeProfile.default_thresholds.ps1_inspect_min_bar
+                      : undefined
+                }
+                nominalRef={
+                  activeProfile?.channels?.find(
+                    (c) =>
+                      c.channel ===
+                      (activeProfile?.chart_primary_channels?.[0] || feed.chart_channels?.[0])
+                  )?.safe_loaded?.[1] ?? undefined
+                }
               />
               <div className="small muted" style={{ marginTop: '4px' }}>
-                5-minute windows over ~10s UCI MetroPT-3 telemetry (blue: TP2 bar, green: Oil_temperature °C). Gaps &gt;60s remain broken.
+                {activeProfile?.window_config
+                  ? `${Math.round(activeProfile.window_config.window_duration_seconds / 60)}-minute windows over ~${activeProfile.window_config.sampling_interval_seconds}s ${activeProfile.display_name} telemetry.`
+                  : 'Operational window telemetry.'}{' '}
+                Gaps &gt;{activeProfile?.window_config?.gap_threshold_seconds ?? 60}s remain broken.
               </div>
 
               <div className="chgrid">

@@ -98,7 +98,7 @@ class WorkspaceStore:
         ]
         self.assets: List[Dict[str, Any]] = [
             {
-                "asset_id": "APU-01",
+                "asset_id": "APU-TRN-01",
                 "tenant": "Metro do Porto — Fleet Engineering",
                 "type": "Rotary Screw Air Compressor (APU)",
                 "profile_id": "metropt3_air_compressor",
@@ -108,7 +108,7 @@ class WorkspaceStore:
                 "last": "Apr 18 Episode · Window #4",
             },
             {
-                "asset_id": "APU-02",
+                "asset_id": "APU-TRN-02",
                 "tenant": "Metro do Porto — Fleet Engineering",
                 "type": "Rotary Screw Air Compressor (APU)",
                 "profile_id": "metropt3_air_compressor",
@@ -118,7 +118,7 @@ class WorkspaceStore:
                 "last": "Feb 1 Baseline · Window #1",
             },
             {
-                "asset_id": "APU-03",
+                "asset_id": "APU-TRN-03",
                 "tenant": "Metro Operations Control",
                 "type": "Rotary Screw Air Compressor (APU)",
                 "profile_id": "metropt3_air_compressor",
@@ -128,7 +128,7 @@ class WorkspaceStore:
                 "last": "May 29 Episode · Window #6",
             },
             {
-                "asset_id": "APU-04",
+                "asset_id": "APU-TRN-04",
                 "tenant": "Metro Operations Control",
                 "type": "Rotary Screw Air Compressor (APU)",
                 "profile_id": "metropt3_air_compressor",
@@ -139,8 +139,8 @@ class WorkspaceStore:
             },
         ]
         self.baselines: Dict[str, Dict[str, Any]] = {
-            "APU-01": {
-                "asset_id": "APU-01",
+            "APU-TRN-01": {
+                "asset_id": "APU-TRN-01",
                 "baseline_id": "BL-APU01-v1",
                 "profile_id": "metropt3_air_compressor",
                 "cycle": 1,
@@ -163,9 +163,9 @@ class WorkspaceStore:
             },
         }
         self.claims: List[Dict[str, Any]] = [
-            {"claim_id": "CLM-APU01-2020-04", "asset_id": "APU-01", "rental_party": "Metro do Porto — Line 3 Fleet", "component": "Air Leak / Pneumatic Pressure Loss (Apr 18, 2020)", "amount_demo_usd": 14200.0, "status": "Under Claim Replay Review · Apr 18 Episode"},
-            {"claim_id": "CLM-APU01-2020-05", "asset_id": "APU-01", "rental_party": "Metro do Porto — Line 3 Fleet", "component": "High Oil Temp & Air Leak Progression (May 29–30, 2020)", "amount_demo_usd": 22800.0, "status": "Evidence Audit · May 29–30 Episode"},
-            {"claim_id": "CLM-APU01-2020-06", "asset_id": "APU-01", "rental_party": "Metro do Porto — Line 3 Fleet", "component": "Air Leak Repair & Post-Repair Restart (Jun 5–8, 2020)", "amount_demo_usd": 9600.0, "status": "Post-Repair Baseline v2 Verification"},
+            {"claim_id": "CLM-APU01-2020-04", "asset_id": "APU-TRN-01", "rental_party": "Metro do Porto — Line 3 Fleet", "component": "Air Leak / Pneumatic Pressure Loss (Apr 18, 2020)", "amount_demo_usd": 14200.0, "status": "Under Claim Replay Review · Apr 18 Episode"},
+            {"claim_id": "CLM-APU01-2020-05", "asset_id": "APU-TRN-01", "rental_party": "Metro do Porto — Line 3 Fleet", "component": "High Oil Temp & Air Leak Progression (May 29–30, 2020)", "amount_demo_usd": 22800.0, "status": "Evidence Audit · May 29–30 Episode"},
+            {"claim_id": "CLM-APU01-2020-06", "asset_id": "APU-TRN-01", "rental_party": "Metro do Porto — Line 3 Fleet", "component": "Air Leak Repair & Post-Repair Restart (Jun 5–8, 2020)", "amount_demo_usd": 9600.0, "status": "Post-Repair Baseline v2 Verification"},
         ]
         self.custom_standards: Dict[str, Dict[str, Any]] = {}
 
@@ -225,13 +225,32 @@ async def list_datasets(store: WorkspaceStore = Depends(get_workspace_store)) ->
     ev_stats = store.sb.count_evidence_streams() if store.sb.connected else None
     ev_count = ev_stats["total"] if ev_stats else 0
 
+    tenant_map = {
+        "metropt3_air_compressor": "Metro do Porto — Fleet Engineering",
+        "uci_hydraulic_test_bench": "Hydraulic Demo Lab",
+        "scania_fleet": "SCANIA Commercial Fleet",
+        "petrobras_3w": "Petrobras Offshore Operations",
+    }
+    format_map = {
+        "metropt3_air_compressor": "CSV / ZSTD Parquet (~10s raw, 5m windows)",
+        "uci_hydraulic_test_bench": "TXT / Parquet (100Hz/10Hz/1Hz)",
+        "scania_fleet": "CSV Operational Histograms (Deferred)",
+        "petrobras_3w": "Parquet / CSV Subsea Transients (Deferred)",
+    }
+    records_map = {
+        "metropt3_air_compressor": f"1,516,948 master CSV rows · 44,518 episode rows ({ev_count:,} synced)",
+        "uci_hydraulic_test_bench": "2,205 cycles (Deferred)",
+        "scania_fleet": "Deferred (Awaiting workshop & counter alignment)",
+        "petrobras_3w": "Deferred (Portability benchmark)",
+    }
+
     datasets_list = [
         {
             "profile_id": p.profile_id,
             "name": p.display_name,
-            "tenant": "Metro do Porto — Fleet Engineering" if p.adapter_key == "metropt3" else "Hydraulic Demo Lab",
-            "format": "CSV / ZSTD Parquet" if p.adapter_key == "metropt3" else "TXT / Parquet",
-            "records": f"32,545 episode rows ({ev_count:,} synced)" if p.adapter_key == "metropt3" else "2,205 cycles (Deferred)",
+            "tenant": tenant_map.get(p.profile_id, "Industrial Tenant"),
+            "format": format_map.get(p.profile_id, "CSV / Parquet"),
+            "records": records_map.get(p.profile_id, "Deferred"),
             "status": "PILOT_ENABLED" if p.is_active else p.status,
             "asset_class": p.asset_class,
             "provisional_status": p.provisional_status,
@@ -298,7 +317,15 @@ async def create_asset(req: AssetCreate, store: WorkspaceStore = Depends(get_wor
         "last": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
     }
     store.assets.insert(0, a)
-    store.sb.upsert_asset(a["asset_id"], a["tenant"], a["type"], a["components"], a["status"])
+    store.sb.upsert_asset(
+        a["asset_id"],
+        a["tenant"],
+        a["type"],
+        a["components"],
+        a["status"],
+        profile_id=a["profile_id"],
+        operating_context=a["operating_context"],
+    )
     if a["asset_id"] not in store.baselines:
         default_channels = [
             {
@@ -327,6 +354,7 @@ async def get_asset_baseline(
     store: WorkspaceStore = Depends(get_workspace_store),
     pipeline: IndustrialPipelineService = Depends(get_pipeline_service),
 ) -> Dict[str, Any]:
+    resolved_asset_id = "APU-TRN-01" if asset_id == "APU-01" else asset_id
     if version and ("v2" in version.lower()) and "BL-APU01-v2" in pipeline.baselines:
         bl = pipeline.baselines["BL-APU01-v2"]
         return {
@@ -343,23 +371,23 @@ async def get_asset_baseline(
             "signoff_actor": bl.signoff_actor,
             "signoff_at": bl.signoff_at.isoformat() if bl.signoff_at else None,
             "note": bl.baseline_origin,
-            "channels": store.baselines.get("APU-01", {}).get("channels", []),
+            "channels": store.baselines.get("APU-TRN-01", {}).get("channels", []),
         }
 
     if store.sb.connected:
-        db_bl = store.sb.fetch_baseline(asset_id)
+        db_bl = store.sb.fetch_baseline(resolved_asset_id)
         if db_bl:
             return db_bl
 
-    if asset_id in store.baselines:
-        return store.baselines[asset_id]
+    if resolved_asset_id in store.baselines:
+        return store.baselines[resolved_asset_id]
 
     assets = await list_assets(None, True, store)
-    if any(a["asset_id"] == asset_id for a in assets):
+    if any(a["asset_id"] in (asset_id, resolved_asset_id) for a in assets):
         return {
             "asset_id": asset_id,
             "baseline_id": f"BL-{asset_id}-v1",
-            "profile_id": get_dataset_profile_service().get_profile_for_asset(asset_id).profile_id,
+            "profile_id": get_dataset_profile_service().get_profile_for_asset(resolved_asset_id).profile_id,
             "cycle": 1,
             "baseline_version": f"BL-{asset_id}-v1",
             "validity_status": "UNVERIFIED_STABILITY",
@@ -368,7 +396,7 @@ async def get_asset_baseline(
             "required_active_windows": 6,
             "independently_verified": False,
             "note": "Initial compressor baseline record; no whole-machine certification implied.",
-            "channels": store.baselines["APU-01"]["channels"],
+            "channels": store.baselines["APU-TRN-01"]["channels"],
         }
     raise HTTPException(status_code=404, detail=f"Baseline for {asset_id} not found")
 
@@ -379,15 +407,16 @@ async def create_or_update_baseline(
     req: BaselineCreate,
     store: WorkspaceStore = Depends(get_workspace_store),
 ) -> Dict[str, Any]:
-    channels = req.channels or store.baselines["APU-01"]["channels"]
+    resolved_asset_id = "APU-TRN-01" if asset_id == "APU-01" else asset_id
+    channels = req.channels or store.baselines["APU-TRN-01"]["channels"]
     tenant_id = "metro_porto"
     if store.sb.connected:
         assets = await list_assets(None, True, store)
-        matched = next((a for a in assets if a["asset_id"] == asset_id), None)
+        matched = next((a for a in assets if a["asset_id"] in (asset_id, resolved_asset_id)), None)
         if matched and matched.get("tenant_id"):
             tenant_id = str(matched["tenant_id"])
-    bl = store.sb.upsert_baseline(tenant_id=tenant_id, asset_id=asset_id, cycle=req.cycle, channels=channels, note=req.note)
-    store.baselines[asset_id] = bl
+    bl = store.sb.upsert_baseline(tenant_id=tenant_id, asset_id=resolved_asset_id, cycle=req.cycle, channels=channels, note=req.note)
+    store.baselines[resolved_asset_id] = bl
     return bl
 
 
@@ -401,8 +430,9 @@ async def verify_baseline_signoff(
     Stage-2 Post-Repair Baseline v2 independent sign-off endpoint.
     Advances maturation ONLY when Stage 1 clean active windows + sign-off are satisfied.
     """
+    resolved_asset = "APU-TRN-01" if asset_id == "APU-01" else asset_id
     checked = pipeline.verify_baseline_v2_signoff(
-        asset_id=asset_id,
+        asset_id=resolved_asset,
         baseline_id=req.baseline_id,
         verifier_id=req.verifier_id,
         approve=True,
@@ -414,6 +444,7 @@ async def verify_baseline_signoff(
         detail=f"{req.notes or 'Post-repair steady telemetry verified'} ({checked.clean_active_windows}/{checked.required_active_windows} clean windows)",
         recorded_by=req.verifier_id,
     )
+    is_promoted = checked.validity_status.value == "VERIFIED"
     return PostRepairSignoffResponse(
         baseline_id=checked.baseline_id,
         asset_id=checked.asset_id,
@@ -424,7 +455,11 @@ async def verify_baseline_signoff(
         independently_verified=checked.independently_verified,
         signoff_actor=checked.signoff_actor,
         signoff_at=checked.signoff_at,
-        message=f"{checked.baseline_id} verified and promoted ({checked.clean_active_windows}/{checked.required_active_windows} LOADED windows).",
+        message=(
+            f"{checked.baseline_id} verified and promoted ({checked.clean_active_windows}/{checked.required_active_windows} LOADED windows)."
+            if is_promoted
+            else f"Stage-2 sign-off recorded for {checked.baseline_id}; awaiting Stage-1 completion ({checked.clean_active_windows}/{checked.required_active_windows} clean LOADED windows)."
+        ),
     )
 
 
@@ -435,6 +470,10 @@ def _metropt_episode_telemetry(asset_id: str, episode: str = "APR_18") -> Dict[s
     profile = get_dataset_profile_service().get_profile_for_asset(asset_id)
 
     ep_map = {
+        "APU-TRN-01": episode or "APR_18",
+        "APU-TRN-02": "FEB_HEALTHY",
+        "APU-TRN-03": "MAY_29",
+        "APU-TRN-04": "JUN_05_08",
         "APU-01": episode or "APR_18",
         "APU-02": "FEB_HEALTHY",
         "APU-03": "MAY_29",
@@ -550,28 +589,29 @@ def _metropt_episode_telemetry(asset_id: str, episode: str = "APR_18") -> Dict[s
 @router.get("/assets/{asset_id}/telemetry")
 async def get_asset_telemetry(
     asset_id: str,
-    episode: str = Query("APR_18", description="MetroPT-3 episode filter"),
+    episode: Optional[str] = Query(None, description="Optional MetroPT-3 episode filter"),
     store: WorkspaceStore = Depends(get_workspace_store),
     pipeline: IndustrialPipelineService = Depends(get_pipeline_service),
 ) -> Dict[str, Any]:
+    resolved_asset = "APU-TRN-01" if asset_id == "APU-01" else asset_id
     if store.sb.connected:
-        real_feed = store.sb.fetch_real_telemetry(asset_id)
+        real_feed = store.sb.fetch_real_telemetry(resolved_asset, episode=episode)
         if real_feed:
             real_feed["expiry_status"] = compute_asset_expiry_status(
-                pipeline, asset_id, sweeper_enabled=get_settings().ENABLE_TTL_SWEEPER
+                pipeline, resolved_asset, sweeper_enabled=get_settings().ENABLE_TTL_SWEEPER
             ).model_dump(mode="json")
             return real_feed
 
-    data = _metropt_episode_telemetry(asset_id, episode=episode)
+    data = _metropt_episode_telemetry(resolved_asset, episode=episode or "APR_18")
     data["expiry_status"] = compute_asset_expiry_status(
-        pipeline, asset_id, sweeper_enabled=get_settings().ENABLE_TTL_SWEEPER
+        pipeline, resolved_asset, sweeper_enabled=get_settings().ENABLE_TTL_SWEEPER
     ).model_dump(mode="json")
     return data
 
 
 @router.get("/operations/expiry-status", response_model=ExpiryStatusResponse)
 async def get_operations_expiry_status(
-    asset_id: str = Query("APU-01"),
+    asset_id: str = Query("APU-TRN-01"),
     trigger_sweep: bool = Query(False, description="Optionally execute one idempotent append-only sweep check"),
     pipeline: IndustrialPipelineService = Depends(get_pipeline_service),
 ) -> ExpiryStatusResponse:

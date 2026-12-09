@@ -31,10 +31,10 @@ let mockUsers: UserItem[] = [
 ];
 
 const mockAssets: AssetItem[] = [
-  { asset_id: 'APU-01', tenant: 'Metro do Porto — Fleet Engineering', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'LOADED', components: ['Air Compressor', 'Dryer Towers', 'Oil Cooling Circuit'], last: 'Apr 18 · W.4', status: 'Active' },
-  { asset_id: 'APU-02', tenant: 'Metro do Porto — Fleet Engineering', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'UNLOADED', components: ['Air Compressor', 'Dryer Towers'], last: 'Feb 1 · W.1', status: 'Active' },
-  { asset_id: 'APU-03', tenant: 'Metro Operations Control', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'LOADED', components: ['Air Compressor', 'Dryer Valve DV'], last: 'May 29 · W.6', status: 'In operation' },
-  { asset_id: 'APU-04', tenant: 'Metro Operations Control', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'SENSOR_GAP', components: ['Air Compressor', 'Oil Level Sensor'], last: 'Jun 5–8 · W.2', status: 'Inspection due' },
+  { asset_id: 'APU-TRN-01', tenant: 'Metro do Porto — Fleet Engineering', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'LOADED', components: ['Air Compressor', 'Dryer Towers', 'Oil Cooling Circuit'], last: 'Apr 18 · W.4', status: 'Active' },
+  { asset_id: 'APU-TRN-02', tenant: 'Metro do Porto — Fleet Engineering', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'UNLOADED', components: ['Air Compressor', 'Dryer Towers'], last: 'Feb 1 · W.1', status: 'Active' },
+  { asset_id: 'APU-TRN-03', tenant: 'Metro Operations Control', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'LOADED', components: ['Air Compressor', 'Dryer Valve DV'], last: 'May 29 · W.6', status: 'In operation' },
+  { asset_id: 'APU-TRN-04', tenant: 'Metro Operations Control', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'SENSOR_GAP', components: ['Air Compressor', 'Oil Level Sensor'], last: 'Jun 5–8 · W.2', status: 'Inspection due' },
 ];
 
 const mockCustomStandards: CustomActionStandard[] = [];
@@ -75,8 +75,10 @@ export const adminRepositoryMock: AdminRepository = {
       pilot_enabled: 'MetroPT-3 Air Production Unit (APU)',
       active_profile_id: 'metropt3_air_compressor',
       datasets: [
-        { profile_id: 'metropt3_air_compressor', name: 'MetroPT-3 Air Production Unit (APU)', tenant: 'Metro do Porto — Fleet Engineering', format: 'CSV / ZSTD Parquet', records: '32,545 episode rows', status: 'PILOT_ENABLED', asset_class: 'AIR_COMPRESSOR', provisional_status: 'PROVISIONAL_ILLUSTRATIVE' },
+        { profile_id: 'metropt3_air_compressor', name: 'MetroPT-3 Air Production Unit (APU)', tenant: 'Metro do Porto — Fleet Engineering', format: 'CSV / ZSTD Parquet', records: '1,516,948 master CSV rows · 44,518 episode rows', status: 'PILOT_ENABLED', asset_class: 'AIR_COMPRESSOR', provisional_status: 'PROVISIONAL_ILLUSTRATIVE' },
         { profile_id: 'uci_hydraulic_test_bench', name: 'UCI Hydraulic Test Bench (Deferred)', tenant: 'Hydraulic Demo Lab', format: 'TXT / Parquet', records: '2,205 cycles (Deferred)', status: 'DEFERRED', asset_class: 'HYDRAULIC_RIG' },
+        { profile_id: 'scania_fleet', name: 'SCANIA Component X Fleet (Deferred)', tenant: 'Deferred Registry', format: 'CSV / Parquet', records: 'Schema adapter registered', status: 'DEFERRED', asset_class: 'HEAVY_TRUCK_APU' },
+        { profile_id: 'petrobras_3w', name: 'Petrobras 3W Oil Well (Deferred)', tenant: 'Deferred Registry', format: 'CSV / Parquet', records: 'Schema adapter registered', status: 'DEFERRED', asset_class: 'OFFSHORE_WELL' },
       ],
     };
   },

@@ -17,9 +17,9 @@ export const ActiveAlarmsPage: React.FC = () => {
 
   useEffect(() => {
     if (opState.decision === 'Awaiting') {
-      showToast('Compressor deviation on APU-01 (TP2 7.38 bar, DV_pressure 2.01 bar) awaits review.', {
+      showToast('Compressor deviation on APU-TRN-01 (TP2 7.10 bar, DV_pressure 1.70 bar) awaits review.', {
         tone: 'alert',
-        title: 'Active Deviation · APU-01',
+        title: 'Active Deviation · APU-TRN-01',
       });
     }
     void operatorRepository
@@ -40,8 +40,8 @@ export const ActiveAlarmsPage: React.FC = () => {
   const alarmRows: React.ReactNode[][] = [
     [
       'Apr 18 · Window #4',
-      'APU-01',
-      'LOADED TP2 7.38 bar (<7.5) & DV_pressure 2.01 bar',
+      'APU-TRN-01',
+      'LOADED TP2 7.10 bar (<7.5) & DV_pressure 1.70 bar',
       <StatusTag key="lvl2" label="Level 2" tone="redtag" />,
       <StatusTag
         key="1"
@@ -57,9 +57,9 @@ export const ActiveAlarmsPage: React.FC = () => {
       <StatusTag key={`dec-${i}`} label={log.decision} tone="green" />,
     ]),
     [
-      'May 29 · Window #6',
-      'APU-03',
-      'Oil_temperature 76.65 °C, DV_pressure 5.99 bar',
+      'May 29–30 · Window #1',
+      'APU-TRN-03',
+      'TP2 8.44 bar, Oil_temperature 71.28 °C (1,035s gap follow-up)',
       <StatusTag key="lvl1" label="Level 2" tone="amber" />,
       <StatusTag key="2" label="Acknowledged" tone="green" />,
     ],

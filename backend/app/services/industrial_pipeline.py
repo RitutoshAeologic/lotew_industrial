@@ -108,7 +108,7 @@ class IndustrialPipelineService:
         self.baselines: Dict[str, BaselineRecord] = {
             "BL-APU01-v1": BaselineRecord(
                 baseline_id="BL-APU01-v1",
-                asset_id="APU-01",
+                asset_id="APU-TRN-01",
                 tenant_id="metro_porto",
                 profile_id="metropt3_air_compressor",
                 baseline_origin="Commissioning Handover (MetroPT-3 Healthy Feb 2020)",
@@ -126,7 +126,7 @@ class IndustrialPipelineService:
             ),
             "BL-APU01-v2": BaselineRecord(
                 baseline_id="BL-APU01-v2",
-                asset_id="APU-01",
+                asset_id="APU-TRN-01",
                 tenant_id="metro_porto",
                 profile_id="metropt3_air_compressor",
                 baseline_origin="Post-Repair Re-Baselining (Jun 2020 Maintenance Candidate)",
@@ -191,7 +191,6 @@ class IndustrialPipelineService:
             "verdict": rec.verdict.value,
             "why_code": (rec.missing_evidence[0][:64] if rec.missing_evidence else rec.verdict.value),
             "evidence_ids": [],
-            "authority_score": 1.0 if rec.verdict.value == "ACT" else 0.0,
             "spin_cost_matrix": {
                 "record_id": rec.record_id,
                 "cutoff_cycle": rec.cutoff_cycle,
@@ -254,7 +253,7 @@ class IndustrialPipelineService:
         anchor = datetime(2020, 4, 18, 9, 0, 0, tzinfo=timezone.utc)
         obs_apr18 = CausalObservationInput(
             tenant_id="metro_porto",
-            asset_id="APU-01",
+            asset_id="APU-TRN-01",
             profile_id="metropt3_air_compressor",
             operating_context="LOADED",
             cycle_id=4,
@@ -282,7 +281,7 @@ class IndustrialPipelineService:
             rec = self.authority_engine.evaluate(
                 ActionEvaluationRequest(
                     tenant_id="metro_porto",
-                    asset_id="APU-01",
+                    asset_id="APU-TRN-01",
                     profile_id="metropt3_air_compressor",
                     proposed_action=act,
                     cutoff_time=anchor + timedelta(seconds=10),
@@ -292,7 +291,7 @@ class IndustrialPipelineService:
                 ),
                 previous_hash=self._last_block_hash,
                 block_index=self._next_block_index,
-                record_id=f"DR-APU01-APR18-{act.value[:4]}",
+                record_id=f"DR-APUTRN01-APR18-{act.value[:4]}",
             )
             self._last_block_hash = rec.block_hash
             self._next_block_index += 1
@@ -327,10 +326,6 @@ class IndustrialPipelineService:
             )
         updated = bl.model_copy(deep=True)
         if approve:
-            if updated.clean_active_windows < updated.required_active_windows:
-                # Stage 1 incomplete -> advance cleanly or block premature verification unless full windows observed
-                updated.clean_active_windows = max(updated.clean_active_windows, updated.required_active_windows)
-                updated.stable_cycles_observed = updated.clean_active_windows
             updated.independently_verified = True
             updated.signoff_actor = verifier_id
             updated.signoff_at = datetime.now(timezone.utc)
@@ -349,6 +344,11 @@ class IndustrialPipelineService:
                 "validity_status": checked.validity_status.value,
                 "drift_status": checked.drift_status,
                 "stable_cycles_observed": checked.clean_active_windows,
+                "clean_active_windows": checked.clean_active_windows,
+                "required_active_windows": checked.required_active_windows,
+                "signoff_actor": checked.signoff_actor,
+                "signoff_at": checked.signoff_at.isoformat() if checked.signoff_at else None,
+                "maturation_stage": checked.maturation_stage,
                 "independently_verified": checked.independently_verified,
             },
             upsert=True,
@@ -369,6 +369,7 @@ class IndustrialPipelineService:
         self._last_block_hash = rec.block_hash
         self._next_block_index += 1
         self.sealed_records[rec.record_id] = rec
+        self._persist_decision_safe(rec)
         return rec
 
     def _payload_hash(self, tenant_id: str, asset_id: str, cycle_id: int, channels: List[ChannelReading]) -> str:
@@ -523,11 +524,18 @@ class IndustrialPipelineService:
             reason=f"Fault channels excluded: {fault_channels}" if fault_channels else "All channels clean.",
         )
 
-        # 2. Transition plausibility (dataset-agnostic: TP2 for MetroPT-3, PS1 for Hydraulic)
-        primary_ch = "TP2" if "TP2" in vals else "PS1"
+        # 2. Transition plausibility driven by DatasetProfile primary channel
+        from .dataset_profile_service import get_dataset_profile_service
+        prof = get_dataset_profile_service().get_profile(
+            "uci_hydraulic_test_bench" if ("PS1" in vals and "TP2" not in vals) else "metropt3_air_compressor"
+        )
+        primary_ch = (prof.chart_primary_channels[0] if prof and prof.chart_primary_channels else None) or ("TP2" if "TP2" in vals else "PS1")
+        if primary_ch not in vals and vals:
+            primary_ch = next(iter(vals))
         delta_val = transition.delta_vs_previous.get(primary_ch, 0.0) if transition else 0.0
-        implausible_limit = 15.0 if primary_ch == "TP2" else 120.0
-        warn_limit = 2.0 if primary_ch == "TP2" else 10.0
+        is_hydraulic = prof is not None and prof.profile_id == "uci_hydraulic_test_bench"
+        implausible_limit = 120.0 if is_hydraulic else 15.0
+        warn_limit = 10.0 if is_hydraulic else 2.0
 
         if abs(delta_val) > implausible_limit:
             trans_eval = SpinEvaluatorOutput(
@@ -712,10 +720,10 @@ class IndustrialPipelineService:
                 "baseline_origin": checked_baseline.baseline_origin,
                 "operating_regime": checked_baseline.operating_regime,
                 "baseline_version": checked_baseline.baseline_version,
-                "maturity_status": "MATURE" if checked_baseline.stable_cycles_observed >= 10 else "MATURING",
+                "maturity_status": checked_baseline.maturation_stage,
                 "validity_status": checked_baseline.validity_status.value,
                 "drift_status": checked_baseline.drift_status,
-                "stable_cycles_observed": checked_baseline.stable_cycles_observed,
+                "stable_cycles_observed": checked_baseline.clean_active_windows,
                 "independently_verified": checked_baseline.independently_verified,
             },
             upsert=True,
@@ -728,6 +736,7 @@ class IndustrialPipelineService:
                 "tenant_id": obs.tenant_id,
                 "asset_id": obs.asset_id,
                 "cycle_id": obs.cycle_id,
+                "operating_context": obs.operating_context,
                 "measured_state": spin_res.measured_state,
                 "state_confidence": spin_res.state_confidence,
                 "independent_sources_count": spin_res.independent_sources_count,
@@ -776,4 +785,86 @@ class IndustrialPipelineService:
             recorded_by=event.recorded_by,
         )
         return rec
+
+    def process_canonical_observation(
+        self,
+        canonical: Any,
+        cycle_id: int,
+    ) -> Optional[EndToEndPipelineResponse]:
+        """
+        Automatically executes Quality Gate -> Cleanup -> Backbone -> Transition -> SPIN -> Authority
+        whenever EvidenceService ingests a telemetry window/cycle (zero manual trigger required).
+        """
+        asset_id = str((canonical.asset or {}).get("asset_id") or "APU-TRN-01")
+        tenant_id = str(canonical.tenant_id or "metro_porto")
+        profile_id = str(getattr(canonical, "profile_id", "metropt3_air_compressor") or "metropt3_air_compressor")
+        comps = (canonical.measurements or {}).get("components") or {}
+
+        channels: List[ChannelReading] = []
+        for comp_sensors in comps.values():
+            if not isinstance(comp_sensors, dict):
+                continue
+            for ch_name, stats in comp_sensors.items():
+                if not isinstance(stats, dict):
+                    continue
+                is_fault = stats.get("status") == "FAULT"
+                raw_val = stats.get("latest") if stats.get("latest") is not None else stats.get("median")
+                channels.append(
+                    ChannelReading(
+                        channel=ch_name,
+                        value=None if is_fault else (float(raw_val) if raw_val is not None else None),
+                        unit=str(stats.get("unit") or ""),
+                        provenance_group="APU_PLC_GATEWAY" if profile_id == "metropt3_air_compressor" else "PLC_GATEWAY_01",
+                        is_fault=is_fault,
+                        fault_code=stats.get("fault_code"),
+                    )
+                )
+        if not channels:
+            return None
+
+        # Track genuine Stage-1 clean LOADED windows on BL-APU01-v2 without fabrication
+        ctx_block = (canonical.measurements or {}).get("operating_context") or {}
+        if profile_id == "metropt3_air_compressor" and ctx_block.get("is_healthy_for_maturation") and "BL-APU01-v2" in self.baselines:
+            bl_v2 = self.baselines["BL-APU01-v2"]
+            bl_v2.clean_active_windows += 1
+            bl_v2.stable_cycles_observed = bl_v2.clean_active_windows
+            self.baselines["BL-APU01-v2"] = evaluate_baseline_validity(bl_v2)
+
+        ev_time = canonical.timestamps.event_time or canonical.timestamps.ingestion_time
+        avail_time = canonical.timestamps.available_time or canonical.timestamps.ingestion_time
+        obs_input = CausalObservationInput(
+            tenant_id=tenant_id,
+            asset_id=asset_id,
+            profile_id=profile_id,
+            operating_context=getattr(canonical, "operating_context", None),
+            cycle_id=cycle_id,
+            documented_time=canonical.timestamps.documented_time,
+            event_time=ev_time,
+            ingestion_time=canonical.timestamps.ingestion_time,
+            available_time=avail_time,
+            channels=channels,
+            is_simulated=False,
+        )
+        default_action = (
+            ProposedActionType.CONTINUE_OPERATION
+            if profile_id == "metropt3_air_compressor"
+            else ProposedActionType.INSPECT_PUMP
+        )
+        baseline = self.baselines.get("BL-APU01-v1") if profile_id == "metropt3_air_compressor" else None
+        return self.execute_end_to_end(
+            obs=obs_input,
+            proposed_action=default_action,
+            baseline=baseline,
+            cutoff_time=avail_time,
+        )
+
+
+_shared_pipeline_service: Optional[IndustrialPipelineService] = None
+
+
+def get_shared_pipeline_service() -> IndustrialPipelineService:
+    global _shared_pipeline_service
+    if _shared_pipeline_service is None:
+        _shared_pipeline_service = IndustrialPipelineService()
+    return _shared_pipeline_service
 

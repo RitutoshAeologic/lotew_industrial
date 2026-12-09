@@ -4,7 +4,7 @@ import {
   CYCLE_CONSTANTS,
   DEMO_IDENTITIES,
 } from '../../../core/constants/appConstants';
-import { makeLinkedEventContent } from '../../../core/data/demoFixtures';
+import { makeLinkedEventContent, DEMO_TELEMETRY_BY_ASSET } from '../../../core/data/demoFixtures';
 import { useLedgerStore } from '../../../core/store/useLedgerStore';
 import { useOperatorStore } from '../../../core/store/useOperatorStore';
 import { useUiStore } from '../../../core/store/useUiStore';
@@ -14,6 +14,8 @@ import { VerdictTag } from '../../../shared/components/StatusTag';
 import { operatorRepository } from '../data/operatorRepository';
 
 export const AlertPanel: React.FC = () => {
+  const liveSelectedAsset = useOperatorStore((s) => s.liveSelectedAsset);
+  const telemetryByAsset = useOperatorStore((s) => s.telemetryByAsset);
   const opState = useOperatorStore((s) => s.opState);
   const liveSet = useOperatorStore((s) => s.liveSet);
   const apiEvaluations = useOperatorStore((s) => s.apiEvaluations);
@@ -45,10 +47,15 @@ export const AlertPanel: React.FC = () => {
     const targetRecordId =
       apiEvaluations[act]?.record_id || `DR-LIVE-${liveSet.cycle}-${ACTION_META[act].code}`;
 
+    const feed = telemetryByAsset[liveSelectedAsset] || DEMO_TELEMETRY_BY_ASSET[liveSelectedAsset];
+    const observedSummary = feed?.channels?.length
+      ? feed.channels.slice(0, 3).map((c) => `${c.channel} ${c.value} ${c.unit}`).join(', ')
+      : 'Telemetry snapshot unavailable';
+
     try {
       await operatorRepository.logAlertAction({
-        asset_id: 'APU-01',
-        cycle_id: liveSet.cycle,
+        asset_id: liveSelectedAsset,
+        cycle_id: feed?.cycle || liveSet.cycle,
         action: backendAction,
         operator_user_id: DEMO_IDENTITIES.OPERATOR_EMAIL,
       });
@@ -86,8 +93,8 @@ export const AlertPanel: React.FC = () => {
 
     prependDecision({
       time: `Today ${nowTime}`,
-      asset: 'APU-01',
-      observed: 'TP2 7.38 bar, DV_pressure 2.01 bar, Oil_temp 76.1 °C',
+      asset: liveSelectedAsset,
+      observed: observedSummary,
       verdict: `${ACTION_META[act].name}: ${liveSet.evals[act].verdict}`,
       decision:
         choice === 'ServiceRequested'
@@ -160,14 +167,19 @@ export const AlertPanel: React.FC = () => {
     showToast('Outcome recorded as a new linked event (simulated).');
   };
 
+  const liveFeed = telemetryByAsset[liveSelectedAsset] || DEMO_TELEMETRY_BY_ASSET[liveSelectedAsset];
+  const liveObservedText = liveFeed?.channels?.length
+    ? liveFeed.channels.slice(0, 4).map((c) => `${c.channel} ${c.value} ${c.unit}`).join(', ')
+    : 'TP2 7.10 bar, DV_pressure 1.70 bar, Oil_temperature 69.4 °C';
+
   return (
-    <SectionCard title="Alert · APU-01 (Apr 18 Air Leak)">
+    <SectionCard title={`Alert · ${liveSelectedAsset} (${liveFeed?.episode_id || 'APR_18'})`}>
       <div className="four">
         <div className="part">
           <div className="plabel">1 · Observed or inferred condition</div>
           <p>
-            <b>Observed (LOADED):</b> TP2 7.38 bar (-19.1%), DV_pressure 2.01 bar, Oil_temperature 76.1 °C (+35.4%).{' '}
-            <b>Inferred, not confirmed:</b> consistent with compressed air leak.
+            <b>Observed ({liveFeed?.operating_context || 'LOADED'}):</b> {liveObservedText}.{' '}
+            <b>Inferred, not confirmed:</b> anomaly / operating state inferred from telemetry.
           </p>
         </div>
 

@@ -11,16 +11,16 @@ import type {
 import type { YardRepository } from './yardRepository';
 
 const mockYardAssets: AssetItem[] = [
-  { asset_id: 'APU-01', tenant: 'Metro do Porto — Fleet Engineering', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'LOADED', components: ['Air Compressor', 'Dryer Towers', 'Oil Cooling Circuit'], status: 'Claim under insurer review' },
-  { asset_id: 'APU-02', tenant: 'Metro do Porto — Fleet Engineering', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'UNLOADED', components: ['Air Compressor', 'Dryer Towers'], status: 'Active' },
-  { asset_id: 'APU-03', tenant: 'Metro Operations Control', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'LOADED', components: ['Air Compressor', 'Dryer Valve DV'], status: 'In operation' },
-  { asset_id: 'APU-04', tenant: 'Metro Operations Control', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'SENSOR_GAP', components: ['Air Compressor', 'Oil Level Sensor'], status: 'Inspection due' },
+  { asset_id: 'APU-TRN-01', tenant: 'Metro do Porto — Fleet Engineering', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'LOADED', components: ['Air Compressor', 'Dryer Towers', 'Oil Cooling Circuit'], status: 'Claim under insurer review' },
+  { asset_id: 'APU-TRN-02', tenant: 'Metro do Porto — Fleet Engineering', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'UNLOADED', components: ['Air Compressor', 'Dryer Towers'], status: 'Active' },
+  { asset_id: 'APU-TRN-03', tenant: 'Metro Operations Control', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'LOADED', components: ['Air Compressor', 'Dryer Valve DV'], status: 'In operation' },
+  { asset_id: 'APU-TRN-04', tenant: 'Metro Operations Control', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'SENSOR_GAP', components: ['Air Compressor', 'Oil Level Sensor'], status: 'Inspection due' },
 ];
 
 const mockClaims: ClaimItem[] = [
-  { claim_id: 'CLM-APU01-2020-04', asset_id: 'APU-01', rental_party: 'Metro do Porto — Line 3 Fleet', component: 'Air Leak / Pneumatic Pressure Loss (Apr 18, 2020)', amount_demo_usd: 14200, status: 'Under Claim Replay Review · Apr 18 Episode' },
-  { claim_id: 'CLM-APU01-2020-05', asset_id: 'APU-01', rental_party: 'Metro do Porto — Line 3 Fleet', component: 'High Oil Temp & Air Leak Progression (May 29–30, 2020)', amount_demo_usd: 22800, status: 'Evidence Audit · May 29–30 Episode' },
-  { claim_id: 'CLM-APU01-2020-06', asset_id: 'APU-01', rental_party: 'Metro do Porto — Line 3 Fleet', component: 'Air Leak Repair & Post-Repair Restart (Jun 5–8, 2020)', amount_demo_usd: 9600, status: 'Post-Repair Baseline v2 Verification' },
+  { claim_id: 'CLM-APU01-2020-04', asset_id: 'APU-TRN-01', rental_party: 'Metro do Porto — Line 3 Fleet', component: 'Air Leak / Pneumatic Pressure Loss (Apr 18, 2020)', amount_demo_usd: 14200, status: 'Under Claim Replay Review · Apr 18 Episode' },
+  { claim_id: 'CLM-APU01-2020-05', asset_id: 'APU-TRN-01', rental_party: 'Metro do Porto — Line 3 Fleet', component: 'High Oil Temp & Air Leak Progression (May 29–30, 2020)', amount_demo_usd: 22800, status: 'Evidence Audit · May 29–30 Episode' },
+  { claim_id: 'CLM-APU01-2020-06', asset_id: 'APU-TRN-01', rental_party: 'Metro do Porto — Line 3 Fleet', component: 'Air Leak Repair & Post-Repair Restart (Jun 5–8, 2020)', amount_demo_usd: 9600, status: 'Post-Repair Baseline v2 Verification' },
 ];
 
 export const yardRepositoryMock: YardRepository = {
@@ -30,7 +30,7 @@ export const yardRepositoryMock: YardRepository = {
   async getBaseline(assetId: string, version?: string): Promise<AssetBaselineResponse> {
     if (version && version.toLowerCase().includes('v2')) {
       return {
-        ...(DEMO_BASELINES[assetId] || DEMO_BASELINES['APU-01']),
+        ...(DEMO_BASELINES[assetId] || DEMO_BASELINES['APU-TRN-01']),
         baseline_id: `BL-${assetId.replace('-', '')}-v2`,
         baseline_version: 'BL-v2',
         validity_status: 'UNVERIFIED_STABILITY',
@@ -42,7 +42,7 @@ export const yardRepositoryMock: YardRepository = {
         note: 'Post-repair Baseline v2 candidate (Two-Stage maturation: Stage 1 active LOADED windows + Stage 2 sign-off).',
       };
     }
-    return DEMO_BASELINES[assetId] || DEMO_BASELINES['APU-01'];
+    return DEMO_BASELINES[assetId] || DEMO_BASELINES['APU-TRN-01'];
   },
   async saveBaseline(assetId: string, req: BaselineCreateRequest): Promise<AssetBaselineResponse> {
     const bl: AssetBaselineResponse = {
@@ -51,7 +51,7 @@ export const yardRepositoryMock: YardRepository = {
       baseline_version: `BL-${assetId}-c${req.cycle}`,
       validity_status: 'UNVERIFIED_STABILITY',
       note: req.note,
-      channels: req.channels || DEMO_BASELINES['APU-01'].channels,
+      channels: req.channels || DEMO_BASELINES['APU-TRN-01'].channels,
     };
     DEMO_BASELINES[assetId] = bl;
     return bl;

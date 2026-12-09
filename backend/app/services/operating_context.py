@@ -18,11 +18,21 @@ from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field
 
-OperatingContextType = Literal["LOADED", "UNLOADED", "OFFLINE", "SENSOR_GAP", "STEADY_CYCLE"]
+OperatingContextType = Literal[
+    "LOADED",
+    "UNLOADED",
+    "STARTUP",
+    "OFFLINE",
+    "SENSOR_GAP",
+    "CONFLICTING",
+    "STEADY_CYCLE",
+]
+ContextProvenanceType = Literal["DIRECTLY_SUPPLIED", "INFERRED", "UNKNOWN"]
 
 
 class ContextClassificationResult(BaseModel):
     operating_context: OperatingContextType
+    provenance: ContextProvenanceType = "INFERRED"
     is_active_loaded: bool = False
     is_healthy_for_maturation: bool = False
     wait_restrictions: List[str] = Field(default_factory=list)
@@ -65,21 +75,25 @@ def classify_operating_context(
     current_event_time: Optional[datetime] = None,
     gap_seconds: Optional[float] = None,
     gap_threshold_seconds: float = 60.0,
+    supplied_context: Optional[str] = None,
 ) -> ContextClassificationResult:
     """
-    Deterministically classifies operating context from canonical channel readings.
-    Prevents UNLOADED/OFFLINE low TP2 readings from triggering false air-leak alerts.
+    Deterministically classifies operating context from canonical channel readings or supplied PLC mode.
+    Detects LOADED, UNLOADED, STARTUP, OFFLINE, SENSOR_GAP, and CONFLICTING states.
+    Prevents UNLOADED/OFFLINE/STARTUP readings from triggering false air-leak alerts or invalid baseline comparisons.
     """
     if profile_id == "uci_hydraulic_test_bench":
         ps1_fault = _is_fault(channel_values, "PS1")
         if ps1_fault:
             return ContextClassificationResult(
                 operating_context="SENSOR_GAP",
+                provenance="INFERRED",
                 missing_or_faulty_channels=["PS1"],
                 rationale="Mandatory PS1 channel missing or faulted.",
             )
         return ContextClassificationResult(
             operating_context="STEADY_CYCLE",
+            provenance="DIRECTLY_SUPPLIED" if supplied_context else "INFERRED",
             is_active_loaded=True,
             is_healthy_for_maturation=True,
             rationale="UCI Hydraulic 60s cycle.",
@@ -111,6 +125,7 @@ def classify_operating_context(
             reasons.append(f"missing/faulted channels: {', '.join(faulty)}")
         return ContextClassificationResult(
             operating_context="SENSOR_GAP",
+            provenance="INFERRED",
             is_active_loaded=False,
             is_healthy_for_maturation=False,
             wait_restrictions=wait_flags,
@@ -125,21 +140,75 @@ def classify_operating_context(
     oil_temp = _extract_value(channel_values, "Oil_temperature") or 0.0
     dv_pressure = _extract_value(channel_values, "DV_pressure") or 0.0
 
-    # OFFLINE when compressor motor is off
-    if motor_current < 0.5:
+    # Explicit PLC / caller override (tracked as DIRECTLY_SUPPLIED unless conflicting with physical limits)
+    if supplied_context and supplied_context in ("LOADED", "UNLOADED", "STARTUP", "OFFLINE"):
+        is_loaded = supplied_context == "LOADED"
+        in_healthy_loaded = (
+            is_loaded
+            and len(wait_flags) == 0
+            and tp2 >= 7.5
+            and oil_temp <= 75.0
+            and dv_pressure <= 1.0
+            and motor_current <= 9.0
+        )
         return ContextClassificationResult(
-            operating_context="OFFLINE",
+            operating_context=supplied_context,  # type: ignore[arg-type]
+            provenance="DIRECTLY_SUPPLIED",
+            is_active_loaded=is_loaded,
+            is_healthy_for_maturation=in_healthy_loaded,
+            wait_restrictions=wait_flags,
+            gap_seconds=computed_gap,
+            rationale=f"{supplied_context} (Directly Supplied; TP2={tp2:.2f} bar, Motor_current={motor_current:.2f} A).",
+        )
+
+    # CONFLICTING combinations (e.g. intake open COMP=0 but motor off < 1A, or valve closed COMP=1 while high outlet pressure >= 3 bar)
+    if (comp_valve is not None and comp_valve < 0.5 and motor_current < 1.0) or (
+        comp_valve is not None and comp_valve >= 0.5 and tp2 >= 3.0
+    ):
+        return ContextClassificationResult(
+            operating_context="CONFLICTING",
+            provenance="INFERRED",
             is_active_loaded=False,
             is_healthy_for_maturation=False,
             wait_restrictions=wait_flags,
             gap_seconds=computed_gap,
-            rationale=f"OFFLINE (Motor_current={motor_current:.2f} A < 0.5 A).",
+            rationale=(
+                f"CONFLICTING signals (COMP={comp_valve}, Motor_current={motor_current:.2f} A, TP2={tp2:.2f} bar)."
+            ),
         )
 
-    # UNLOADED when intake valve COMP == 1 (approx 3.5-4.9A idling, TP2 ~ 0 bar)
+    # OFFLINE when compressor motor is off (< 1.0 A)
+    if motor_current < 1.0:
+        return ContextClassificationResult(
+            operating_context="OFFLINE",
+            provenance="INFERRED",
+            is_active_loaded=False,
+            is_healthy_for_maturation=False,
+            wait_restrictions=wait_flags,
+            gap_seconds=computed_gap,
+            rationale=f"OFFLINE (Motor_current={motor_current:.2f} A < 1.0 A).",
+        )
+
+    # STARTUP inrush current (>= 8.4 A)
+    if motor_current >= 8.4:
+        return ContextClassificationResult(
+            operating_context="STARTUP",
+            provenance="INFERRED",
+            is_active_loaded=False,
+            is_healthy_for_maturation=False,
+            wait_restrictions=wait_flags,
+            gap_seconds=computed_gap,
+            rationale=(
+                f"STARTUP inrush transient (Motor_current={motor_current:.2f} A >= 8.4 A). "
+                "Transient startup behavior is excluded from steady LOADED leak comparison."
+            ),
+        )
+
+    # UNLOADED when intake valve COMP == 1 (approx 3.5-4.9A idling, near-zero TP2)
     if comp_valve is not None and comp_valve >= 0.5:
         return ContextClassificationResult(
             operating_context="UNLOADED",
+            provenance="INFERRED",
             is_active_loaded=False,
             is_healthy_for_maturation=False,
             wait_restrictions=wait_flags,
@@ -160,6 +229,7 @@ def classify_operating_context(
     )
     return ContextClassificationResult(
         operating_context="LOADED",
+        provenance="INFERRED",
         is_active_loaded=True,
         is_healthy_for_maturation=in_healthy_loaded,
         wait_restrictions=wait_flags,

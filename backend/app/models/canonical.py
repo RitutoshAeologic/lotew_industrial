@@ -27,6 +27,8 @@ class TimestampsBlock(BaseModel):
     event_time: Optional[datetime] = None
     ingestion_time: datetime = Field(default_factory=utc_now)
     available_time: datetime = Field(default_factory=utc_now)
+    causal_replay_time: Optional[datetime] = None
+    availability_basis: Optional[str] = None
     ingestion_latency_ms: Optional[float] = None
     processing_latency_ms: Optional[float] = None
 
@@ -84,6 +86,8 @@ class EvidenceItem(BaseModel):
     event_time: Optional[datetime] = None
     ingestion_time: datetime = Field(default_factory=utc_now)
     available_time: datetime = Field(default_factory=utc_now)
+    causal_replay_time: Optional[datetime] = None
+    availability_basis: Optional[str] = None
     ingestion_latency_ms: Optional[float] = None
     processing_latency_ms: Optional[float] = None
     quality_flag: str = "NOMINAL"
@@ -94,7 +98,7 @@ class EvidenceItem(BaseModel):
 class IngestCycleRequest(BaseModel):
     cycle_id: int = Field(..., ge=1, le=500000, description="Operational window/cycle index")
     tenant_id: str = Field(default="metro_porto", description="Logical multi-tenant identifier")
-    asset_id: str = Field(default="APU-01", description="Monitored industrial asset ID")
+    asset_id: str = Field(default="APU-TRN-01", description="Monitored industrial asset ID")
     profile_id: Optional[str] = Field(default=None, description="Optional dataset profile override")
     episode_id: Optional[str] = Field(default=None, description="Optional MetroPT-3 episode key (APR_18, MAY_29, JUN_05_08, FEB_HEALTHY)")
     simulate_packet_loss_pct: float = Field(default=0.0, ge=0.0, le=100.0, description="Optional packet loss simulation percentage")
@@ -105,7 +109,7 @@ class IngestRangeRequest(BaseModel):
     start_cycle: int = Field(default=1, ge=1, le=500000, description="Starting window/cycle number")
     end_cycle: int = Field(default=10, ge=1, le=500000, description="Ending window/cycle number")
     tenant_id: str = Field(default="metro_porto", description="Logical multi-tenant identifier")
-    asset_id: str = Field(default="APU-01", description="Monitored industrial asset ID")
+    asset_id: str = Field(default="APU-TRN-01", description="Monitored industrial asset ID")
     profile_id: Optional[str] = Field(default=None, description="Optional dataset profile override")
     episode_id: Optional[str] = Field(default=None, description="Optional MetroPT-3 episode key")
 

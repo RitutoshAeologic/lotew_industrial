@@ -34,11 +34,11 @@ from app.services.storage_service import StorageService
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("lotew.reset_to_metropt3")
 
-LEGACY_SHOWCASE_ASSETS = ["EX-204", "BOB-018", "EX-117", "LD-032"]
+LEGACY_SHOWCASE_ASSETS = ["EX-204", "BOB-018", "EX-117", "LD-032", "APU-01", "APU-02", "APU-03", "APU-04"]
 LEGACY_SHOWCASE_TENANTS = ["TEN-001", "TEN-002", "TEN-003", "TEN-004"]
-LEGACY_SHOWCASE_CLAIMS = ["DEMO-CLM-204", "DEMO-CLM-188"]
+LEGACY_SHOWCASE_CLAIMS = ["DEMO-CLM-204", "DEMO-CLM-188", "CLM-APU01-2020-04", "CLM-APU01-2020-05", "CLM-APU01-2020-06"]
 LEGACY_HYDRAULIC_STANDARDS = ["STD-INSP-v1", "STD-REPL-v1", "STD-CONT-v1"]
-LEGACY_BASELINES_ASSETS = ["EX-204", "BOB-018", "EX-117", "LD-032", "hydraulic_rig_01"]
+LEGACY_BASELINES_ASSETS = ["EX-204", "BOB-018", "EX-117", "LD-032", "hydraulic_rig_01", "APU-01"]
 
 METROPT3_TENANTS = [
     {
@@ -71,10 +71,12 @@ METROPT3_TENANTS = [
 
 METROPT3_ASSETS = [
     {
-        "asset_id": "APU-01",
+        "asset_id": "APU-TRN-01",
         "tenant_id": "metro_porto",
-        "asset_name": "Metro Train Compressor Unit APU-01 (Trainset 301)",
+        "asset_name": "Metro Train Compressor Unit APU-TRN-01 (Trainset 301)",
         "asset_type": "Rotary Screw Air Compressor (APU)",
+        "profile_id": "metropt3_air_compressor",
+        "operating_context": "LOADED",
         "status": "ACTIVE",
         "metadata": {
             "profile_id": "metropt3_air_compressor",
@@ -86,10 +88,12 @@ METROPT3_ASSETS = [
         },
     },
     {
-        "asset_id": "APU-02",
+        "asset_id": "APU-TRN-02",
         "tenant_id": "metro_porto",
-        "asset_name": "Metro Train Compressor Unit APU-02 (Trainset 302)",
+        "asset_name": "Metro Train Compressor Unit APU-TRN-02 (Trainset 302)",
         "asset_type": "Rotary Screw Air Compressor (APU)",
+        "profile_id": "metropt3_air_compressor",
+        "operating_context": "UNLOADED",
         "status": "ACTIVE",
         "metadata": {
             "profile_id": "metropt3_air_compressor",
@@ -99,10 +103,12 @@ METROPT3_ASSETS = [
         },
     },
     {
-        "asset_id": "APU-03",
+        "asset_id": "APU-TRN-03",
         "tenant_id": "metro_ops",
-        "asset_name": "Metro Train Compressor Unit APU-03 (Trainset 305)",
+        "asset_name": "Metro Train Compressor Unit APU-TRN-03 (Trainset 305)",
         "asset_type": "Rotary Screw Air Compressor (APU)",
+        "profile_id": "metropt3_air_compressor",
+        "operating_context": "LOADED",
         "status": "IN_OPERATION",
         "metadata": {
             "profile_id": "metropt3_air_compressor",
@@ -112,10 +118,12 @@ METROPT3_ASSETS = [
         },
     },
     {
-        "asset_id": "APU-04",
+        "asset_id": "APU-TRN-04",
         "tenant_id": "metro_ops",
-        "asset_name": "Metro Train Compressor Unit APU-04 (Trainset 309)",
+        "asset_name": "Metro Train Compressor Unit APU-TRN-04 (Trainset 309)",
         "asset_type": "Rotary Screw Air Compressor (APU)",
+        "profile_id": "metropt3_air_compressor",
+        "operating_context": "SENSOR_GAP",
         "status": "INSPECTION_DUE",
         "metadata": {
             "profile_id": "metropt3_air_compressor",
@@ -190,7 +198,7 @@ METROPT3_BASELINES = [
     {
         "baseline_id": "BL-APU01-v1",
         "tenant_id": "metro_porto",
-        "asset_id": "APU-01",
+        "asset_id": "APU-TRN-01",
         "baseline_origin": "Commissioning Handover (MetroPT-3 Healthy Feb 2020)",
         "operating_regime": "LOADED (COMP=0) & UNLOADED (COMP=1) Reference Envelope",
         "baseline_version": "v1",
@@ -218,7 +226,7 @@ METROPT3_BASELINES = [
     {
         "baseline_id": "BL-APU01-v2",
         "tenant_id": "metro_porto",
-        "asset_id": "APU-01",
+        "asset_id": "APU-TRN-01",
         "baseline_origin": "Post-Repair Re-Baselining (Jun 2020 Maintenance Candidate)",
         "operating_regime": "Two-Stage Maturation: 6 Clean Active LOADED Windows + Sign-Off",
         "baseline_version": "v2",
@@ -247,27 +255,27 @@ METROPT3_BASELINES = [
 
 METROPT3_CLAIMS = [
     {
-        "claim_id": "CLM-APU01-2020-04",
+        "claim_id": "CLM-APUTRN01-2020-04",
         "tenant_id": "metro_insurer",
-        "asset_id": "APU-01",
+        "asset_id": "APU-TRN-01",
         "rental_party": "Metro do Porto — Line 3 Fleet",
         "component_name": "Air Leak / Pneumatic Pressure Loss (Apr 18, 2020)",
         "amount_demo_usd": 14200,
         "status": "Under Claim Replay Review · Apr 18 Episode",
     },
     {
-        "claim_id": "CLM-APU01-2020-05",
+        "claim_id": "CLM-APUTRN01-2020-05",
         "tenant_id": "metro_insurer",
-        "asset_id": "APU-01",
+        "asset_id": "APU-TRN-01",
         "rental_party": "Metro do Porto — Line 3 Fleet",
         "component_name": "High Oil Temp & LPS Fault Progression (May 29–30, 2020)",
         "amount_demo_usd": 22800,
         "status": "Evidence Audit · May 29–30 Episode",
     },
     {
-        "claim_id": "CLM-APU01-2020-06",
+        "claim_id": "CLM-APUTRN01-2020-06",
         "tenant_id": "metro_insurer",
-        "asset_id": "APU-01",
+        "asset_id": "APU-TRN-01",
         "rental_party": "Metro do Porto — Line 3 Fleet",
         "component_name": "Air Leak Repair & Post-Repair Restart (Jun 5–8, 2020)",
         "amount_demo_usd": 9600,

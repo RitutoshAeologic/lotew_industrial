@@ -18,7 +18,7 @@ export const YardClaimsPage: React.FC = () => {
 
   // Modal state for submitting a damage claim
   const [isModalOpen, setModalOpen] = useState(false);
-  const [assetId, setAssetId] = useState('APU-01');
+  const [assetId, setAssetId] = useState('APU-TRN-01');
   const [rentalParty, setRentalParty] = useState('Metro do Porto — Line 3 Fleet');
   const [componentName, setComponentName] = useState('Dryer Valve / Pneumatic Air Leak Assembly');
   const [amountUsd, setAmountUsd] = useState('4500');
