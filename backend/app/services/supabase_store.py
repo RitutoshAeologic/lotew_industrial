@@ -108,46 +108,83 @@ class SupabaseWorkspaceClient:
             for idx, r in enumerate(rows, start=1):
                 perms = r.get("permissions")
                 meta = perms if isinstance(perms, dict) else {}
+                role = str(r.get("role") or "operator")
+                scope_val = r.get("user_scope") or ("PLATFORM_INTERNAL" if role == "admin" else "TENANT_SCOPED")
+                email_val = r.get("email") or meta.get("email") or r["user_id"]
+                name_val = r.get("full_name") or meta.get("name") or str(email_val).split("@")[0]
                 out.append({
                     "id": int(meta.get("numeric_id") or idx),
                     "uuid": r["id"],
-                    "name": meta.get("name") or str(r["user_id"]).split("@")[0],
-                    "email": meta.get("email") or r["user_id"],
-                    "role": r["role"],
-                    "scope": meta.get("scope") or r["tenant_id"],
-                    "status": meta.get("status") or "Active",
+                    "name": name_val,
+                    "email": email_val,
+                    "role": role,
+                    "tenant_id": r["tenant_id"],
+                    "scope": meta.get("scope") or ("All Tenants" if scope_val == "PLATFORM_INTERNAL" else r["tenant_id"]),
+                    "user_scope": scope_val,
+                    "insurer_org_id": r.get("insurer_org_id") or meta.get("insurer_org_id"),
+                    "status": str(r.get("status") or meta.get("status") or "ACTIVE"),
                     "active": meta.get("active") or "Supabase synced",
+                    "last_login_at": r.get("last_login_at"),
                 })
             return out
         except Exception as exc:
             logger.warning(f"fetch_users failed: {exc}")
             return None
 
-    def upsert_user(self, numeric_id: int, name: str, email: str, role: str, scope: str, status: str = "Active") -> bool:
+    def upsert_user(
+        self,
+        numeric_id: int,
+        name: str,
+        email: str,
+        role: str,
+        scope: str,
+        status: str = "Active",
+        password_hash: Optional[str] = None,
+        user_scope: Optional[str] = None,
+        insurer_org_id: Optional[str] = None,
+    ) -> bool:
         if not self._client:
             return False
         try:
-            tenant_id = self.ensure_tenant(
-                "hydraulic_lab" if scope.lower() == "all tenants" else scope,
-                industry="Platform" if scope.lower() == "all tenants" else "Equipment rental",
-            )
-            payload = {
+            resolved_user_scope = user_scope or ("PLATFORM_INTERNAL" if role == "admin" else "TENANT_SCOPED")
+            if scope.lower() == "all tenants":
+                tenant_id = self.ensure_tenant(
+                    "lotew_platform",
+                    industry="Platform Governance",
+                )
+            elif insurer_org_id and role == "insurer":
+                tenant_id = self.ensure_tenant(insurer_org_id, industry="Equipment Insurance")
+            else:
+                tenant_id = self.ensure_tenant(
+                    scope,
+                    industry="Equipment rental",
+                )
+            norm_email = email.strip().lower()
+            payload: Dict[str, Any] = {
                 "tenant_id": tenant_id,
-                "user_id": email,
+                "user_id": norm_email,
+                "email": norm_email,
+                "full_name": name,
                 "role": role,
+                "user_scope": resolved_user_scope,
+                "status": status.upper(),
+                "insurer_org_id": insurer_org_id,
                 "permissions": {
                     "numeric_id": numeric_id,
                     "name": name,
-                    "email": email,
+                    "email": norm_email,
                     "scope": scope,
                     "status": status,
+                    "insurer_org_id": insurer_org_id,
                     "active": "Just now",
                 },
             }
+            if password_hash:
+                payload["password_hash"] = password_hash
             existing = (
                 self._table("platform", "users_roles")
                 .select("id")
-                .eq("user_id", email)
+                .eq("user_id", norm_email)
                 .limit(1)
                 .execute()
                 .data
@@ -368,7 +405,11 @@ class SupabaseWorkspaceClient:
                 .eq("asset_id", asset_id)
             )
             rows = q.order("cycle_id", desc=True).limit(24).execute().data or []
-            if episode:
+            if not rows:
+                return None
+            first_cdata = rows[0].get("canonical_data") or {}
+            first_profile = rows[0].get("profile_id") or first_cdata.get("profile_id") or "metropt3_air_compressor"
+            if episode and first_profile == "metropt3_air_compressor":
                 ep_rows = [
                     r for r in rows
                     if ((r.get("canonical_data") or {}).get("source") or {}).get("episode_id") == episode
@@ -381,8 +422,6 @@ class SupabaseWorkspaceClient:
             else:
                 rows = rows[:12]
             rows = list(reversed(rows))
-            if not rows:
-                return None
 
             from .dataset_profile_service import get_dataset_profile_service
             from .operating_context import classify_operating_context
@@ -487,11 +526,19 @@ class SupabaseWorkspaceClient:
             return [
                 {
                     "claim_id": r["claim_id"],
+                    "tenant_id": r.get("tenant_id"),
                     "asset_id": r["asset_id"],
                     "rental_party": r["rental_party"],
                     "component": r["component_name"],
                     "amount_demo_usd": float(r["amount_demo_usd"]),
                     "status": r["status"],
+                    "incident_start_time": r.get("incident_start_time"),
+                    "incident_end_time": r.get("incident_end_time"),
+                    "lead_in_hours": int(r.get("lead_in_hours") or 24),
+                    "assigned_insurer_id": r.get("assigned_insurer_id"),
+                    "assigned_insurer_name": r.get("assigned_insurer_name"),
+                    "baseline_id": r.get("baseline_id"),
+                    "replay_scope": r.get("replay_scope") or "CLAIM_WINDOW_ONLY",
                 }
                 for r in rows
             ]
@@ -499,7 +546,23 @@ class SupabaseWorkspaceClient:
             logger.warning(f"fetch_claims failed: {exc}")
             return None
 
-    def insert_claim(self, claim_id: str, tenant_id: str, asset_id: str, rental_party: str, component_name: str, amount_demo_usd: float, status: str) -> bool:
+    def insert_claim(
+        self,
+        claim_id: str,
+        tenant_id: str,
+        asset_id: str,
+        rental_party: str,
+        component_name: str,
+        amount_demo_usd: float,
+        status: str,
+        incident_start_time: Optional[str] = None,
+        incident_end_time: Optional[str] = None,
+        lead_in_hours: int = 24,
+        assigned_insurer_id: Optional[str] = None,
+        assigned_insurer_name: Optional[str] = None,
+        baseline_id: Optional[str] = None,
+        replay_scope: str = "CLAIM_WINDOW_ONLY",
+    ) -> bool:
         if not self._client:
             return False
         try:
@@ -511,6 +574,13 @@ class SupabaseWorkspaceClient:
                 "component_name": component_name,
                 "amount_demo_usd": amount_demo_usd,
                 "status": status,
+                "incident_start_time": incident_start_time,
+                "incident_end_time": incident_end_time,
+                "lead_in_hours": lead_in_hours,
+                "assigned_insurer_id": assigned_insurer_id,
+                "assigned_insurer_name": assigned_insurer_name,
+                "baseline_id": baseline_id,
+                "replay_scope": replay_scope,
             }).execute()
             return True
         except Exception as exc:
@@ -566,6 +636,325 @@ class SupabaseWorkspaceClient:
             return True
         except Exception as exc:
             logger.warning(f"insert_linked_event failed: {exc}")
+            return False
+
+    def fetch_baseline_versions(self, asset_id: Optional[str] = None) -> Optional[List[Dict[str, Any]]]:
+        if not self._client:
+            return None
+        try:
+            q = self._table("industrial", "baseline_versions").select("*")
+            if asset_id:
+                q = q.eq("asset_id", asset_id)
+            return q.order("created_at", desc=False).execute().data or []
+        except Exception as exc:
+            logger.warning(f"fetch_baseline_versions failed: {exc}")
+            return None
+
+
+    # ── Auth, Invites, Password Resets & Insurer Orgs ─────────────────────────
+
+    def fetch_user_by_email(self, email: str) -> Optional[Dict[str, Any]]:
+        if not self._client:
+            return None
+        try:
+            target = email.strip().lower()
+            rows = self._table("platform", "users_roles").select("*").execute().data or []
+            for r in rows:
+                perms = r.get("permissions") if isinstance(r.get("permissions"), dict) else {}
+                row_email = str(r.get("email") or perms.get("email") or r.get("user_id") or "").strip().lower()
+                if row_email == target:
+                    role = str(r.get("role") or "operator")
+                    return {
+                        "id": str(r.get("id") or ""),
+                        "user_id": r.get("user_id"),
+                        "email": row_email,
+                        "full_name": r.get("full_name") or perms.get("name") or row_email.split("@")[0],
+                        "role": role,
+                        "tenant_id": r.get("tenant_id"),
+                        "user_scope": r.get("user_scope") or ("PLATFORM_INTERNAL" if role == "admin" else "TENANT_SCOPED"),
+                        "insurer_org_id": r.get("insurer_org_id") or perms.get("insurer_org_id"),
+                        "password_hash": r.get("password_hash"),
+                        "status": str(r.get("status") or perms.get("status") or "ACTIVE").upper(),
+                        "last_login_at": r.get("last_login_at"),
+                    }
+            return None
+        except Exception as exc:
+            logger.warning(f"fetch_user_by_email failed: {exc}")
+            return None
+
+    def update_user_password(self, email: str, password_hash: str) -> bool:
+        if not self._client:
+            return False
+        try:
+            self._table("platform", "users_roles").update({
+                "password_hash": password_hash,
+                "status": "ACTIVE",
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }).eq("user_id", email.strip().lower()).execute()
+            return True
+        except Exception as exc:
+            logger.warning(f"update_user_password failed: {exc}")
+            return False
+
+    def touch_user_login(self, email: str) -> None:
+        if not self._client:
+            return
+        try:
+            self._table("platform", "users_roles").update({
+                "last_login_at": datetime.now(timezone.utc).isoformat(),
+            }).eq("user_id", email.strip().lower()).execute()
+        except Exception as exc:
+            logger.warning(f"touch_user_login failed: {exc}")
+
+    def create_invite(self, row: Dict[str, Any]) -> bool:
+        if not self._client:
+            return False
+        try:
+            self._table("platform", "user_invites").insert(row).execute()
+            return True
+        except Exception as exc:
+            logger.warning(f"create_invite failed: {exc}")
+            return False
+
+    def list_invites(self) -> Optional[List[Dict[str, Any]]]:
+        if not self._client:
+            return None
+        try:
+            return (
+                self._table("platform", "user_invites")
+                .select("*")
+                .order("created_at", desc=True)
+                .execute()
+                .data
+                or []
+            )
+        except Exception as exc:
+            logger.warning(f"list_invites failed: {exc}")
+            return None
+
+    def fetch_invite_by_token_hash(self, token_hash: str) -> Optional[Dict[str, Any]]:
+        if not self._client:
+            return None
+        try:
+            rows = (
+                self._table("platform", "user_invites")
+                .select("*")
+                .eq("token_hash", token_hash)
+                .limit(1)
+                .execute()
+                .data
+                or []
+            )
+            return rows[0] if rows else None
+        except Exception as exc:
+            logger.warning(f"fetch_invite_by_token_hash failed: {exc}")
+            return None
+
+    def mark_invite_accepted(self, invite_id: str) -> bool:
+        if not self._client:
+            return False
+        try:
+            self._table("platform", "user_invites").update({
+                "status": "ACCEPTED",
+                "accepted_at": datetime.now(timezone.utc).isoformat(),
+            }).eq("invite_id", invite_id).execute()
+            return True
+        except Exception as exc:
+            logger.warning(f"mark_invite_accepted failed: {exc}")
+            return False
+
+    def create_password_reset(self, row: Dict[str, Any]) -> bool:
+        if not self._client:
+            return False
+        try:
+            self._table("platform", "password_resets").insert(row).execute()
+            return True
+        except Exception as exc:
+            logger.warning(f"create_password_reset failed: {exc}")
+            return False
+
+    def fetch_reset_by_token_hash(self, token_hash: str) -> Optional[Dict[str, Any]]:
+        if not self._client:
+            return None
+        try:
+            rows = (
+                self._table("platform", "password_resets")
+                .select("*")
+                .eq("token_hash", token_hash)
+                .limit(1)
+                .execute()
+                .data
+                or []
+            )
+            return rows[0] if rows else None
+        except Exception as exc:
+            logger.warning(f"fetch_reset_by_token_hash failed: {exc}")
+            return None
+
+    def mark_reset_used(self, reset_id: str) -> bool:
+        if not self._client:
+            return False
+        try:
+            self._table("platform", "password_resets").update({
+                "status": "USED",
+                "used_at": datetime.now(timezone.utc).isoformat(),
+            }).eq("reset_id", reset_id).execute()
+            return True
+        except Exception as exc:
+            logger.warning(f"mark_reset_used failed: {exc}")
+            return False
+
+    def fetch_insurers(self) -> Optional[List[Dict[str, Any]]]:
+        if not self._client:
+            return None
+        try:
+            rows = self._table("platform", "tenants").select("*").order("created_at").execute().data or []
+            out: List[Dict[str, Any]] = []
+            for r in rows:
+                meta = r.get("metadata") if isinstance(r.get("metadata"), dict) else {}
+                domain = str(r.get("domain") or "")
+                industry = str(meta.get("industry") or domain or "Equipment Insurance")
+                if str(r["tenant_id"]).startswith("INS-"):
+                    out.append({
+                        "insurer_org_id": r["tenant_id"],
+                        "name": r["name"],
+                        "industry": industry,
+                        "status": r.get("status") or "ACTIVE",
+                    })
+            return out
+        except Exception as exc:
+            logger.warning(f"fetch_insurers failed: {exc}")
+            return None
+
+    def upsert_insurer(self, insurer_org_id: str, name: str, industry: str = "Equipment Insurance", status: str = "ACTIVE") -> bool:
+        if not self._client:
+            return False
+        try:
+            domain = re.sub(r"[^A-Z0-9]+", "_", industry.upper()).strip("_") or "EQUIPMENT_INSURANCE"
+            self._table("platform", "tenants").upsert(
+                {
+                    "tenant_id": insurer_org_id,
+                    "name": name,
+                    "domain": domain[:64],
+                    "status": status.upper()[:32],
+                    "metadata": {"industry": industry, "role": "insurer"},
+                },
+                on_conflict="tenant_id",
+            ).execute()
+            return True
+        except Exception as exc:
+            logger.warning(f"upsert_insurer failed: {exc}")
+            return False
+
+    def fetch_evidence_streams_in_window(
+        self,
+        asset_id: str,
+        start_iso: Optional[str] = None,
+        end_iso: Optional[str] = None,
+        limit: int = 500,
+    ) -> Optional[List[Dict[str, Any]]]:
+        if not self._client:
+            return None
+        try:
+            q = (
+                self._table("industrial", "evidence_streams")
+                .select("*")
+                .eq("asset_id", asset_id)
+                .order("event_time", desc=False)
+                .limit(limit)
+            )
+            if start_iso:
+                q = q.gte("event_time", start_iso)
+            if end_iso:
+                q = q.lte("event_time", end_iso)
+            return q.execute().data or []
+        except Exception as exc:
+            logger.warning(f"fetch_evidence_streams_in_window failed: {exc}")
+            return None
+
+    def insert_evidence_windows(self, rows: List[Dict[str, Any]]) -> bool:
+        if not self._client or not rows:
+            return False
+        try:
+            self._table("industrial", "evidence_streams").insert(rows).execute()
+            return True
+        except Exception:
+            ok = False
+            for r in rows:
+                try:
+                    existing = (
+                        self._table("industrial", "evidence_streams")
+                        .select("id")
+                        .eq("tenant_id", r["tenant_id"])
+                        .eq("asset_id", r["asset_id"])
+                        .eq("cycle_id", r["cycle_id"])
+                        .limit(1)
+                        .execute()
+                        .data
+                    )
+                    if existing:
+                        self._table("industrial", "evidence_streams").update(r).eq("id", existing[0]["id"]).execute()
+                    else:
+                        self._table("industrial", "evidence_streams").insert(r).execute()
+                    ok = True
+                except Exception as inner:
+                    logger.warning(f"insert_evidence_windows row failed: {inner}")
+            return ok
+
+    def fetch_decisions(
+        self,
+        tenant_id: Optional[str] = None,
+        asset_id: Optional[str] = None,
+        limit: int = 250,
+    ) -> Optional[List[Dict[str, Any]]]:
+        if not self._client:
+            return None
+        try:
+            q = (
+                self._table("industrial", "decisions")
+                .select("*")
+                .order("created_at", desc=False)
+                .limit(limit)
+            )
+            if tenant_id:
+                q = q.eq("tenant_id", tenant_id)
+            if asset_id:
+                q = q.eq("asset_id", asset_id)
+            return q.execute().data or []
+        except Exception as exc:
+            logger.warning(f"fetch_decisions failed: {exc}")
+            return None
+
+    def upsert_dataset_profile(self, profile_dict: Dict[str, Any]) -> bool:
+        if not self._client:
+            return False
+        try:
+            row = {
+                "profile_id": profile_dict["profile_id"],
+                "display_name": profile_dict["display_name"],
+                "asset_class": profile_dict["asset_class"],
+                "adapter_key": profile_dict.get("adapter_key") or "dynamic_csv",
+                "schema_version": profile_dict.get("schema_version") or "canonical_observation.v1",
+                "channels_json": profile_dict.get("channels_json") or [],
+                "operating_modes_json": profile_dict.get("operating_modes_json") or ["LOADED", "UNLOADED", "OFFLINE"],
+                "default_thresholds_json": profile_dict.get("default_thresholds_json") or {},
+                "window_config_json": profile_dict.get("window_config_json") or {},
+                "chart_primary_channels_json": profile_dict.get("chart_primary_channels_json") or [],
+                "action_standard_ids_json": profile_dict.get("action_standard_ids_json") or ["STD-COMP-INSP-v1", "STD-COMP-CONT-v1"],
+                "provisional_notes": profile_dict.get("provisional_notes") or "",
+                "status": profile_dict.get("status") or "STANDBY",
+                "is_active": bool(profile_dict.get("is_active", False)),
+                "source_type": profile_dict.get("source_type") or "CUSTOM_CSV",
+                "created_by": profile_dict.get("created_by"),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }
+            self._table("platform", "dataset_profiles").upsert(
+                row,
+                on_conflict="profile_id",
+            ).execute()
+            return True
+        except Exception as exc:
+            logger.warning(f"upsert_dataset_profile failed: {exc}")
             return False
 
 

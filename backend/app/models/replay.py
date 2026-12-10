@@ -101,6 +101,7 @@ class ClaimDeterminationResponse(BaseModel):
     status: str
     determination: str
     notes: str
+    reviewer_user_id: Optional[str] = None
     note_scope: str = "INDEPENDENT_INSURER_RECORD_NOT_LOTEW_CORE"
     recorded_at: datetime = Field(default_factory=utc_now)
     dossier_download_url: str
@@ -127,8 +128,9 @@ class PostRepairSignoffRequest(BaseModel):
     """Stage 2 independent sign-off for post-repair Baseline v2 promotion."""
     asset_id: str = "APU-TRN-01"
     baseline_id: str = "BL-APU01-v2"
-    verifier_id: str = "chief.engineer@metro-porto.example.test"
+    verifier_id: str = "inspector@metro-porto.example.test"
     verifier_provenance_group: str = "INDEPENDENT_QA_SIGN_OFF"
+    approve: bool = True
     notes: Optional[str] = "Post-repair steady-state telemetry verified."
 
 

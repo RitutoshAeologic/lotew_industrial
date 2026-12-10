@@ -5,6 +5,7 @@ import {
   ACTION_META,
   CYCLE_CONSTANTS,
   DEMO_IDENTITIES,
+  ENABLE_SANDBOX_CONTROLS,
 } from '../../../core/constants/appConstants';
 import {
   DEMO_TELEMETRY_BY_ASSET,
@@ -14,6 +15,7 @@ import {
   makeEvalRecordContent,
 } from '../../../core/data/demoFixtures';
 import type { CausalObservationInput, DemoDecisionRecord } from '../../../core/models/authority';
+import { useAuthStore } from '../../../core/store/useAuthStore';
 import { useLedgerStore } from '../../../core/store/useLedgerStore';
 import { useOperatorStore } from '../../../core/store/useOperatorStore';
 import { useUiStore } from '../../../core/store/useUiStore';
@@ -24,6 +26,7 @@ import { StatusTag, VerdictTag } from '../../../shared/components/StatusTag';
 import { operatorRepository } from '../data/operatorRepository';
 
 export const LiveEvaluationPanel: React.FC = () => {
+  const authUser = useAuthStore((s) => s.user);
   const liveSelectedAsset = useOperatorStore((s) => s.liveSelectedAsset);
   const engineFailure = useOperatorStore((s) => s.engineFailure);
   const toggleEngineFailure = useOperatorStore((s) => s.toggleEngineFailure);
@@ -45,11 +48,14 @@ export const LiveEvaluationPanel: React.FC = () => {
   const prefix = isPrimary ? 'DR-LIVE' : `DR-LIVE-${liveSelectedAsset.replace(/[^A-Za-z0-9]/g, '')}`;
   const currentFeed = telemetryByAsset[liveSelectedAsset] || DEMO_TELEMETRY_BY_ASSET[liveSelectedAsset];
 
+  const activeTenantId = authUser?.tenant_id || DEMO_IDENTITIES.DEFAULT_TENANT_ID;
+  const canSubmitIndependentQa = authUser?.role === 'inspector' || authUser?.role === 'admin';
+
   React.useEffect(() => {
     if (!currentFeed || !currentFeed.channels?.length) return;
     const obsTs = currentFeed.timestamp || new Date().toISOString();
     const obs: CausalObservationInput = {
-      tenant_id: DEMO_IDENTITIES.DEFAULT_TENANT_ID,
+      tenant_id: activeTenantId,
       asset_id: liveSelectedAsset,
       profile_id: currentFeed.profile_id || 'metropt3_air_compressor',
       operating_context: currentFeed.operating_context,
@@ -69,7 +75,7 @@ export const LiveEvaluationPanel: React.FC = () => {
     for (const actKey of ACTION_ISSUE_ORDER) {
       void operatorRepository
         .evaluateAction({
-          tenant_id: DEMO_IDENTITIES.DEFAULT_TENANT_ID,
+          tenant_id: activeTenantId,
           asset_id: liveSelectedAsset,
           profile_id: currentFeed.profile_id || 'metropt3_air_compressor',
           proposed_action: ACTION_KEY_TO_BACKEND[actKey],
@@ -81,7 +87,7 @@ export const LiveEvaluationPanel: React.FC = () => {
         .then((res) => setApiEvaluation(actKey, res, null))
         .catch(() => {});
     }
-  }, [liveSelectedAsset, currentFeed, engineFailure, setApiEvaluation]);
+  }, [liveSelectedAsset, activeTenantId, currentFeed, engineFailure, setApiEvaluation]);
 
   const handleToggleFailure = () => {
     const next = !engineFailure;
@@ -100,7 +106,7 @@ export const LiveEvaluationPanel: React.FC = () => {
     const obs2: CausalObservationInput[] = [4, 5].map((cy, idx) => {
       const ts = new Date(baseMs + idx * 300_000).toISOString();
       return {
-        tenant_id: DEMO_IDENTITIES.DEFAULT_TENANT_ID,
+        tenant_id: activeTenantId,
         asset_id: liveSelectedAsset,
         profile_id: currentFeed?.profile_id || 'metropt3_air_compressor',
         operating_context: currentFeed?.operating_context || 'LOADED',
@@ -132,7 +138,7 @@ export const LiveEvaluationPanel: React.FC = () => {
     for (const actKey of ACTION_ISSUE_ORDER) {
       try {
         const res = await operatorRepository.evaluateAction({
-          tenant_id: DEMO_IDENTITIES.DEFAULT_TENANT_ID,
+          tenant_id: activeTenantId,
           asset_id: liveSelectedAsset,
           profile_id: currentFeed?.profile_id || 'metropt3_air_compressor',
           proposed_action: ACTION_KEY_TO_BACKEND[actKey],
@@ -142,7 +148,7 @@ export const LiveEvaluationPanel: React.FC = () => {
           baseline: {
             baseline_id: 'BL-APU01-v1',
             asset_id: liveSelectedAsset,
-            tenant_id: DEMO_IDENTITIES.DEFAULT_TENANT_ID,
+            tenant_id: activeTenantId,
             baseline_origin: 'Feb 2020 Commissioning',
             operating_regime: 'LOADED & UNLOADED',
             baseline_version: 'BL-v1',
@@ -209,14 +215,20 @@ export const LiveEvaluationPanel: React.FC = () => {
         Same evidence yields different verdicts across Inspect, Continue, Post-Repair Restart, and Isolate / Repair.
       </p>
 
-      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' }}>
-        <button type="button" className="btn" onClick={() => void handleAddInspectionReport()}>
-          ＋ Add independent QA inspection
-        </button>
-        <button type="button" className="btn danger" onClick={handleToggleFailure}>
-          {engineFailure ? 'Restore evaluation engine' : 'Simulate engine failure'}
-        </button>
-      </div>
+      {canSubmitIndependentQa || ENABLE_SANDBOX_CONTROLS ? (
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' }}>
+          {canSubmitIndependentQa ? (
+            <button type="button" className="btn" onClick={() => void handleAddInspectionReport()}>
+              ＋ Add independent QA inspection
+            </button>
+          ) : null}
+          {ENABLE_SANDBOX_CONTROLS ? (
+            <button type="button" className="btn danger" onClick={handleToggleFailure}>
+              {engineFailure ? 'Restore evaluation engine' : 'Simulate engine failure'}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
 
       {apiError ? (
         <div className="callout warn small" style={{ marginBottom: '10px' }}>

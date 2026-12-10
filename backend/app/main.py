@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from .api.v1.auth import router as auth_router
 from .api.v1.evidence import router as evidence_router
 from .api.v1.replay import get_pipeline_service, router as replay_router
 from .api.v1.workspace import router as workspace_router
@@ -34,6 +35,10 @@ logger = logging.getLogger("lotew.industrial.main")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
+    if settings.ENVIRONMENT.lower() == "production" and "dev-jwt-secret" in settings.JWT_SECRET_KEY:
+        raise RuntimeError(
+            "Unsafe JWT_SECRET_KEY in production. Configure a strong JWT_SECRET_KEY environment variable."
+        )
     metro_path = settings.get_metropt_data_path()
     has_metro = (metro_path / "episodes" / "apr_18.csv").exists() or (metro_path / "MetroPT3(AirCompressor).csv").exists()
 
@@ -74,16 +79,16 @@ app = FastAPI(
 )
 
 # ── Cross-Origin Resource Sharing (CORS) ──────────────────────────────────────
-# Enables Flutter Web running on Chrome to communicate without browser SOP restrictions
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=settings.cors_origins_list,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Requested-With"],
 )
 
 # ── Routers ───────────────────────────────────────────────────────────────────
+app.include_router(auth_router)
 app.include_router(evidence_router)
 app.include_router(replay_router)
 app.include_router(workspace_router)

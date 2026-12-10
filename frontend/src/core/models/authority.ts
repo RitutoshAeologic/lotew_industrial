@@ -1,4 +1,52 @@
-export type RoleId = 'admin' | 'yard' | 'operator' | 'insurer';
+export type RoleId = 'admin' | 'yard' | 'operator' | 'inspector' | 'insurer';
+
+export interface AuthUser {
+  user_id: string;
+  email: string;
+  full_name: string;
+  role: RoleId;
+  tenant_id: string;
+  user_scope: 'PLATFORM_INTERNAL' | 'TENANT_SCOPED';
+  insurer_org_id?: string | null;
+  status: string;
+}
+
+export interface InsurerOrg {
+  insurer_org_id: string;
+  name: string;
+  industry: string;
+  status: string;
+}
+
+export interface InvitePreview {
+  valid: boolean;
+  email: string;
+  full_name: string;
+  role: RoleId;
+  tenant_id: string;
+  user_scope: string;
+  insurer_org_id?: string | null;
+  insurer_org_name?: string | null;
+  expires_at: string;
+}
+
+export interface InviteCreateResponse {
+  invite_id: string;
+  email: string;
+  full_name: string;
+  role: RoleId;
+  tenant_id: string;
+  user_scope: string;
+  insurer_org_id?: string | null;
+  insurer_org_name?: string | null;
+  invite_url: string;
+  invite_token: string;
+  email_subject: string;
+  email_preview_html: string;
+  delivery_status: string;
+  delivery_error?: string | null;
+  expires_at: string;
+}
 
 export interface NavItem {
   key: string;
@@ -234,4 +282,5 @@ export interface ExportedDemoRecordPackage {
   hash_algorithm: string;
   canonical_encoding: string;
   trusted_head_at_export: string;
+  backend_record?: DecisionRecord8Field;
 }

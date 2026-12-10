@@ -227,7 +227,7 @@ export const AddAssetModal: React.FC = () => {
         </div>
 
         <div>
-          <label className="plabel">5. Telemetry Calibration Container (.ZIP, optional)</label>
+          <label className="plabel" htmlFor="modalZipUpload">5. Telemetry Calibration Container (.ZIP, optional)</label>
           <div
             className="dropzone"
             onClick={() => fileInputRef.current?.click()}
@@ -243,6 +243,7 @@ export const AddAssetModal: React.FC = () => {
                 : 'Click to choose a .zip sensor package'}
             </div>
             <input
+              id="modalZipUpload"
               ref={fileInputRef}
               type="file"
               accept=".zip"

@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { AdminOverviewResponse, AssetItem, TenantItem } from '../../../core/models/workspace';
 import { useUiStore } from '../../../core/store/useUiStore';
-import { Callout } from '../../../shared/components/Callout';
 import { DataTable } from '../../../shared/components/DataTable';
 import { PageHeader } from '../../../shared/components/PageHeader';
 import { SectionCard } from '../../../shared/components/SectionCard';
@@ -76,7 +75,7 @@ export const AdminOverviewPage: React.FC = () => {
         />
       </div>
 
-      <div className="grid">
+      <div className="split balanced">
         <div>
           <SectionCard
             title="Tenant activity"
@@ -91,81 +90,71 @@ export const AdminOverviewPage: React.FC = () => {
             }
           >
             <DataTable
-              headers={['Tenant', 'Industry', 'Assets', 'Status']}
+              headers={['Tenant', 'Domain', 'Assets', 'Status']}
               rows={tenants.map((t) => [
                 t.name,
                 t.industry,
-                t.industry === 'Insurance'
+                t.industry.toLowerCase().includes('insurance') || t.id.startsWith('INS-')
                   ? '—'
-                  : assets.filter((a) => a.tenant === t.name || a.tenant === t.id).length,
+                  : assets.filter((a) => a.tenant === t.name || a.tenant_id === t.id).length,
                 <StatusTag key={t.id} label={t.access} tone={tenantAccessTone(t.access)} />,
               ])}
-            />
-          </SectionCard>
-
-          <SectionCard title="Platform transparency & scope">
-            <DataTable
-              headers={['Area', 'Status']}
-              rows={[
-                [
-                  'Users, roles, assets, tenants, claims',
-                  <StatusTag
-                    key="1"
-                    label={
-                      overview?.supabase_connected
-                        ? 'Supabase PostgreSQL synced'
-                        : `Workspace (${storageMode})`
-                    }
-                    tone={overview?.supabase_connected ? 'green' : 'amber'}
-                  />,
-                ],
-                [
-                  'Sensor readings and waveform',
-                  <StatusTag key="2" label={overview?.active_dataset || 'MetroPT-3 APU telemetry'} tone="blue" />,
-                ],
-                [
-                  'Verdicts (ACT / WAIT / GET MORE EVIDENCE)',
-                  <StatusTag key="3" label="Evaluated per ActionStandard" tone="green" />,
-                ],
-                [
-                  'Decision records, hash chain, verification',
-                  <StatusTag key="4" label="SHA-256 RFC 8785 computed" tone="blue" />,
-                ],
-                [
-                  'Machine control',
-                  <StatusTag key="5" label="None, and none requested" tone="" />,
-                ],
-              ]}
             />
           </SectionCard>
         </div>
 
         <div>
-          <SectionCard title="Platform controls">
+          <SectionCard
+            title="Active Dataset & Telemetry"
+            extra={
+              <button type="button" className="btn sm" onClick={() => navigate('/admin/datasets')}>
+                Manage datasets
+              </button>
+            }
+          >
             <div className="row">
-              <b>Per-role data views</b>
-              <StatusTag label="Enforced by RoleGuard" tone="blue" />
+              <b>Active Profile</b>
+              <StatusTag label={overview?.active_dataset || 'MetroPT-3 APU'} tone="blue" />
             </div>
             <div className="row">
-              <b>Append-only evidence</b>
-              <StatusTag label="Enabled" tone="green" />
+              <b>Persistence</b>
+              <StatusTag
+                label={overview?.supabase_connected ? 'Supabase PostgreSQL Synced' : `Fallback (${storageMode})`}
+                tone={overview?.supabase_connected ? 'green' : 'amber'}
+              />
             </div>
             <div className="row">
-              <b>Record corrections</b>
-              <StatusTag label="Linked follow-up events" tone="blue" />
-            </div>
-            <div className="row">
-              <b>Hash chain</b>
-              <StatusTag label="SHA-256 canonical JSON" tone="green" />
+              <b>Registered Users</b>
+              <span>{overview?.users_count ?? 0}</span>
             </div>
           </SectionCard>
 
-          <SectionCard title="Record integrity">
-            <Callout>
-              Issued evaluations are never edited. Later facts (decision, execution, outcome) are
-              added as new linked entries. A matching hash shows a record is unchanged. It does not
-              prove the evidence is true, the source is authentic, or any party is responsible.
-            </Callout>
+          <SectionCard
+            title="Governance Quick Links"
+            extra={
+              <button type="button" className="btn sm" onClick={() => navigate('/admin/users')}>
+                Invite users
+              </button>
+            }
+          >
+            <div className="row">
+              <b>Dataset Onboarding</b>
+              <button type="button" className="btn sm" onClick={() => navigate('/admin/datasets')}>
+                CSV Wizard →
+              </button>
+            </div>
+            <div className="row">
+              <b>Action Standards</b>
+              <button type="button" className="btn sm" onClick={() => navigate('/admin/standards')}>
+                View 4 rules →
+              </button>
+            </div>
+            <div className="row">
+              <b>User &amp; Insurer Governance</b>
+              <button type="button" className="btn sm" onClick={() => navigate('/admin/users')}>
+                Open tabs →
+              </button>
+            </div>
           </SectionCard>
         </div>
       </div>

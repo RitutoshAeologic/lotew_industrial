@@ -2,9 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { DecisionRecord8Field } from '../../../core/models/authority';
 import type { ClaimItem } from '../../../core/models/workspace';
-import { useLedgerStore } from '../../../core/store/useLedgerStore';
 import { useUiStore } from '../../../core/store/useUiStore';
-import { Callout } from '../../../shared/components/Callout';
 import { DataTable } from '../../../shared/components/DataTable';
 import { PageHeader } from '../../../shared/components/PageHeader';
 import { SectionCard } from '../../../shared/components/SectionCard';
@@ -15,7 +13,6 @@ import { insurerRepository } from '../data/insurerRepository';
 export const ClaimPortfolioPage: React.FC = () => {
   const navigate = useNavigate();
   const showToast = useUiStore((s) => s.showToast);
-  const ledger = useLedgerStore((s) => s.ledger);
   const [claims, setClaims] = useState<ClaimItem[]>([]);
   const [liveRecords, setLiveRecords] = useState<DecisionRecord8Field[]>([]);
 
@@ -30,11 +27,6 @@ export const ClaimPortfolioPage: React.FC = () => {
       });
   }, [showToast]);
 
-  const chainEvaluations = ['A', 'A2', 'B', 'C'].reduce(
-    (sum, c) => sum + (ledger[c] || []).filter((e) => e.entry_type === 'decision_record').length,
-    0
-  );
-
   return (
     <>
       <PageHeader
@@ -47,10 +39,10 @@ export const ClaimPortfolioPage: React.FC = () => {
         <StatCard label="Claims listed" value={claims.length} subtext="Synced from claims table" />
         <StatCard
           label="Lotew evaluations"
-          value={chainEvaluations + liveRecords.length}
-          subtext={`${liveRecords.length} live + ${chainEvaluations} scenario records`}
+          value={liveRecords.length}
+          subtext="Sealed backend records"
         />
-        <StatCard label="Hash chains" value={5} subtext="Verifiable on Verify screen" />
+        <StatCard label="Hash chains" value={1} subtext="Live SHA-256 ledger" />
         <StatCard label="Role boundary" value="Read-Only" subtext="Cannot edit Lotew records" />
       </div>
 
@@ -59,44 +51,43 @@ export const ClaimPortfolioPage: React.FC = () => {
           headers={[
             'Claim ID',
             'Asset',
-            'Contractor',
+            'Incident Window',
+            'Assigned Insurer',
             'Component / dispute',
             'Amount (USD)',
-            'Status / Replay',
+            'Status',
+            'Replay',
           ]}
-          rows={claims.map((c, idx) => [
+          rows={claims.map((c) => [
             <span key={`${c.claim_id}-id`} className="hash-cell">
               {c.claim_id}
             </span>,
             <b key={`${c.claim_id}-a`}>{c.asset_id}</b>,
-            c.rental_party,
+            <span key={`${c.claim_id}-w`} className="small mono">
+              {c.incident_start_time ? c.incident_start_time.slice(0, 10) : 'Curated'} →{' '}
+              {c.incident_end_time ? c.incident_end_time.slice(0, 10) : 'Episode'}
+            </span>,
+            <span key={`${c.claim_id}-ins`} className="small">
+              {c.assigned_insurer_name || c.assigned_insurer_id || 'Unassigned'}
+            </span>,
             c.component,
             `$${c.amount_demo_usd.toLocaleString()}`,
-            idx === 0 ? (
-              <button
-                key={c.claim_id}
-                type="button"
-                className="btn primary sm"
-                onClick={() => navigate('/insurer/replay')}
-              >
-                Open retrospective replay →
-              </button>
-            ) : (
-              <StatusTag
-                key={c.claim_id}
-                label={c.status}
-                tone={c.status.toLowerCase().includes('ready') ? 'green' : 'amber'}
-              />
-            ),
+            <StatusTag
+              key={`${c.claim_id}-st`}
+              label={c.status}
+              tone={c.status.toLowerCase().includes('ready') ? 'green' : 'amber'}
+            />,
+            <button
+              key={`${c.claim_id}-btn`}
+              type="button"
+              className="btn primary sm"
+              onClick={() => navigate(`/insurer/replay?claim_id=${encodeURIComponent(c.claim_id)}`)}
+            >
+              Open Replay →
+            </button>,
           ])}
         />
       </SectionCard>
-
-      <Callout>
-        Lotew evaluates whether the evidence available at a given time justified the operational
-        action under review. It does not decide claims. Your own determination is recorded
-        separately and never changes a Lotew record.
-      </Callout>
     </>
   );
 };

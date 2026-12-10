@@ -4,7 +4,6 @@ import type { DecisionRecord8Field } from '../../../core/models/authority';
 import type { OperatorDecisionLogItem } from '../../../core/models/workspace';
 import { useOperatorStore } from '../../../core/store/useOperatorStore';
 import { useUiStore } from '../../../core/store/useUiStore';
-import { Callout } from '../../../shared/components/Callout';
 import { DataTable } from '../../../shared/components/DataTable';
 import { PageHeader } from '../../../shared/components/PageHeader';
 import { RecordsTable } from '../../../shared/components/RecordsTable';
@@ -77,13 +76,7 @@ export const OperationalDecisionsPage: React.FC = () => {
       </SectionCard>
 
       <SectionCard title="Your Lotew decision records · live workspace & ledger">
-        <RecordsTable chains={VISIBLE_CHAINS_BY_ROLE.operator} liveRecords={liveRecords} />
-        <div style={{ marginTop: '10px' }}>
-          <Callout>
-            Records never change. Your decision, its execution and its outcome appear as linked
-            events under the record they relate to.
-          </Callout>
-        </div>
+        <RecordsTable chains={liveRecords.length > 0 ? [] : VISIBLE_CHAINS_BY_ROLE.operator} liveRecords={liveRecords} />
       </SectionCard>
     </>
   );

@@ -29,7 +29,7 @@ export const YardRecordsPage: React.FC = () => {
       />
 
       <SectionCard title="Asset decision history & live sealed records">
-        <RecordsTable chains={VISIBLE_CHAINS_BY_ROLE.yard} liveRecords={liveRecords} />
+        <RecordsTable chains={liveRecords.length > 0 ? [] : VISIBLE_CHAINS_BY_ROLE.yard} liveRecords={liveRecords} />
       </SectionCard>
     </>
   );

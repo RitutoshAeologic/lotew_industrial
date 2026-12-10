@@ -38,17 +38,21 @@ export const ActiveAlarmsPage: React.FC = () => {
   }[opState.decision];
 
   const alarmRows: React.ReactNode[][] = [
-    [
-      'Apr 18 · Window #4',
-      'APU-TRN-01',
-      'LOADED TP2 7.10 bar (<7.5) & DV_pressure 1.70 bar',
-      <StatusTag key="lvl2" label="Level 2" tone="redtag" />,
-      <StatusTag
-        key="1"
-        label={statusLabel}
-        tone={opState.decision === 'Awaiting' ? 'amber' : 'green'}
-      />,
-    ],
+    ...((opState.decision === 'Awaiting' || persistedLogs.length === 0)
+      ? [
+          [
+            'Active Episode · Window #4',
+            'APU-TRN-01',
+            'LOADED TP2 7.10 bar (<7.5) & DV_pressure 1.70 bar',
+            <StatusTag key="lvl2" label="Level 2" tone="redtag" />,
+            <StatusTag
+              key="1"
+              label={statusLabel}
+              tone={opState.decision === 'Awaiting' ? 'amber' : 'green'}
+            />,
+          ],
+        ]
+      : []),
     ...persistedLogs.map((log, i) => [
       log.time.slice(0, 19).replace('T', ' '),
       log.asset,
@@ -56,13 +60,6 @@ export const ActiveAlarmsPage: React.FC = () => {
       <StatusTag key={`sev-${i}`} label="Logged" tone="blue" />,
       <StatusTag key={`dec-${i}`} label={log.decision} tone="green" />,
     ]),
-    [
-      'May 29–30 · Window #1',
-      'APU-TRN-03',
-      'TP2 8.44 bar, Oil_temperature 71.28 °C (1,035s gap follow-up)',
-      <StatusTag key="lvl1" label="Level 2" tone="amber" />,
-      <StatusTag key="2" label="Acknowledged" tone="green" />,
-    ],
   ];
 
   return (
@@ -73,8 +70,14 @@ export const ActiveAlarmsPage: React.FC = () => {
         subtitle="Observed conditions, Lotew's evaluation, your decision and confirmed execution are shown separately."
       />
 
-      <AlertPanel />
-      <LiveEvaluationPanel />
+      <div className="split balanced" style={{ marginBottom: 16 }}>
+        <div>
+          <AlertPanel />
+        </div>
+        <div>
+          <LiveEvaluationPanel />
+        </div>
+      </div>
 
       <SectionCard title="Alarm & decision history log">
         <DataTable

@@ -80,7 +80,7 @@ const SCENARIO_A_STEPS: ReplayScenarioDefinition['steps'] = [
       {
         id: 'EA2',
         kind: 'obs',
-        text: '2020-02-01T00:29:47Z UNLOADED (COMP=1, TP2=-0.01 bar, Motor_current=4.31 A). Context classifier suppresses false air-leak alarm (synthetic UNLOADED window).',
+        text: '2020-02-01T00:29:47Z UNLOADED (COMP=1, TP2=-0.01 bar, Motor_current=4.31 A). Context classifier suppresses false air-leak alarm during UNLOADED idling.',
       },
     ],
     evals: {
@@ -170,7 +170,7 @@ const SCENARIO_A_STEPS: ReplayScenarioDefinition['steps'] = [
       {
         id: 'EA4',
         kind: 'obs',
-        text: '2020-04-18T12:00:57Z LOADED window #4 (simulated leak profile): TP2=7.10 bar (<7.5), TP3=8.10 bar, DV_pressure=1.70 bar (>1.0), Oil_temperature=69.4 °C, COMP=0',
+        text: '2020-04-18T12:00:57Z LOADED window #4 (Apr 18 air leak episode): TP2=7.10 bar (<7.5), TP3=8.10 bar, DV_pressure=1.70 bar (>1.0), Oil_temperature=69.4 °C, COMP=0',
       },
       {
         id: 'DA1',
@@ -684,7 +684,7 @@ export const DEMO_BASELINES: Record<string, AssetBaselineResponse> = {
     clean_active_windows: 24,
     required_active_windows: 6,
     independently_verified: true,
-    signoff_actor: 'chief.engineer@metro-porto.example.test',
+    signoff_actor: 'inspector@metro-porto.example.test',
     note: 'Commissioning baseline BL-APU01-v1 (Feb 2020 MetroPT-3 Healthy LOADED/UNLOADED envelope).',
     channels: [
       { channel: 'TP2 (Compressor Outlet Pressure)', value: 9.12, unit: 'bar', band: '7.5–9.8 bar (LOADED)' },

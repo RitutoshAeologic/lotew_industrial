@@ -9,7 +9,7 @@ interface StatCardProps {
 export const StatCard: React.FC<StatCardProps> = ({ label, value, subtext }) => {
   return (
     <div className="stat">
-      <label>{label}</label>
+      <div className="stat-label">{label}</div>
       <strong>{value}</strong>
       <small>{subtext}</small>
     </div>

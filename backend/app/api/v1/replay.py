@@ -9,6 +9,7 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 
+from ...core.config import get_settings
 from ...models.authority import (
     ActionEvaluationRequest,
     BaselineRecord,
@@ -27,12 +28,73 @@ from ...models.replay import (
     DecisionRecordResponse,
     ReplayEvaluationRequest,
 )
+from ...services.auth_service import AuthUser, get_current_user, require_roles
 from ...services.authority_engine import AuthorityEngine, FROZEN_ACTION_STANDARDS
 from ...services.industrial_pipeline import EndToEndPipelineResponse, IndustrialPipelineService, get_shared_pipeline_service
 from ...services.replay_service import ReplayService
+from ...services.supabase_store import get_supabase_workspace_client
 
 logger = logging.getLogger("lotew.industrial.api.replay")
-router = APIRouter(prefix="/api/v1/industrial", tags=["Authority Evaluation & Retrospective Replay"])
+router = APIRouter(
+    prefix="/api/v1/industrial",
+    tags=["Authority Evaluation & Retrospective Replay"],
+    dependencies=[Depends(get_current_user)],
+)
+
+_FALLBACK_CLAIM_INSURER: Dict[str, str] = {
+    "CLM-APUTRN01-2020-04": "INS-METRO-01",
+    "CLM-APUTRN01-2020-05": "INS-IBERIA-02",
+    "CLM-APUTRN01-2020-06": "INS-EURO-03",
+}
+
+_SCENARIO_MONTH_TOKEN: Dict[str, str] = {
+    "SCENARIO_A": "2020-04",
+    "SCENARIO_A2": "2020-04",
+    "SCENARIO_B": "2020-05",
+    "SCENARIO_C": "2020-06",
+}
+
+
+_FALLBACK_CLAIMS: list[Dict[str, Any]] = [
+    {
+        "claim_id": "CLM-APUTRN01-2020-04",
+        "tenant_id": "metro_porto",
+        "asset_id": "APU-TRN-01",
+        "assigned_insurer_id": "INS-METRO-01",
+        "incident_start_time": "2020-04-18T00:00:00Z",
+        "replay_scope": "CLAIM_WINDOW_ONLY",
+    },
+    {
+        "claim_id": "CLM-APUTRN01-2020-05",
+        "tenant_id": "metro_porto",
+        "asset_id": "APU-TRN-01",
+        "assigned_insurer_id": "INS-IBERIA-02",
+        "incident_start_time": "2020-05-29T00:00:00Z",
+        "replay_scope": "CLAIM_WINDOW_ONLY",
+    },
+    {
+        "claim_id": "CLM-APUTRN01-2020-06",
+        "tenant_id": "metro_porto",
+        "asset_id": "APU-TRN-01",
+        "assigned_insurer_id": "INS-EURO-03",
+        "incident_start_time": "2020-06-05T00:00:00Z",
+        "replay_scope": "CLAIM_WINDOW_ONLY",
+    },
+]
+
+
+def _assert_tenant_match(user: AuthUser, tenant_id: str) -> None:
+    if user.role == "admin":
+        return
+    if user.tenant_id and tenant_id != user.tenant_id:
+        raise HTTPException(status_code=403, detail=f"Access denied for tenant '{tenant_id}'.")
+
+
+def _get_insurer_claims(user: AuthUser) -> list[Dict[str, Any]]:
+    sb = get_supabase_workspace_client()
+    fetched = sb.fetch_claims() if sb.connected else None
+    claims = _FALLBACK_CLAIMS if fetched is None else fetched
+    return [c for c in claims if c.get("assigned_insurer_id") == user.insurer_org_id]
 
 
 @lru_cache()
@@ -53,12 +115,14 @@ def get_pipeline_service() -> IndustrialPipelineService:
 async def evaluate_action_authority(
     req: ActionEvaluationRequest,
     pipeline: IndustrialPipelineService = Depends(get_pipeline_service),
+    current_user: AuthUser = Depends(require_roles("admin", "yard", "operator", "inspector")),
 ):
     """
     Evaluates causal observations (available_time <= cutoff_time) for a specific proposed action:
     returns ACT, WAIT, GET_MORE_EVIDENCE, or ENGINE_ERROR with 8 semantic fields & SHA-256 chain.
     Stores the issued record in pipeline.sealed_records sequentially for immediate GET /records & outcome linking.
     """
+    _assert_tenant_match(current_user, req.tenant_id)
     return pipeline.evaluate_and_seal(req)
 
 
@@ -107,10 +171,13 @@ class PipelineExecuteRequest(ActionEvaluationRequest):
 async def execute_full_pipeline(
     req: PipelineExecuteRequest,
     pipeline: IndustrialPipelineService = Depends(get_pipeline_service),
+    current_user: AuthUser = Depends(require_roles("admin", "yard", "operator", "inspector")),
 ):
     """
     Runs Quality Gate -> Cleanup Audit -> Backbone/Transition/Baseline -> Industrial SPIN -> AuthorityEngine.
     """
+    _assert_tenant_match(current_user, req.tenant_id)
+    _assert_tenant_match(current_user, req.observation.tenant_id)
     return pipeline.execute_end_to_end(
         obs=req.observation,
         proposed_action=req.proposed_action,
@@ -125,7 +192,11 @@ async def append_record_outcome(
     record_id: str,
     event: LaterOutcomeEvent,
     pipeline: IndustrialPipelineService = Depends(get_pipeline_service),
+    current_user: AuthUser = Depends(require_roles("admin", "yard", "operator", "inspector")),
 ):
+    existing = pipeline.sealed_records.get(record_id)
+    if existing is not None:
+        _assert_tenant_match(current_user, existing.tenant_id)
     try:
         return pipeline.append_later_outcome(record_id, event)
     except KeyError as e:
@@ -136,11 +207,40 @@ async def append_record_outcome(
 async def evaluate_replay(
     req: ReplayEvaluationRequest,
     service: ReplayService = Depends(get_replay_service),
+    current_user: AuthUser = Depends(require_roles("admin", "yard", "insurer")),
 ):
     """
     Reconstructs evidence knowable strictly up to cutoff_cycle (1665 -> 1811 -> 1826 illustrative monotonic index).
     Evaluates each proposed action separately; Scenario A and Scenario A2 remain immutable.
     """
+    insurer_id = req.insurer_id or "INS-DEMO-01"
+    if current_user.role == "insurer":
+        insurer_id = current_user.insurer_org_id or insurer_id
+        assigned = _get_insurer_claims(current_user)
+        if not assigned:
+            raise HTTPException(
+                status_code=403,
+                detail="Access denied: no claims assigned to your insurer organization.",
+            )
+        allowed_tenants = {str(c.get("tenant_id") or "metro_porto") for c in assigned}
+        if req.tenant_id not in allowed_tenants:
+            raise HTTPException(status_code=403, detail=f"Access denied for tenant '{req.tenant_id}'.")
+        allowed_assets = {c.get("asset_id") for c in assigned}
+        if req.asset_id not in allowed_assets:
+            raise HTTPException(status_code=403, detail=f"Access denied for asset '{req.asset_id}'.")
+        month_tok = _SCENARIO_MONTH_TOKEN.get(req.scenario_id)
+        if month_tok and all(c.get("replay_scope", "CLAIM_WINDOW_ONLY") != "FULL_ASSET_HISTORY" for c in assigned):
+            matches_window = any(
+                str(c.get("incident_start_time") or c.get("claim_id") or "").find(month_tok) != -1
+                for c in assigned
+            )
+            if not matches_window:
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Access denied: scenario '{req.scenario_id}' is outside your assigned claim window.",
+                )
+    else:
+        _assert_tenant_match(current_user, req.tenant_id)
     try:
         return service.evaluate_replay(
             tenant_id=req.tenant_id,
@@ -148,8 +248,10 @@ async def evaluate_replay(
             cutoff_cycle=req.cutoff_cycle,
             scenario_id=req.scenario_id,
             user_role=req.user_role,
-            insurer_id=req.insurer_id or "INS-DEMO-01",
+            insurer_id=insurer_id,
         )
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error evaluating replay: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
@@ -159,12 +261,23 @@ async def evaluate_replay(
 async def determine_claim(
     req: ClaimDeterminationRequest,
     service: ReplayService = Depends(get_replay_service),
+    current_user: AuthUser = Depends(require_roles("admin", "yard", "insurer")),
 ):
     """
     Records insurer's own independent note separately from Lotew's Core authority evaluation.
     """
+    if current_user.role == "insurer":
+        claims = _get_insurer_claims(current_user)
+        matched = next((c for c in claims if c.get("claim_id") == req.claim_id), None)
+        assigned_org = matched.get("assigned_insurer_id") if matched else _FALLBACK_CLAIM_INSURER.get(req.claim_id)
+        if not assigned_org or assigned_org != current_user.insurer_org_id:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Access denied: claim '{req.claim_id}' belongs to another insurer organization.",
+            )
+    stamped_req = req.model_copy(update={"reviewer_user_id": current_user.email})
     try:
-        return service.determine_claim(req)
+        return service.determine_claim(stamped_req)
     except Exception as e:
         logger.error(f"Error recording insurer note: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
@@ -174,12 +287,25 @@ async def determine_claim(
 async def record_operator_action(
     req: AlertActionRequest,
     service: ReplayService = Depends(get_replay_service),
+    current_user: AuthUser = Depends(require_roles("admin", "yard", "operator", "inspector")),
 ):
     """
     Logs operator decision in the live workspace without mutating issued historical replay scenarios.
     """
+    if current_user.role != "admin":
+        sb = get_supabase_workspace_client()
+        assets = (sb.fetch_assets() if sb.connected else None) or []
+        resolved = "APU-TRN-01" if req.asset_id == "APU-01" else req.asset_id
+        matched = next((a for a in assets if a.get("asset_id") in (req.asset_id, resolved)), None)
+        asset_tenant = str(matched.get("tenant_id") or "metro_porto") if matched else "metro_porto"
+        if asset_tenant != current_user.tenant_id:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Cross-tenant access denied for asset '{req.asset_id}'.",
+            )
+    stamped_req = req.model_copy(update={"operator_user_id": current_user.email})
     try:
-        return service.record_operator_action(req)
+        return service.record_operator_action(stamped_req)
     except Exception as e:
         logger.error(f"Error logging alert action: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
@@ -189,12 +315,43 @@ async def record_operator_action(
 async def download_dossier(
     claim_id: str,
     service: ReplayService = Depends(get_replay_service),
+    current_user: AuthUser = Depends(get_current_user),
 ):
     """
     Generates a ZIP archive containing decision_record.json, decision_summary_report.txt, and verify_chain.py.
     """
+    sb = get_supabase_workspace_client()
+    fetched = sb.fetch_claims() if sb.connected else None
+    claims = _FALLBACK_CLAIMS if fetched is None else fetched
+    matched = next((c for c in claims if c.get("claim_id") == claim_id), None)
+
+    if current_user.role == "insurer":
+        if not matched or matched.get("assigned_insurer_id") != current_user.insurer_org_id:
+            raise HTTPException(
+                status_code=403,
+                detail="Access denied: claim is not assigned to your insurer organization.",
+            )
+    elif current_user.role != "admin":
+        claim_tenant = str((matched or {}).get("tenant_id") or "metro_porto")
+        if claim_tenant != current_user.tenant_id:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Cross-tenant access denied for claim '{claim_id}'.",
+            )
+
+    resolved_tenant = str((matched or {}).get("tenant_id") or "metro_porto")
+    resolved_asset = str((matched or {}).get("asset_id") or "APU-TRN-01")
+    inc_str = f"{(matched or {}).get('incident_start_time') or ''} {claim_id}"
+    resolved_scenario = (
+        "SCENARIO_B" if "2020-05" in inc_str else "SCENARIO_C" if "2020-06" in inc_str else "SCENARIO_A"
+    )
     try:
-        zip_buf = service.generate_dossier_zip(claim_id)
+        zip_buf = service.generate_dossier_zip(
+            claim_id=claim_id,
+            tenant_id=resolved_tenant,
+            asset_id=resolved_asset,
+            scenario_id=resolved_scenario,
+        )
         return StreamingResponse(
             zip_buf,
             media_type="application/zip",
@@ -208,8 +365,10 @@ async def download_dossier(
 @router.get("/replay/demo-fixtures", summary="Get MetroPT-3 MVP Fixtures & Scenarios")
 async def get_demo_fixtures() -> Dict[str, Any]:
     """
-    Returns MetroPT-3 Air Production Unit fixtures and Provisional MVP Episode timelines.
+    Returns MetroPT-3 Air Production Unit fixtures and Provisional MVP Episode timelines (sandbox only).
     """
+    if not get_settings().ENABLE_SANDBOX_CONTROLS:
+        raise HTTPException(status_code=404, detail="Sandbox demo fixtures are disabled in production.")
     return {
         "is_simulated_demo": False,
         "dataset": "UCI MetroPT-3 (#791)",

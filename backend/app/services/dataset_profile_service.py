@@ -56,6 +56,8 @@ class DatasetProfile(BaseModel):
     default_thresholds: Dict[str, Any] = Field(default_factory=dict)
     window_config: WindowConfig = Field(default_factory=WindowConfig)
     action_standard_ids: List[str] = Field(default_factory=list)
+    source_type: str = "BUILTIN"
+    created_by: Optional[str] = None
 
 
 def build_default_profiles() -> Dict[str, DatasetProfile]:
@@ -291,13 +293,62 @@ class DatasetProfileService:
             res = self._supabase.schema("platform").table("dataset_profiles").select("*").execute()
             for row in res.data or []:
                 pid = row.get("profile_id")
-                if not pid or pid not in self._profiles:
+                if not pid:
                     continue
-                prof = self._profiles[pid]
-                prof.is_active = bool(row.get("is_active", prof.is_active))
-                prof.status = "ACTIVE" if prof.is_active else ("DEFERRED" if pid == "uci_hydraulic_test_bench" else "INACTIVE")
+                if pid in self._profiles:
+                    prof = self._profiles[pid]
+                    prof.is_active = bool(row.get("is_active", prof.is_active))
+                    prof.status = "ACTIVE" if prof.is_active else ("DEFERRED" if pid in {"uci_hydraulic_test_bench", "scania_fleet", "petrobras_3w"} else str(row.get("status") or "INACTIVE"))
+                else:
+                    # Dynamically created self-serve CSV profile stored in DB (003+004 columns)
+                    raw_channels = row.get("channels_json") or row.get("channels") or []
+                    channels: List[ChannelSpec] = []
+                    for ch in raw_channels:
+                        if isinstance(ch, dict):
+                            ch_name = ch.get("channel") or ch.get("name")
+                            if not ch_name:
+                                continue
+                            channels.append(
+                                ChannelSpec(
+                                    channel=str(ch_name),
+                                    label=str(ch.get("label") or ch_name),
+                                    unit=str(ch.get("unit") or ""),
+                                    component=str(ch.get("component") or "system"),
+                                    role=str(ch.get("role") or "primary"),
+                                    safe_loaded=ch.get("safe_loaded"),
+                                    safe_unloaded=ch.get("safe_unloaded"),
+                                    safe_min=ch.get("safe_min"),
+                                    safe_max=ch.get("safe_max"),
+                                    fault_value=ch.get("fault_value"),
+                                )
+                            )
+                    raw_wc = row.get("window_config_json") or row.get("window_config") or {}
+                    wc = WindowConfig(**raw_wc) if isinstance(raw_wc, dict) else WindowConfig()
+                    modes = row.get("operating_modes_json") or ["LOADED", "UNLOADED", "OFFLINE"]
+                    thresholds = row.get("default_thresholds_json") or {}
+                    chart_primary = row.get("chart_primary_channels_json") or [c.channel for c in channels[:2]]
+                    std_ids = row.get("action_standard_ids_json") or ["STD-COMP-INSP-v1", "STD-COMP-CONT-v1"]
+                    is_active = bool(row.get("is_active", False))
+                    self._profiles[pid] = DatasetProfile(
+                        profile_id=pid,
+                        display_name=row.get("display_name") or pid,
+                        asset_class=row.get("asset_class") or "CUSTOM_INDUSTRIAL_MACHINE",
+                        adapter_key=row.get("adapter_key") or "dynamic_csv",
+                        is_active=is_active,
+                        status="ACTIVE" if is_active else str(row.get("status") or "STANDBY"),
+                        provisional_status="CUSTOM_USER_DEFINED",
+                        provisional_notes=row.get("provisional_notes") or "User-onboarded CSV dataset profile.",
+                        channels=channels,
+                        operating_modes=list(modes) if isinstance(modes, list) else ["LOADED", "UNLOADED", "OFFLINE"],
+                        chart_primary_channels=list(chart_primary) if isinstance(chart_primary, list) else [c.channel for c in channels[:2]],
+                        default_thresholds=dict(thresholds) if isinstance(thresholds, dict) else {},
+                        window_config=wc,
+                        action_standard_ids=list(std_ids) if isinstance(std_ids, list) else ["STD-COMP-INSP-v1", "STD-COMP-CONT-v1"],
+                        source_type=str(row.get("source_type") or "CUSTOM_CSV"),
+                        created_by=row.get("created_by"),
+                    )
         except Exception as exc:
-            # Migration 003 may not be applied on Supabase yet; degrade gracefully.
+            # Migration 003/004 may not be applied on Supabase yet; degrade gracefully.
             logger.debug("platform.dataset_profiles sync skipped: %s", exc)
 
     def list_profiles(self, include_deferred: bool = True) -> List[DatasetProfile]:
@@ -319,6 +370,7 @@ class DatasetProfileService:
         return self._profiles["metropt3_air_compressor"]
 
     def get_profile_for_asset(self, asset_id: str, profile_id: Optional[str] = None) -> DatasetProfile:
+        self._sync_from_supabase()
         if profile_id and profile_id in self._profiles:
             return self._profiles[profile_id]
         lowered = (asset_id or "").lower()
@@ -331,6 +383,41 @@ class DatasetProfileService:
         if lowered.startswith("apu"):
             return self._profiles["metropt3_air_compressor"]
         return self.get_active_profile()
+
+    def save_custom_profile(self, profile: DatasetProfile, activate: bool = False) -> DatasetProfile:
+        """Registers a dynamic user-onboarded CSV dataset profile and persists it to Supabase."""
+        profile.source_type = profile.source_type or "CUSTOM_CSV"
+        if activate:
+            for prof in self._profiles.values():
+                prof.is_active = False
+            profile.is_active = True
+            profile.status = "ACTIVE"
+        self._profiles[profile.profile_id] = profile
+        if self._supabase:
+            try:
+                from .supabase_store import get_supabase_workspace_client
+                sb = get_supabase_workspace_client()
+                sb.upsert_dataset_profile({
+                    "profile_id": profile.profile_id,
+                    "display_name": profile.display_name,
+                    "asset_class": profile.asset_class,
+                    "adapter_key": profile.adapter_key,
+                    "schema_version": profile.schema_version,
+                    "channels_json": [c.model_dump() for c in profile.channels],
+                    "operating_modes_json": profile.operating_modes,
+                    "default_thresholds_json": profile.default_thresholds,
+                    "window_config_json": profile.window_config.model_dump(),
+                    "chart_primary_channels_json": profile.chart_primary_channels,
+                    "action_standard_ids_json": profile.action_standard_ids,
+                    "provisional_notes": profile.provisional_notes or f"Custom CSV profile ({profile.asset_class})",
+                    "status": "ACTIVE" if profile.is_active else "STANDBY",
+                    "is_active": profile.is_active,
+                    "source_type": profile.source_type,
+                    "created_by": profile.created_by,
+                })
+            except Exception as exc:
+                logger.warning("Failed persisting custom profile %s: %s", profile.profile_id, exc)
+        return profile
 
     def activate_profile(self, profile_id: str) -> DatasetProfile:
         if profile_id not in self._profiles:

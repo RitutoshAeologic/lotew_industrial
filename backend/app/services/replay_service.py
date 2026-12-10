@@ -55,11 +55,14 @@ class ReplayService:
     def _hydrate_from_supabase(self) -> None:
         sb = get_supabase_workspace_client()
         events = sb.fetch_linked_events() or []
+        if events:
+            self.live_operator_actions = []
         for ev in events:
             et = ev.get("event_type") or ""
             if et in ("RAISE_SERVICE_REQUEST", "DISMISS_ALERT", "DISPATCH_SERVICE"):
                 self.live_operator_actions.append({
-                    "asset_id": str(ev.get("record_id", "APU-01")).replace("OP-ALERT-", ""),
+                    "event_id": ev.get("event_id"),
+                    "asset_id": str(ev.get("record_id", "APU-TRN-01")).replace("OP-ALERT-", ""),
                     "cycle_id": 4,
                     "action": et,
                     "operator_user_id": ev.get("recorded_by", "operator@metro-ops.example.test"),
@@ -606,7 +609,8 @@ class ReplayService:
 
     def determine_claim(self, req: ClaimDeterminationRequest) -> ClaimDeterminationResponse:
         """Records an insurer's independent note separately from Lotew's Core evaluation."""
-        det_id = f"NOTE-DEMO-{len(self.insurer_notes) + 101}"
+        from uuid import uuid4
+        det_id = f"NOTE-{uuid4().hex[:8].upper()}"
         record = {
             "determination_id": det_id,
             "claim_id": req.claim_id,
@@ -631,17 +635,31 @@ class ReplayService:
             status="RECORDED_SEPARATELY",
             determination=req.determination,
             notes=req.notes,
+            reviewer_user_id=req.reviewer_user_id,
             recorded_at=datetime.now(timezone.utc),
             dossier_download_url=f"/api/v1/industrial/claims/{req.claim_id}/dossier",
         )
 
-    def generate_dossier_zip(self, claim_id: str) -> io.BytesIO:
+    def generate_dossier_zip(
+        self,
+        claim_id: str,
+        tenant_id: str = "metro_porto",
+        asset_id: str = "APU-TRN-01",
+        scenario_id: Optional[str] = None,
+    ) -> io.BytesIO:
         """Generates self-contained ZIP archive with 8-field Decision JSON and standalone verify_chain.py."""
-        eval_record = self.evaluate_replay()
+        resolved_scenario = scenario_id or (
+            "SCENARIO_B" if "2020-05" in claim_id else "SCENARIO_C" if "2020-06" in claim_id else "SCENARIO_A"
+        )
+        eval_record = self.evaluate_replay(
+            tenant_id=tenant_id,
+            asset_id=asset_id,
+            scenario_id=resolved_scenario,
+        )
         note = self.insurer_notes.get(claim_id, {
             "determination": "UNDER_INDEPENDENT_REVIEW",
             "notes": "Insurer review recorded separately from Lotew authority evaluation.",
-            "reviewer_user_id": "claims@demo-insurer.example.test",
+            "reviewer_user_id": "unassigned",
             "timestamp": datetime.now(timezone.utc).isoformat(),
         })
 
@@ -649,11 +667,11 @@ class ReplayService:
 
         summary_text = (
             "================================================================================\n"
-            "                 LOTEW DECISION RECORD SUMMARY (DEMO / SIMULATED)               \n"
+            "                      LOTEW DECISION RECORD SUMMARY                             \n"
             "================================================================================\n\n"
             f"CASE ID:               {claim_id}\n"
             f"ASSET:                 {eval_record.asset_id}\n"
-            f"SCENARIO:              {eval_record.scenario_id} (Simulated)\n"
+            f"SCENARIO:              {eval_record.scenario_id}\n"
             f"CUTOFF CYCLE:          #{eval_record.cutoff_cycle} ({eval_record.cutoff_time_utc})\n\n"
             "--------------------------------------------------------------------------------\n"
             "                          8-FIELD LOTEW EVALUATION                              \n"

@@ -29,7 +29,7 @@ export function mapBackendRecordToDemoEntry(rec: DecisionRecord8Field): DemoDeci
     verdict: toDisplayVerdict(rec.verdict),
     rationale: rec.rationale,
     decision_owner: {
-      operational_owner: rec.decision_owner.operational_owner || 'Demo Contractor Ltd',
+      operational_owner: rec.decision_owner.operational_owner || 'Fleet Operations',
       evaluator: rec.decision_owner.lotew_evaluator || rec.decision_owner.evaluator || 'Lotew Core Engine',
     },
     later_outcome: rec.later_outcome,
@@ -37,7 +37,7 @@ export function mapBackendRecordToDemoEntry(rec: DecisionRecord8Field): DemoDeci
       engine_version: rec.engine_version,
       configuration_version: 'LIVE_API_FROZEN',
       evaluation_time: rec.evaluated_at,
-      valid_until: '10 cycles / 3600s',
+      valid_until: rec.expires_at ? `expires ${rec.expires_at}` : '900s provisional TTL',
       evidence_refs: rec.excluded_fault_channels.length
         ? [`Excluded faults: ${rec.excluded_fault_channels.join(', ')}`]
         : [`Asset ${rec.asset_id} · Cycle ${rec.cutoff_cycle}`],
@@ -64,7 +64,8 @@ export function exportDemoRecordAsJson(
   chain: string,
   recordId: string,
   showToast: (msg: string) => void,
-  fallbackLiveEntry?: DemoDecisionRecord
+  fallbackLiveEntry?: DemoDecisionRecord,
+  rawBackendRecord?: DecisionRecord8Field
 ): void {
   const state = useLedgerStore.getState();
   const entry =
@@ -81,7 +82,7 @@ export function exportDemoRecordAsJson(
   void _omitted;
 
   const out: ExportedDemoRecordPackage = {
-    format: 'lotew-demo-record/0.1',
+    format: 'lotew-record/1.0',
     note: 'Single sealed Lotew Decision Record export.',
     chain_id: chain,
     position: entry.seq,
@@ -89,9 +90,11 @@ export function exportDemoRecordAsJson(
     hash: entry.hash,
     hash_algorithm: 'SHA-256 (64 hex characters)',
     canonical_encoding: 'sorted-key compact JSON, UTF-8 (JCS-style)',
-    trusted_head_at_export: state.trusted[chain]?.head || entry.hash,
+    trusted_head_at_export:
+      state.trusted[chain]?.head || rawBackendRecord?.block_hash || entry.hash,
+    ...(rawBackendRecord ? { backend_record: deepClone(rawBackendRecord) } : {}),
   };
 
-  triggerJsonDownload(`lotew-demo-record-${recordId}.json`, out);
+  triggerJsonDownload(`lotew-decision-record-${recordId}.json`, out);
   showToast(`Exported exactly one record: ${recordId}`);
 }

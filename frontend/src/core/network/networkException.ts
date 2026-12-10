@@ -29,3 +29,7 @@ export function mapErrorToEngineStatus(err: unknown): NetworkException {
   }
   return new NetworkException('Evaluation engine unavailable', undefined, true);
 }
+
+export function getErrorMessage(err: unknown): string {
+  return mapErrorToEngineStatus(err).message;
+}

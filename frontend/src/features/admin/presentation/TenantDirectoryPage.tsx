@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import type { AssetItem, TenantItem, UserItem } from '../../../core/models/workspace';
 import { useUiStore } from '../../../core/store/useUiStore';
-import { Callout } from '../../../shared/components/Callout';
 import { DataTable } from '../../../shared/components/DataTable';
 import { ModalDialog } from '../../../shared/components/ModalDialog';
 import { PageHeader } from '../../../shared/components/PageHeader';
@@ -110,11 +109,6 @@ export const TenantDirectoryPage: React.FC = () => {
           ])}
         />
       </SectionCard>
-
-      <Callout>
-        Each tenant has its own isolated users, assets, evidence and records. Cross-tenant data
-        cannot enter an authority evaluation (enforced in backend causal isolation).
-      </Callout>
 
       <ModalDialog
         isOpen={isModalOpen}

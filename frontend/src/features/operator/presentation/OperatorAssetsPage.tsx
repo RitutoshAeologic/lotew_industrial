@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import type { AssetItem } from '../../../core/models/workspace';
 import { useOperatorStore } from '../../../core/store/useOperatorStore';
 import { useUiStore } from '../../../core/store/useUiStore';
-import { Callout } from '../../../shared/components/Callout';
 import { DataTable } from '../../../shared/components/DataTable';
 import { PageHeader } from '../../../shared/components/PageHeader';
 import { SectionCard } from '../../../shared/components/SectionCard';
@@ -12,7 +11,6 @@ import { adminRepository } from '../../admin/data/adminRepository';
 export const OperatorAssetsPage: React.FC = () => {
   const opState = useOperatorStore((s) => s.opState);
   const showToast = useUiStore((s) => s.showToast);
-  const setAddAssetModalOpen = useUiStore((s) => s.setAddAssetModalOpen);
   const registryVersion = useUiStore((s) => s.registryVersion);
 
   const [assets, setAssets] = useState<AssetItem[]>([]);
@@ -45,15 +43,6 @@ export const OperatorAssetsPage: React.FC = () => {
         eyebrow="METRO OPERATIONS CONTROL"
         title="Assets & components"
         subtitle="View assigned rail compressor units, operating context, and subsystem telemetry."
-        action={
-          <button
-            type="button"
-            className="btn primary"
-            onClick={() => setAddAssetModalOpen(true, 'Metro Operations Control')}
-          >
-            ＋ Add asset
-          </button>
-        }
       />
 
       <SectionCard title="Assigned & registered assets">
@@ -72,11 +61,6 @@ export const OperatorAssetsPage: React.FC = () => {
           ])}
         />
       </SectionCard>
-
-      <Callout>
-        Asset and sensor changes are tenant-scoped and audited. Corrections are linked amendments,
-        not silent edits.
-      </Callout>
     </>
   );
 };

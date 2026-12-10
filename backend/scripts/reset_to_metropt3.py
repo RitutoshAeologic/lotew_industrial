@@ -42,6 +42,13 @@ LEGACY_BASELINES_ASSETS = ["EX-204", "BOB-018", "EX-117", "LD-032", "hydraulic_r
 
 METROPT3_TENANTS = [
     {
+        "tenant_id": "lotew_platform",
+        "name": "Lotew Platform Administration",
+        "domain": "PLATFORM_GOVERNANCE",
+        "status": "ACTIVE",
+        "metadata": {"industry": "Platform Governance", "role": "admin"},
+    },
+    {
         "tenant_id": "metro_porto",
         "name": "Metro do Porto — Fleet Engineering",
         "domain": "RAIL_PNEUMATIC_APU",
@@ -50,6 +57,7 @@ METROPT3_TENANTS = [
             "active_profile_id": "metropt3_air_compressor",
             "dataset": "MetroPT-3",
             "uci_id": 791,
+            "industry": "Rail Pneumatic APU",
             "role": "yard",
         },
     },
@@ -58,14 +66,35 @@ METROPT3_TENANTS = [
         "name": "Metro Operations Control",
         "domain": "RAIL_OPERATIONS",
         "status": "ACTIVE",
-        "metadata": {"active_profile_id": "metropt3_air_compressor", "role": "operator"},
+        "metadata": {"active_profile_id": "metropt3_air_compressor", "industry": "Rail Operations", "role": "operator"},
     },
     {
         "tenant_id": "metro_insurer",
-        "name": "Transit Equipment Insurer (Read-Only)",
+        "name": "Transit Equipment Insurer (Legacy Alias)",
         "domain": "EQUIPMENT_UNDERWRITING",
         "status": "READ_ONLY",
-        "metadata": {"active_profile_id": "metropt3_air_compressor", "role": "insurer"},
+        "metadata": {"active_profile_id": "metropt3_air_compressor", "industry": "Equipment Underwriting", "role": "insurer"},
+    },
+    {
+        "tenant_id": "INS-METRO-01",
+        "name": "Transit Equipment Insurer",
+        "domain": "EQUIPMENT_INSURANCE",
+        "status": "ACTIVE",
+        "metadata": {"active_profile_id": "metropt3_air_compressor", "industry": "Equipment Insurance", "role": "insurer"},
+    },
+    {
+        "tenant_id": "INS-IBERIA-02",
+        "name": "Iberian Rail Underwriters",
+        "domain": "RAIL_UNDERWRITING",
+        "status": "ACTIVE",
+        "metadata": {"active_profile_id": "metropt3_air_compressor", "industry": "Rail & Fleet Underwriting", "role": "insurer"},
+    },
+    {
+        "tenant_id": "INS-EURO-03",
+        "name": "EuroTransit Risk Assurance",
+        "domain": "TRANSIT_RISK_ASSURANCE",
+        "status": "ACTIVE",
+        "metadata": {"active_profile_id": "metropt3_air_compressor", "industry": "Transit Risk Assurance", "role": "insurer"},
     },
 ]
 
@@ -104,7 +133,7 @@ METROPT3_ASSETS = [
     },
     {
         "asset_id": "APU-TRN-03",
-        "tenant_id": "metro_ops",
+        "tenant_id": "metro_porto",
         "asset_name": "Metro Train Compressor Unit APU-TRN-03 (Trainset 305)",
         "asset_type": "Rotary Screw Air Compressor (APU)",
         "profile_id": "metropt3_air_compressor",
@@ -119,7 +148,7 @@ METROPT3_ASSETS = [
     },
     {
         "asset_id": "APU-TRN-04",
-        "tenant_id": "metro_ops",
+        "tenant_id": "metro_porto",
         "asset_name": "Metro Train Compressor Unit APU-TRN-04 (Trainset 309)",
         "asset_type": "Rotary Screw Air Compressor (APU)",
         "profile_id": "metropt3_air_compressor",
@@ -256,30 +285,51 @@ METROPT3_BASELINES = [
 METROPT3_CLAIMS = [
     {
         "claim_id": "CLM-APUTRN01-2020-04",
-        "tenant_id": "metro_insurer",
+        "tenant_id": "metro_porto",
         "asset_id": "APU-TRN-01",
         "rental_party": "Metro do Porto — Line 3 Fleet",
         "component_name": "Air Leak / Pneumatic Pressure Loss (Apr 18, 2020)",
         "amount_demo_usd": 14200,
         "status": "Under Claim Replay Review · Apr 18 Episode",
+        "incident_start_time": "2020-04-18T00:00:00+00:00",
+        "incident_end_time": "2020-04-18T23:59:59+00:00",
+        "lead_in_hours": 24,
+        "assigned_insurer_id": "INS-METRO-01",
+        "assigned_insurer_name": "Transit Equipment Insurer",
+        "baseline_id": "BL-APU01-v1",
+        "replay_scope": "CLAIM_WINDOW_ONLY",
     },
     {
         "claim_id": "CLM-APUTRN01-2020-05",
-        "tenant_id": "metro_insurer",
+        "tenant_id": "metro_porto",
         "asset_id": "APU-TRN-01",
         "rental_party": "Metro do Porto — Line 3 Fleet",
         "component_name": "High Oil Temp & LPS Fault Progression (May 29–30, 2020)",
         "amount_demo_usd": 22800,
         "status": "Evidence Audit · May 29–30 Episode",
+        "incident_start_time": "2020-05-29T18:00:00+00:00",
+        "incident_end_time": "2020-05-30T12:00:00+00:00",
+        "lead_in_hours": 24,
+        "assigned_insurer_id": "INS-IBERIA-02",
+        "assigned_insurer_name": "Iberian Rail Underwriters",
+        "baseline_id": "BL-APU01-v1",
+        "replay_scope": "CLAIM_WINDOW_ONLY",
     },
     {
         "claim_id": "CLM-APUTRN01-2020-06",
-        "tenant_id": "metro_insurer",
+        "tenant_id": "metro_porto",
         "asset_id": "APU-TRN-01",
         "rental_party": "Metro do Porto — Line 3 Fleet",
         "component_name": "Air Leak Repair & Post-Repair Restart (Jun 5–8, 2020)",
         "amount_demo_usd": 9600,
         "status": "Post-Repair Baseline v2 Verification",
+        "incident_start_time": "2020-06-05T08:00:00+00:00",
+        "incident_end_time": "2020-06-08T23:59:59+00:00",
+        "lead_in_hours": 24,
+        "assigned_insurer_id": "INS-EURO-03",
+        "assigned_insurer_name": "EuroTransit Risk Assurance",
+        "baseline_id": "BL-APU01-v2",
+        "replay_scope": "CLAIM_WINDOW_ONLY",
     },
 ]
 
@@ -372,12 +422,30 @@ def run_reset(dry_run: bool = True) -> Dict[str, Any]:
             removed = storage.delete_prefix(prefix)
             logger.info("Purged %d storage objects under '%s'", removed, prefix)
 
-    # 4. Seed MetroPT-3 tenants, assets, action standards, baselines, claims
+    # 4. Seed MetroPT-3 tenants, assets, action standards, baselines, claims, and RBAC users
     _safe_upsert(sb, "platform", "tenants", METROPT3_TENANTS, "tenant_id", dry_run)
     _safe_upsert(sb, "industrial", "assets", METROPT3_ASSETS, "asset_id", dry_run)
     _safe_upsert(sb, "industrial", "action_standards", METROPT3_ACTION_STANDARDS, "standard_id", dry_run)
     _safe_upsert(sb, "industrial", "baseline_versions", METROPT3_BASELINES, "baseline_id", dry_run)
     _safe_upsert(sb, "industrial", "claims", METROPT3_CLAIMS, "claim_id", dry_run)
+
+    if not dry_run:
+        from app.services.auth_service import get_seed_user_rows, hash_password
+        from app.services.supabase_store import get_supabase_workspace_client
+
+        sb_store = get_supabase_workspace_client()
+        for idx, u in enumerate(get_seed_user_rows(), start=1):
+            sb_store.upsert_user(
+                numeric_id=idx,
+                name=u["full_name"],
+                email=u["email"],
+                role=u["role"],
+                scope="All Tenants" if u["user_scope"] == "PLATFORM_INTERNAL" else u["tenant_id"],
+                status=u["status"],
+                password_hash=hash_password(u["default_password"]),
+                user_scope=u["user_scope"],
+                insurer_org_id=u.get("insurer_org_id"),
+            )
 
     return summary
 

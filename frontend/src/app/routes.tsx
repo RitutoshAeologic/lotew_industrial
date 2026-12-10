@@ -1,12 +1,19 @@
 import React from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { RoleGuard } from '../core/router/RoleGuard';
+import { roleDefaultPath, useAuthStore } from '../core/store/useAuthStore';
 import { ActionStandardsPage } from '../features/admin/presentation/ActionStandardsPage';
 import { AdminAssetsPage } from '../features/admin/presentation/AdminAssetsPage';
 import { AdminOverviewPage } from '../features/admin/presentation/AdminOverviewPage';
 import { DatasetsPage } from '../features/admin/presentation/DatasetsPage';
 import { TenantDirectoryPage } from '../features/admin/presentation/TenantDirectoryPage';
 import { UserManagementPage } from '../features/admin/presentation/UserManagementPage';
+import { AcceptInvitePage } from '../features/auth/presentation/AcceptInvitePage';
+import { ForgotPasswordPage } from '../features/auth/presentation/ForgotPasswordPage';
+import { LoginPage } from '../features/auth/presentation/LoginPage';
+import { ResetPasswordPage } from '../features/auth/presentation/ResetPasswordPage';
+import { UnauthorizedPage } from '../features/auth/presentation/UnauthorizedPage';
+import { InspectorVerificationPage } from '../features/inspector/presentation/InspectorVerificationPage';
 import { ClaimPortfolioPage } from '../features/insurer/presentation/ClaimPortfolioPage';
 import { ClaimReplayPage } from '../features/insurer/presentation/ClaimReplayPage';
 import { RecordPacksPage } from '../features/insurer/presentation/RecordPacksPage';
@@ -23,11 +30,27 @@ import { YardFleetPage } from '../features/yard/presentation/YardFleetPage';
 import { YardRecordsPage } from '../features/yard/presentation/YardRecordsPage';
 import { AppShell } from '../shared/components/AppShell';
 
+const RootRedirect: React.FC = () => {
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const user = useAuthStore((s) => s.user);
+  if (!isAuthenticated || !user) {
+    return <Navigate to="/login" replace />;
+  }
+  return <Navigate to={roleDefaultPath(user.role)} replace />;
+};
+
 export const AppRoutes: React.FC = () => {
   return (
     <Routes>
+      {/* Invite-only Public Authentication Routes (No /signup) */}
+      <Route path="/login" element={<LoginPage />} />
+      <Route path="/accept-invite" element={<AcceptInvitePage />} />
+      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route path="/unauthorized" element={<UnauthorizedPage />} />
+
       <Route element={<AppShell />}>
-        <Route path="/" element={<Navigate to="/admin/overview" replace />} />
+        <Route path="/" element={<RootRedirect />} />
 
         {/* Role 1: Platform Admin */}
         <Route
@@ -120,6 +143,14 @@ export const AppRoutes: React.FC = () => {
             </RoleGuard>
           }
         />
+        <Route
+          path="/yard/team"
+          element={
+            <RoleGuard allowedRole="yard">
+              <UserManagementPage />
+            </RoleGuard>
+          }
+        />
 
         {/* Role 3: Fleet Operator */}
         <Route
@@ -163,7 +194,25 @@ export const AppRoutes: React.FC = () => {
           }
         />
 
-        {/* Role 4: Insurer */}
+        {/* Role 4: Fleet Inspector (Independent QA Verifier) */}
+        <Route
+          path="/inspector/inspections"
+          element={
+            <RoleGuard allowedRole="inspector">
+              <InspectorVerificationPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/inspector/records"
+          element={
+            <RoleGuard allowedRole="inspector">
+              <YardRecordsPage />
+            </RoleGuard>
+          }
+        />
+
+        {/* Role 5: Insurer */}
         <Route
           path="/insurer/claims"
           element={
@@ -197,7 +246,7 @@ export const AppRoutes: React.FC = () => {
           }
         />
 
-        <Route path="*" element={<Navigate to="/admin/overview" replace />} />
+        <Route path="*" element={<RootRedirect />} />
       </Route>
     </Routes>
   );

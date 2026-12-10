@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { DemoLedgerEntry } from '../models/authority';
+import type { DecisionRecord8Field, DemoLedgerEntry } from '../models/authority';
 
 export type ToastTone = 'info' | 'success' | 'warning' | 'alert';
 
@@ -19,14 +19,22 @@ export interface ToastOptions {
 interface UiState {
   toastMessage: string | null;
   toasts: ToastItem[];
-  modalRecord: { chain: string; entry: DemoLedgerEntry } | null;
+  modalRecord: {
+    chain: string;
+    entry: DemoLedgerEntry;
+    backendRecord?: DecisionRecord8Field;
+  } | null;
   isAddAssetModalOpen: boolean;
   addAssetDefaultTenant: string | null;
   registryVersion: number;
   showToast: (msg: string, toneOrOptions?: ToastTone | ToastOptions) => void;
   dismissToast: (id: string) => void;
   clearToast: () => void;
-  openRecordModal: (chain: string, entry: DemoLedgerEntry) => void;
+  openRecordModal: (
+    chain: string,
+    entry: DemoLedgerEntry,
+    backendRecord?: DecisionRecord8Field
+  ) => void;
   closeRecordModal: () => void;
   setAddAssetModalOpen: (open: boolean, defaultTenant?: string | null) => void;
   bumpRegistryVersion: () => void;
@@ -125,7 +133,8 @@ export const useUiStore = create<UiState>((set) => ({
     timers.clear();
     set({ toastMessage: null, toasts: [] });
   },
-  openRecordModal: (chain, entry) => set({ modalRecord: { chain, entry } }),
+  openRecordModal: (chain, entry, backendRecord) =>
+    set({ modalRecord: { chain, entry, backendRecord } }),
   closeRecordModal: () => set({ modalRecord: null }),
   setAddAssetModalOpen: (open, defaultTenant = null) =>
     set({ isAddAssetModalOpen: open, addAssetDefaultTenant: defaultTenant }),

@@ -11,10 +11,60 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 
 from ...models.canonical import EvidenceItem, IngestCycleRequest, IngestRangeRequest
+from ...services.auth_service import AuthUser, get_current_user, require_roles
 from ...services.evidence_service import EvidenceService
+from ...services.supabase_store import get_supabase_workspace_client
 
 logger = logging.getLogger("lotew.industrial.api.evidence")
-router = APIRouter(prefix="/api/v1/industrial/evidence", tags=["Evidence Ingestion"])
+router = APIRouter(
+    prefix="/api/v1/industrial/evidence",
+    tags=["Evidence Ingestion"],
+    dependencies=[Depends(get_current_user)],
+)
+
+
+_FALLBACK_EVIDENCE_CLAIMS = [
+    {"claim_id": "CLM-APUTRN01-2020-04", "tenant_id": "metro_porto", "asset_id": "APU-TRN-01", "assigned_insurer_id": "INS-METRO-01"},
+    {"claim_id": "CLM-APUTRN01-2020-05", "tenant_id": "metro_porto", "asset_id": "APU-TRN-01", "assigned_insurer_id": "INS-IBERIA-02"},
+    {"claim_id": "CLM-APUTRN01-2020-06", "tenant_id": "metro_porto", "asset_id": "APU-TRN-01", "assigned_insurer_id": "INS-EURO-03"},
+]
+
+
+def _assert_evidence_access(
+    user: AuthUser,
+    tenant_id: str,
+    asset_id: Optional[str] = None,
+) -> None:
+    """Enforces tenant and fail-closed insurer-claim scoping across evidence ingestion and retrieval."""
+    if user.role == "admin":
+        return
+    if user.role == "insurer":
+        sb = get_supabase_workspace_client()
+        fetched = sb.fetch_claims() if sb.connected else None
+        claims = _FALLBACK_EVIDENCE_CLAIMS if fetched is None else fetched
+        assigned = [c for c in claims if c.get("assigned_insurer_id") == user.insurer_org_id]
+        if not assigned:
+            raise HTTPException(
+                status_code=403,
+                detail="Access denied: no claims assigned to your insurer organization.",
+            )
+        allowed_tenants = {str(c.get("tenant_id") or "metro_porto") for c in assigned}
+        if tenant_id not in allowed_tenants:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Access denied for tenant '{tenant_id}'.",
+            )
+        if asset_id and asset_id not in {c.get("asset_id") for c in assigned}:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Access denied: insurer not assigned to asset '{asset_id}'.",
+            )
+        return
+    if user.tenant_id and tenant_id != user.tenant_id:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Access denied for tenant '{tenant_id}'.",
+        )
 
 
 @lru_cache()
@@ -32,6 +82,7 @@ async def upload_pdf(
     proposed_action: Optional[str] = Form(None, description="Technician proposed maintenance action"),
     notes: Optional[str] = Form(None, description="Engineering commentary"),
     evidence_service: EvidenceService = Depends(get_evidence_service),
+    current_user: AuthUser = Depends(require_roles("admin", "yard", "operator", "inspector")),
 ):
     """
     Ingests PDF documentary evidence:
@@ -40,6 +91,7 @@ async def upload_pdf(
     - Tiered storage: stores binary in Object Storage (industrial-raw)
     - Records CanonicalObservation v1 in DB
     """
+    _assert_evidence_access(current_user, tenant_id, asset_id)
     try:
         file_bytes = await file.read()
         if not file_bytes:
@@ -77,6 +129,7 @@ async def upload_csv(
     asset_id: str = Form(..., description="Asset identifier"),
     component_id: Optional[str] = Form(None, description="Optional target component"),
     evidence_service: EvidenceService = Depends(get_evidence_service),
+    current_user: AuthUser = Depends(require_roles("admin", "yard", "operator", "inspector")),
 ):
     """
     Ingests continuous multi-sensor CSV telemetry:
@@ -84,6 +137,7 @@ async def upload_csv(
     - ZSTD Parquet tiered storage
     - Median / MAD / Min / Max statistical canonicalization
     """
+    _assert_evidence_access(current_user, tenant_id, asset_id)
     try:
         file_bytes = await file.read()
         if not file_bytes:
@@ -108,6 +162,7 @@ async def upload_csv(
 async def ingest_cycle(
     request: IngestCycleRequest,
     evidence_service: EvidenceService = Depends(get_evidence_service),
+    current_user: AuthUser = Depends(require_roles("admin", "yard", "operator", "inspector")),
 ):
     """
     Processes a single MetroPT-3 5-minute compressor window or Hydraulic 60s cycle.
@@ -115,6 +170,7 @@ async def ingest_cycle(
     - Operating context classification & SHA-256 fingerprinting
     - Idempotency deduplication
     """
+    _assert_evidence_access(current_user, request.tenant_id, request.asset_id)
     try:
         item = evidence_service.ingest_telemetry_cycle(
             cycle_id=request.cycle_id,
@@ -137,10 +193,12 @@ async def ingest_cycle(
 async def ingest_range(
     request: IngestRangeRequest,
     evidence_service: EvidenceService = Depends(get_evidence_service),
+    current_user: AuthUser = Depends(require_roles("admin", "yard", "operator", "inspector")),
 ):
     """
     High-throughput progressive ingestion for a sequence of windows/cycles.
     """
+    _assert_evidence_access(current_user, request.tenant_id, request.asset_id)
     try:
         items = evidence_service.ingest_telemetry_range(
             start_cycle=request.start_cycle,
@@ -164,6 +222,7 @@ async def upload_rig_zip(
     tenant_id: str = Form(..., description="Multi-tenant identifier"),
     asset_id: str = Form(..., description="Asset identifier"),
     evidence_service: EvidenceService = Depends(get_evidence_service),
+    current_user: AuthUser = Depends(require_roles("admin", "yard", "operator", "inspector")),
 ):
     """
     Receives and mounts raw 17-sensor TXT files from a ZIP archive:
@@ -171,6 +230,7 @@ async def upload_rig_zip(
     - Saves raw ZIP to Supabase Object Storage
     - Mounts files to test rig volume for immediate cycle streaming
     """
+    _assert_evidence_access(current_user, tenant_id, asset_id)
     try:
         file_bytes = await file.read()
         if not file_bytes:
@@ -195,10 +255,12 @@ async def get_timeline(
     tenant_id: str = Query(default="metro_porto", description="Tenant ID"),
     asset_id: str = Query(default="APU-TRN-01", description="Asset ID"),
     evidence_service: EvidenceService = Depends(get_evidence_service),
+    current_user: AuthUser = Depends(get_current_user),
 ):
     """
     Retrieves chronological stream interleaving telemetry cycles and PDF inspection reports.
     """
+    _assert_evidence_access(current_user, tenant_id, asset_id)
     try:
         return evidence_service.get_timeline(tenant_id=tenant_id, asset_id=asset_id)
     except Exception as e:
@@ -211,11 +273,13 @@ async def clear_telemetry(
     tenant_id: str = Query(default="metro_porto", description="Tenant ID"),
     asset_id: str = Query(default="APU-TRN-01", description="Asset ID"),
     evidence_service: EvidenceService = Depends(get_evidence_service),
+    current_user: AuthUser = Depends(require_roles("admin", "yard")),
 ):
     """
     Deletes all telemetry cycle evidence records from Supabase database
     and completely empties the local in-memory store.
     """
+    _assert_evidence_access(current_user, tenant_id, asset_id)
     try:
         return evidence_service.clear_telemetry(tenant_id=tenant_id, asset_id=asset_id)
     except Exception as e:
@@ -227,10 +291,12 @@ async def clear_telemetry(
 async def get_evidence(
     evidence_id: str,
     evidence_service: EvidenceService = Depends(get_evidence_service),
+    current_user: AuthUser = Depends(get_current_user),
 ):
     """Retrieves specific evidence record by UUID."""
     item = evidence_service.get_evidence_by_id(evidence_id)
     if not item:
         raise HTTPException(status_code=404, detail=f"Evidence with ID '{evidence_id}' not found.")
+    _assert_evidence_access(current_user, item.tenant_id, item.asset_id)
     return item
 

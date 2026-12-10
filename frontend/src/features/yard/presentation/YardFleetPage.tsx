@@ -1,31 +1,34 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { AssetItem, ClaimItem } from '../../../core/models/workspace';
-import { useLedgerStore } from '../../../core/store/useLedgerStore';
 import { useUiStore } from '../../../core/store/useUiStore';
-import { Callout } from '../../../shared/components/Callout';
 import { DataTable } from '../../../shared/components/DataTable';
 import { PageHeader } from '../../../shared/components/PageHeader';
 import { SectionCard } from '../../../shared/components/SectionCard';
 import { StatCard } from '../../../shared/components/StatCard';
 import { StatusTag } from '../../../shared/components/StatusTag';
+import { insurerRepository } from '../../insurer/data/insurerRepository';
 import { yardRepository } from '../data/yardRepository';
 
 export const YardFleetPage: React.FC = () => {
   const navigate = useNavigate();
   const showToast = useUiStore((s) => s.showToast);
   const registryVersion = useUiStore((s) => s.registryVersion);
-  const chainA = useLedgerStore((s) => s.ledger.A || []);
-  const recordsCount = chainA.filter((e) => e.entry_type === 'decision_record').length;
 
   const [assets, setAssets] = useState<AssetItem[]>([]);
   const [claims, setClaims] = useState<ClaimItem[]>([]);
+  const [recordsCount, setRecordsCount] = useState(0);
 
   useEffect(() => {
-    void Promise.all([yardRepository.getYardAssets(), yardRepository.getClaims()])
-      .then(([as, cs]) => {
+    void Promise.all([
+      yardRepository.getYardAssets(),
+      yardRepository.getClaims(),
+      insurerRepository.getRecords(),
+    ])
+      .then(([as, cs, recs]) => {
         setAssets(as);
         setClaims(cs);
+        setRecordsCount(recs.length);
       })
       .catch((err) => {
         showToast(err instanceof Error ? err.message : 'Unable to load yard fleet.', 'alert');
@@ -70,7 +73,7 @@ export const YardFleetPage: React.FC = () => {
         <StatCard label="Fleet assets" value={assets.length} subtext="Synced from registry" />
         <StatCard label="Active / operational" value={readyCount} subtext="Ready or deployed" />
         <StatCard label="Open claims" value={claims.length} subtext={`${attentionCount} assets flagged`} />
-        <StatCard label="Decision records visible" value={recordsCount} subtext="Chain A" />
+        <StatCard label="Decision records visible" value={recordsCount} subtext="Sealed in ledger" />
       </div>
 
       <SectionCard title="Fleet condition">
@@ -107,10 +110,6 @@ export const YardFleetPage: React.FC = () => {
             Open records →
           </a>
         </div>
-        <Callout>
-          Historical evidence and issued records are never overwritten. Later facts are added as
-          linked entries.
-        </Callout>
       </SectionCard>
     </>
   );

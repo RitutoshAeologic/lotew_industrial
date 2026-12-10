@@ -1,9 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { CHAIN_LABELS, VISIBLE_CHAINS_BY_ROLE } from '../../../core/constants/appConstants';
+import {
+  CHAIN_LABELS,
+  ENABLE_SANDBOX_CONTROLS,
+  VISIBLE_CHAINS_BY_ROLE,
+} from '../../../core/constants/appConstants';
 import type { DecisionRecord8Field } from '../../../core/models/authority';
 import { useLedgerStore } from '../../../core/store/useLedgerStore';
 import { useUiStore } from '../../../core/store/useUiStore';
-import { Callout } from '../../../shared/components/Callout';
 import { PageHeader } from '../../../shared/components/PageHeader';
 import { RecordsTable } from '../../../shared/components/RecordsTable';
 import { SectionCard } from '../../../shared/components/SectionCard';
@@ -26,7 +29,7 @@ export const RecordPacksPage: React.FC = () => {
       });
   }, [showToast]);
 
-  const showLiveOnly = recChain === 'LIVE_API';
+  const showLiveOnly = !ENABLE_SANDBOX_CONTROLS || recChain === 'LIVE_API';
 
   return (
     <>
@@ -37,42 +40,37 @@ export const RecordPacksPage: React.FC = () => {
       />
 
       <SectionCard title="Available records">
-        <div style={{ marginBottom: '10px' }}>
-          <label htmlFor="recordChainSelect" className="small muted" style={{ marginRight: '8px' }}>
-            Chain:
-          </label>
-          <select
-            id="recordChainSelect"
-            value={recChain}
-            onChange={(e) => setRecChain(e.target.value)}
-            style={{
-              padding: '6px 10px',
-              borderRadius: '6px',
-              border: '1px solid var(--border)',
-              fontSize: '12px',
-            }}
-          >
-            {availableChains.map((c) => (
-              <option key={c} value={c}>
-                {c === 'LIVE_API'
-                  ? `LIVE_API · Live Backend Sealed Records (${liveRecords.length})`
-                  : CHAIN_LABELS[c]}
-              </option>
-            ))}
-          </select>
-        </div>
+        {ENABLE_SANDBOX_CONTROLS ? (
+          <div style={{ marginBottom: '10px' }}>
+            <label htmlFor="recordChainSelect" className="small muted" style={{ marginRight: '8px' }}>
+              Chain:
+            </label>
+            <select
+              id="recordChainSelect"
+              value={recChain}
+              onChange={(e) => setRecChain(e.target.value)}
+              style={{
+                padding: '6px 10px',
+                borderRadius: '6px',
+                border: '1px solid var(--border)',
+                fontSize: '12px',
+              }}
+            >
+              {availableChains.map((c) => (
+                <option key={c} value={c}>
+                  {c === 'LIVE_API'
+                    ? `LIVE_API · Live Backend Sealed Records (${liveRecords.length})`
+                    : CHAIN_LABELS[c]}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : null}
 
         <RecordsTable
           chains={showLiveOnly ? [] : [recChain]}
           liveRecords={showLiveOnly || recChain === 'LIVE' ? liveRecords : []}
         />
-
-        <div style={{ marginTop: '10px' }}>
-          <Callout>
-            Each export contains the single record you chose, its position in the chain, its hash
-            and the previous hash. It can be checked on the Verify integrity screen.
-          </Callout>
-        </div>
       </SectionCard>
     </>
   );

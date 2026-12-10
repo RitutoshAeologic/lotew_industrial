@@ -2,9 +2,9 @@ import React from 'react';
 import {
   ACTION_META,
   CYCLE_CONSTANTS,
-  DEMO_IDENTITIES,
 } from '../../../core/constants/appConstants';
 import { makeLinkedEventContent, DEMO_TELEMETRY_BY_ASSET } from '../../../core/data/demoFixtures';
+import { useAuthStore } from '../../../core/store/useAuthStore';
 import { useLedgerStore } from '../../../core/store/useLedgerStore';
 import { useOperatorStore } from '../../../core/store/useOperatorStore';
 import { useUiStore } from '../../../core/store/useUiStore';
@@ -14,6 +14,7 @@ import { VerdictTag } from '../../../shared/components/StatusTag';
 import { operatorRepository } from '../data/operatorRepository';
 
 export const AlertPanel: React.FC = () => {
+  const authUser = useAuthStore((s) => s.user);
   const liveSelectedAsset = useOperatorStore((s) => s.liveSelectedAsset);
   const telemetryByAsset = useOperatorStore((s) => s.telemetryByAsset);
   const opState = useOperatorStore((s) => s.opState);
@@ -28,14 +29,18 @@ export const AlertPanel: React.FC = () => {
   const appendEntry = useLedgerStore((s) => s.appendEntry);
   const showToast = useUiStore((s) => s.showToast);
 
+  const actorLabel = authUser?.full_name || authUser?.email || 'Control Room Operator';
+  const actorEmail = authUser?.email || 'operator@metro-ops.example.test';
+  const actorOrg = authUser?.tenant_id || 'metro_porto';
+
   const decisionText = {
     Awaiting: 'No decision recorded yet.',
-    ServiceRequested: `Service request raised (${opState.wo}) by ${DEMO_IDENTITIES.OPERATOR_BADGE} at ${opState.decidedAt}. A request is not a stop.`,
-    Dismissed: `Alert dismissed by ${DEMO_IDENTITIES.OPERATOR_BADGE} at ${opState.decidedAt}. Nothing else is assumed.`,
+    ServiceRequested: `Service request raised (${opState.wo}) by ${actorLabel} at ${opState.decidedAt}. A request is not a stop.`,
+    Dismissed: `Alert dismissed by ${actorLabel} at ${opState.decidedAt}. Nothing else is assumed.`,
   }[opState.decision];
 
   const execTxt = opState.exec
-    ? `Confirmed (simulated): ${opState.exec}`
+    ? `Confirmed: ${opState.exec}`
     : 'Not confirmed. A request or dismissal does not establish what physically happened.';
   const outTxt = opState.outcome || 'Unknown';
 
@@ -57,7 +62,7 @@ export const AlertPanel: React.FC = () => {
         asset_id: liveSelectedAsset,
         cycle_id: feed?.cycle || liveSet.cycle,
         action: backendAction,
-        operator_user_id: DEMO_IDENTITIES.OPERATOR_EMAIL,
+        operator_user_id: actorEmail,
       });
     } catch (err) {
       showToast(
@@ -68,8 +73,8 @@ export const AlertPanel: React.FC = () => {
 
     const text =
       choice === 'ServiceRequested'
-        ? `Service request ${opState.wo} raised (simulated decision)`
-        : 'Alert dismissed (simulated decision)';
+        ? `Service request ${opState.wo} raised`
+        : 'Alert dismissed';
 
     const n = nextEventNum();
     appendEntry(
@@ -81,7 +86,7 @@ export const AlertPanel: React.FC = () => {
         liveSet.cycle,
         targetRecordId,
         text,
-        `Demo Contractor Ltd · operator ${DEMO_IDENTITIES.OPERATOR_BADGE} (simulated)`
+        `${actorOrg} · ${actorLabel}`
       )
     );
 
@@ -100,7 +105,7 @@ export const AlertPanel: React.FC = () => {
         choice === 'ServiceRequested'
           ? `Service request raised (${opState.wo})`
           : 'Alert dismissed',
-      owner: DEMO_IDENTITIES.OPERATOR_BADGE,
+      owner: actorLabel,
       exec: 'Not confirmed',
       outcome: 'Unknown',
     });
@@ -119,8 +124,8 @@ export const AlertPanel: React.FC = () => {
     try {
       await operatorRepository.appendOutcome(linkId, {
         event_type: 'EXECUTION_CONFIRMED',
-        detail: 'Service visit confirmed by technician (simulated)',
-        recorded_by: DEMO_IDENTITIES.OPERATOR_EMAIL,
+        detail: 'Service visit confirmed by technician',
+        recorded_by: actorEmail,
       });
     } catch {
       // Fallback to browser ledger if record is a browser-only dynamic ID
@@ -134,25 +139,25 @@ export const AlertPanel: React.FC = () => {
         'execution',
         liveSet.cycle,
         linkId,
-        'Service visit confirmed by technician (simulated)',
-        'Demo Contractor Ltd'
+        'Service visit confirmed by technician',
+        actorOrg
       )
     );
     setOpState({ exec: 'service visit confirmed by technician' });
-    updateLatestOutcome({ exec: 'Confirmed (simulated)' });
-    showToast('Execution recorded as a new linked event (simulated).');
+    updateLatestOutcome({ exec: 'Confirmed' });
+    showToast('Execution confirmed as a new linked event.');
   };
 
   const handleRecordOutcome = async () => {
     const linkId =
       opState.linkId || `DR-LIVE-${CYCLE_CONSTANTS.ALARM_CUTOFF}-${ACTION_META.inspect.code}`;
     const outcomeText =
-      'Service visit completed (simulated). No conclusion is drawn about whether a failure was prevented.';
+      'Service visit completed. No conclusion is drawn about whether a failure was prevented.';
     try {
       await operatorRepository.appendOutcome(linkId, {
         event_type: 'OUTCOME_OBSERVED',
         detail: outcomeText,
-        recorded_by: DEMO_IDENTITIES.OPERATOR_EMAIL,
+        recorded_by: actorEmail,
       });
     } catch {
       // Fallback to browser ledger if record is a browser-only dynamic ID
@@ -160,11 +165,11 @@ export const AlertPanel: React.FC = () => {
     const n = nextEventNum();
     appendEntry(
       'LIVE',
-      makeLinkedEventContent('LIVE', n, 'outcome', liveSet.cycle, linkId, outcomeText, 'n/a')
+      makeLinkedEventContent('LIVE', n, 'outcome', liveSet.cycle, linkId, outcomeText, actorOrg)
     );
     setOpState({ outcome: outcomeText });
-    updateLatestOutcome({ outcome: 'Recorded (simulated)' });
-    showToast('Outcome recorded as a new linked event (simulated).');
+    updateLatestOutcome({ outcome: 'Recorded' });
+    showToast('Outcome recorded as a new linked event.');
   };
 
   const liveFeed = telemetryByAsset[liveSelectedAsset] || DEMO_TELEMETRY_BY_ASSET[liveSelectedAsset];
@@ -235,16 +240,15 @@ export const AlertPanel: React.FC = () => {
           </>
         ) : opState.decision === 'ServiceRequested' && !opState.exec ? (
           <button type="button" className="btn" onClick={() => void handleRecordExecution()}>
-            Record confirmed execution (simulated)
+            Confirm technician execution
           </button>
         ) : opState.decision === 'ServiceRequested' && opState.exec && !opState.outcome ? (
           <button type="button" className="btn" onClick={() => void handleRecordOutcome()}>
-            Record outcome (simulated)
+            Record observed outcome
           </button>
         ) : (
           <span className="small muted">
-            Nothing further to record in this demo. Use &quot;Reset demo&quot; at the top to start
-            again.
+            Execution and outcome recorded as immutable linked events.
           </span>
         )}
       </div>

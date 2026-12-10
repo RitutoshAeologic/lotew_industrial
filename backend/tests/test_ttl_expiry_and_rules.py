@@ -193,3 +193,25 @@ def test_two_stage_bl_v2_maturation_and_signoff_api(client: TestClient):
     assert body["validity_status"] == "VERIFIED"
     assert body["maturation_stage"] == "STAGE_2_VERIFIED"
     assert body["clean_active_windows"] >= 6
+
+
+def test_baseline_v2_persistence_schema_and_rejection_state():
+    pipe = IndustrialPipelineService()
+    written_rows = []
+    pipe._sb_write = lambda table, payload, upsert=False: written_rows.append((table, payload, upsert))
+
+    rejected = pipe.verify_baseline_v2_signoff(
+        asset_id="APU-TRN-01",
+        baseline_id="BL-APU01-v2",
+        verifier_id="inspector@metro-porto.example.test",
+        approve=False,
+    )
+    assert rejected.validity_status.value == "REVIEW_REQUIRED"
+    assert rejected.maturation_stage == "STAGE_2_REVIEW_REQUIRED"
+    assert len(written_rows) == 1
+    table, payload, upsert = written_rows[0]
+    assert table == "baseline_versions"
+    assert upsert is True
+    assert "signoff_actor" not in payload
+    assert payload["representation"]["signoff_actor"] == "inspector@metro-porto.example.test"
+    assert payload["representation"]["maturation_stage"] == "STAGE_2_REVIEW_REQUIRED"

@@ -36,13 +36,14 @@ class Settings(BaseSettings):
 
     # ── CORS ──────────────────────────────────────────────────────────────────
     CORS_ORIGINS: str = Field(
-        default="http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://localhost:8080,http://localhost:5000,http://127.0.0.1:3000,*",
+        default="http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173,http://localhost:8000",
         validation_alias="CORS_ORIGINS",
     )
 
     @property
     def cors_origins_list(self) -> List[str]:
-        return [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
+        origins = [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip() and origin.strip() != "*"]
+        return origins or ["http://localhost:5173", "http://127.0.0.1:5173"]
 
     # ── Non-Negotiable Time Architecture (Anchor Epoch) ───────────────────────
     # Synchronizes discrete 60-second operational cycles with real-world maintenance logs
@@ -82,10 +83,33 @@ class Settings(BaseSettings):
         default=False,
         validation_alias="ENABLE_TTL_SWEEPER",
     )
+    ENABLE_SANDBOX_CONTROLS: bool = Field(
+        default=False,
+        validation_alias="ENABLE_SANDBOX_CONTROLS",
+    )
     METROPT_DATA_DIR: str = Field(
         default="",
         validation_alias="METROPT_DATA_DIR",
     )
+
+    # ── Invite-Only JWT Authentication & Role Access ───────────────────────────
+    JWT_SECRET_KEY: str = Field(
+        default="lotew-industrial-dev-jwt-secret-rotate-in-prod-8492a71f3b",
+        validation_alias="JWT_SECRET_KEY",
+    )
+    JWT_ALGORITHM: str = Field(default="HS256", validation_alias="JWT_ALGORITHM")
+    JWT_EXPIRE_HOURS: int = Field(default=12, validation_alias="JWT_EXPIRE_HOURS")
+    INVITE_EXPIRE_HOURS: int = Field(default=72, validation_alias="INVITE_EXPIRE_HOURS")
+    APP_PUBLIC_URL: str = Field(default="http://localhost:5173", validation_alias="APP_PUBLIC_URL")
+
+    # ── Gmail / SMTP Invite & Reset Mail Delivery ──────────────────────────────
+    SMTP_ENABLED: bool = Field(default=True, validation_alias="SMTP_ENABLED")
+    SMTP_HOST: str = Field(default="smtp.gmail.com", validation_alias="SMTP_HOST")
+    SMTP_PORT: int = Field(default=587, validation_alias="SMTP_PORT")
+    SMTP_USERNAME: str = Field(default="", validation_alias="SMTP_USERNAME")
+    SMTP_PASSWORD: str = Field(default="", validation_alias="SMTP_PASSWORD")
+    SMTP_FROM_NAME: str = Field(default="Lotew Industrial Governance", validation_alias="SMTP_FROM_NAME")
+    SMTP_FROM_EMAIL: str = Field(default="", validation_alias="SMTP_FROM_EMAIL")
 
     # ── Dataset Location ──────────────────────────────────────────────────────
     # Searches relative to project root or workspace

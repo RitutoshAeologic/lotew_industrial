@@ -16,17 +16,53 @@ export const DecisionRecordModal: React.FC = () => {
     return null;
   }
 
-  const { chain, entry } = modalRecord;
+  const { chain, entry, backendRecord } = modalRecord;
   const linkedEvents = (ledger[chain] || []).filter(
     (e): e is DemoLinkedEvent =>
       e.entry_type === 'linked_event' && e.links_to === entry.record_id
   );
+  const backendEvents = backendRecord?.linked_events || [];
 
   const pickEvents = (t: DemoLinkedEvent['event_type']): string => {
+    if (backendEvents.length > 0) {
+      const bucketMatches = backendEvents.filter((ev) => {
+        const up = ev.event_type.toUpperCase();
+        if (t === 'operator_decision') {
+          return (
+            up.includes('DECISION') ||
+            up.includes('OPERATOR') ||
+            up.includes('REQUEST') ||
+            up.includes('DISMISS')
+          );
+        }
+        if (t === 'execution') {
+          return (
+            up.includes('EXEC') ||
+            up.includes('INSPECT') ||
+            up.includes('REPAIR') ||
+            up.includes('SIGNOFF')
+          );
+        }
+        return (
+          !up.includes('DECISION') &&
+          !up.includes('OPERATOR') &&
+          !up.includes('REQUEST') &&
+          !up.includes('DISMISS') &&
+          !up.includes('EXEC') &&
+          !up.includes('INSPECT') &&
+          !up.includes('REPAIR') &&
+          !up.includes('SIGNOFF')
+        );
+      });
+      if (bucketMatches.length === 0) return 'UNKNOWN (no linked event yet)';
+      return bucketMatches
+        .map((x) => `${x.detail} (${x.event_id}, by ${x.recorded_by})`)
+        .join(' | ');
+    }
     const matched = linkedEvents.filter((x) => x.event_type === t);
     if (matched.length === 0) return 'UNKNOWN (no linked event yet)';
     return matched
-      .map((x) => `${x.text} (${x.event_id}, cycle ${x.cycle}, simulated)`)
+      .map((x) => `${x.text} (${x.event_id}, window #${x.cycle})`)
       .join(' | ');
   };
 
@@ -115,23 +151,29 @@ export const DecisionRecordModal: React.FC = () => {
           </div>
           <div className="kv">
             <span>Operating context</span>
-            <span>LOADED / Context-Aware Classification</span>
+            <span>{backendRecord?.operating_context || 'Context-aware classification'}</span>
           </div>
           <div className="kv">
             <span>1. Occurred (event_time)</span>
-            <span>{entry.metadata.evaluation_time}</span>
+            <span>{backendRecord?.evaluated_at || entry.metadata.evaluation_time}</span>
           </div>
           <div className="kv">
             <span>2. Documented (documented_time)</span>
-            <span>Not supplied for live telemetry</span>
+            <span>{backendRecord?.documented_time || 'Not supplied for live telemetry'}</span>
           </div>
           <div className="kv">
             <span>3. Ingested (ingestion_time)</span>
-            <span>Recorded at API gateway receipt</span>
+            <span>
+              {backendRecord ? backendRecord.evaluated_at : 'Recorded at API gateway receipt'}
+            </span>
           </div>
           <div className="kv">
             <span>4. Available to decision-maker</span>
-            <span>{entry.metadata.valid_until}</span>
+            <span>{backendRecord?.evaluated_at || entry.metadata.evaluation_time}</span>
+          </div>
+          <div className="kv">
+            <span>5. TTL expiry (expires_at)</span>
+            <span>{backendRecord?.expires_at || entry.metadata.valid_until}</span>
           </div>
           <div className="kv">
             <span>Evidence references</span>
@@ -176,7 +218,9 @@ export const DecisionRecordModal: React.FC = () => {
             <button
               type="button"
               className="btn primary"
-              onClick={() => exportDemoRecordAsJson(chain, entry.record_id, showToast, entry)}
+              onClick={() =>
+                exportDemoRecordAsJson(chain, entry.record_id, showToast, entry, backendRecord)
+              }
             >
               Export this record (JSON)
             </button>

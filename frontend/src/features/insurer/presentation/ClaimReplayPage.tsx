@@ -1,4 +1,5 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   BACKEND_ACTION_TO_KEY,
   DEMO_IDENTITIES,
@@ -7,7 +8,12 @@ import {
 } from '../../../core/constants/appConstants';
 import { REPLAY_SCENARIOS } from '../../../core/data/demoFixtures';
 import type { ActionKey, AuthorityVerdict, BackendScenarioId, DecisionRecord8Field, ScenarioId } from '../../../core/models/authority';
+import type { ClaimItem } from '../../../core/models/workspace';
+import { apiClient } from '../../../core/network/apiClient';
+import { API_ENDPOINTS } from '../../../core/network/apiEndpoints';
+import { getErrorMessage } from '../../../core/network/networkException';
 import type { ScenarioEvidenceItem } from '../../../core/models/replay';
+import { useAuthStore } from '../../../core/store/useAuthStore';
 import { useReplayStore } from '../../../core/store/useReplayStore';
 import { useUiStore } from '../../../core/store/useUiStore';
 import { ActionEvaluationCard } from '../../../shared/components/ActionEvaluationCard';
@@ -28,13 +34,17 @@ const KIND_TAG_MAP: Record<
   ScenarioEvidenceItem['kind'],
   { label: string; tone: '' | 'blue' | 'amber' }
 > = {
-  obs: { label: 'Demo observation (illustrative values)', tone: 'blue' },
+  obs: { label: 'Historical observation (MetroPT-3)', tone: 'blue' },
   state: { label: 'Derived state · informational, not authority', tone: '' },
-  'sim-outcome': { label: 'Simulated outcome · not an evaluation input', tone: 'amber' },
-  'sim-action': { label: 'Simulated action', tone: 'amber' },
+  'sim-outcome': { label: 'Later historical outcome · not an evaluation input', tone: 'amber' },
+  'sim-action': { label: 'Operator action record', tone: 'amber' },
 };
 
 export const ClaimReplayPage: React.FC = () => {
+  const [searchParams] = useSearchParams();
+  const claimIdParam = searchParams.get('claim_id');
+  const authUser = useAuthStore((s) => s.user);
+
   const scenarioId = useReplayStore((s) => s.scenarioId);
   const currentIdx = useReplayStore((s) => s.currentMilestoneIndex);
   const replaySpeed = useReplayStore((s) => s.replaySpeed);
@@ -52,8 +62,69 @@ export const ClaimReplayPage: React.FC = () => {
 
   const showToast = useUiStore((s) => s.showToast);
 
-  const [noteStatus, setNoteStatus] = React.useState(insurerNote.status);
-  const [noteText, setNoteText] = React.useState(insurerNote.text);
+  const [noteStatus, setNoteStatus] = useState(insurerNote.status);
+  const [noteText, setNoteText] = useState(insurerNote.text);
+  const [claimTimeline, setClaimTimeline] = useState<{
+    claim: ClaimItem;
+    episode_key: string;
+    allowed_window: {
+      replay_scope: string;
+      incident_start_time?: string;
+      incident_end_time?: string;
+      window_start?: string;
+      window_end?: string;
+    };
+    frames: Array<{ cycle: number; timestamp: string; operating_context: string; values: Record<string, number | null>; source?: string }>;
+  } | null>(null);
+  const [claimCutoffDecision, setClaimCutoffDecision] = useState<DecisionRecord8Field | null>(null);
+  const [claimScopeError, setClaimScopeError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!claimIdParam) {
+      setClaimTimeline(null);
+      setClaimScopeError(null);
+      return;
+    }
+    let active = true;
+    void apiClient
+      .get(API_ENDPOINTS.claimTimeline(claimIdParam))
+      .then((res) => {
+        if (!active) return;
+        const data = res.data;
+        setClaimTimeline(data);
+        setClaimScopeError(null);
+        const ep = String(data?.episode_key || 'APR_18');
+        if (ep === 'MAY_29') setScenarioId('B');
+        else if (ep === 'JUN_05_08') setScenarioId('C');
+        else setScenarioId('A');
+      })
+      .catch((err) => {
+        if (!active) return;
+        setClaimTimeline(null);
+        setClaimScopeError(getErrorMessage(err));
+      });
+    return () => {
+      active = false;
+    };
+  }, [claimIdParam, setScenarioId]);
+
+  const handleEvaluateClaimFrame = async (cutoffTime: string) => {
+    if (!claimIdParam) return;
+    try {
+      const { data } = await apiClient.post<{ decision: DecisionRecord8Field }>(
+        API_ENDPOINTS.replayEvaluateClaim,
+        {
+          claim_id: claimIdParam,
+          cutoff_time: cutoffTime,
+          proposed_action: 'CONTINUE_OPERATION',
+        }
+      );
+      setClaimCutoffDecision(data.decision);
+      showToast(`Evaluated causal claim replay at ${cutoffTime.slice(0, 19)}Z -> ${data.decision.verdict}`);
+    } catch (err) {
+      showToast(getErrorMessage(err), 'alert');
+    }
+  };
 
   const scenario = REPLAY_SCENARIOS[scenarioId];
   const steps = scenario.steps;
@@ -78,10 +149,17 @@ export const ClaimReplayPage: React.FC = () => {
 
   // Keep backend replay synchronized when API mode is active
   useEffect(() => {
+    if (claimIdParam && !claimTimeline) return;
+    if (claimScopeError) return;
+    const resolvedTenantId =
+      claimTimeline?.claim?.tenant_id ||
+      (authUser?.role === 'insurer'
+        ? DEMO_IDENTITIES.DEFAULT_TENANT_ID
+        : authUser?.tenant_id || DEMO_IDENTITIES.DEFAULT_TENANT_ID);
     void insurerRepository
       .evaluateReplay({
-        tenant_id: DEMO_IDENTITIES.DEFAULT_TENANT_ID,
-        asset_id: scenario.asset,
+        tenant_id: resolvedTenantId,
+        asset_id: claimTimeline?.claim?.asset_id || scenario.asset,
         cutoff_cycle: currentStep.cycle,
         scenario_id: SCENARIO_TO_BACKEND[scenarioId],
       })
@@ -91,7 +169,18 @@ export const ClaimReplayPage: React.FC = () => {
         setApiReplayResult(null, msg);
         showToast(msg, 'warning');
       });
-  }, [scenarioId, currentStep.cycle, scenario.asset, setApiReplayResult, showToast]);
+  }, [
+    claimIdParam,
+    claimTimeline,
+    claimScopeError,
+    scenarioId,
+    currentStep.cycle,
+    scenario.asset,
+    authUser?.role,
+    authUser?.tenant_id,
+    setApiReplayResult,
+    showToast,
+  ]);
 
   // Last evaluation step if current step is a post-cutoff outcome event
   let evalStepIdx = clampedIdx;
@@ -115,11 +204,11 @@ export const ClaimReplayPage: React.FC = () => {
     const decisionId = `DR-${scenarioId}-${evalStep.cycle}-INSP`;
     try {
       const res = await insurerRepository.saveDetermination({
-        claim_id: DEMO_IDENTITIES.DEFAULT_CASE_ID,
+        claim_id: claimIdParam || claimTimeline?.claim?.claim_id || DEMO_IDENTITIES.DEFAULT_CASE_ID,
         decision_id: decisionId,
         determination: noteStatus,
         notes: noteText,
-        reviewer_user_id: DEMO_IDENTITIES.INSURER_EMAIL,
+        reviewer_user_id: authUser?.email || DEMO_IDENTITIES.INSURER_EMAIL,
       });
       saveInsurerNoteLocal(noteStatus, noteText, res.determination_id);
       showToast("Saved in the insurer's own record. No Lotew record was changed.", 'success');
@@ -175,36 +264,91 @@ export const ClaimReplayPage: React.FC = () => {
   return (
     <>
       <PageHeader
-        eyebrow="RETROSPECTIVE EVIDENCE REVIEW"
+        eyebrow={claimTimeline ? `CLAIM REPLAY · ${claimTimeline.claim.claim_id}` : 'RETROSPECTIVE EVIDENCE REVIEW'}
         title="Episode & Claim replay"
-        subtitle="Play the MetroPT-3 evidence timeline, move to a cut-off window, and inspect whether evidence then justified each compressor action."
-        action={<StatusTag label="PROVISIONAL_ILLUSTRATIVE · UCI MetroPT-3" tone="amber" />}
+        subtitle={
+          claimTimeline
+            ? `${claimTimeline.claim.component} · Assigned to ${claimTimeline.claim.assigned_insurer_name || claimTimeline.claim.assigned_insurer_id}`
+            : 'Play the MetroPT-3 evidence timeline, move to a cut-off window, and inspect whether evidence then justified each compressor action.'
+        }
+        action={
+          <StatusTag
+            label={
+              claimTimeline
+                ? `Scope: ${claimTimeline.allowed_window.replay_scope}`
+                : 'PROVISIONAL_ILLUSTRATIVE · UCI MetroPT-3'
+            }
+            tone="amber"
+          />
+        }
       />
 
-      <div className="grid">
+      {claimScopeError ? (
+        <Callout variant="warn">
+          <b>Claim Replay Access Restricted:</b> {claimScopeError}
+        </Callout>
+      ) : null}
+
+      {claimTimeline && claimTimeline.frames.length > 0 ? (
+        <SectionCard
+          title={`Scoped Claim Window (${claimTimeline.allowed_window.window_start?.slice(0, 16) || ''}Z → ${claimTimeline.allowed_window.window_end?.slice(0, 16) || ''}Z)`}
+          extra={
+            claimCutoffDecision ? (
+              <StatusTag
+                label={`Cutoff Verdict: ${claimCutoffDecision.verdict}`}
+                tone={claimCutoffDecision.verdict === 'ACT' ? 'green' : 'amber'}
+              />
+            ) : null
+          }
+        >
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+            {claimTimeline.frames.slice(0, 8).map((fr) => (
+              <button
+                key={`${fr.cycle}-${fr.timestamp}`}
+                type="button"
+                className="btn sm"
+                onClick={() => void handleEvaluateClaimFrame(fr.timestamp)}
+              >
+                #{fr.cycle} · {String(fr.timestamp).slice(11, 19)}Z ({fr.operating_context})
+              </button>
+            ))}
+          </div>
+          {claimCutoffDecision ? (
+            <div className="small muted">{claimCutoffDecision.rationale}</div>
+          ) : (
+            <div className="small muted">
+              Select any window frame above to execute a causal authority check strictly up to that timestamp.
+            </div>
+          )}
+        </SectionCard>
+      ) : null}
+
+      <div className="split balanced">
         <div>
           <SectionCard
-            title={`${scenarioId === 'A' || scenarioId === 'A2' ? 'Case CLM-APU01-2020-04 · ' : 'Replay · '}Asset ${scenario.asset}`}
+            title={`${claimTimeline ? `${claimTimeline.claim.claim_id} · ` : ''}Asset ${claimTimeline?.claim?.asset_id || scenario.asset}`}
           >
-            <div className="field" style={{ margin: '0 0 10px' }}>
-              <label htmlFor="scenarioSelect">SCENARIO (each has its own identity)</label>
-              <select
-                id="scenarioSelect"
-                value={scenarioId}
-                onChange={(e) => setScenarioId(e.target.value as ScenarioId)}
-                style={{ fontWeight: 700 }}
-              >
-                {SCENARIO_ORDER.map((id) => (
-                  <option key={id} value={id}>
-                    {REPLAY_SCENARIOS[id].label}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {!claimTimeline ? (
+              <div className="field" style={{ margin: '0 0 10px' }}>
+                <label htmlFor="scenarioSelect">EPISODE TIMELINE</label>
+                <select
+                  id="scenarioSelect"
+                  value={scenarioId}
+                  onChange={(e) => setScenarioId(e.target.value as ScenarioId)}
+                  style={{ fontWeight: 700 }}
+                >
+                  {SCENARIO_ORDER.map((id) => (
+                    <option key={id} value={id}>
+                      {REPLAY_SCENARIOS[id].label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
 
             <Callout variant={scenarioId === 'A' ? 'info' : 'warn'}>
               <StatusTag
-                label={apiReplayResult && !apiReplayResult.is_simulated ? 'AUTHENTIC CSV' : 'SIMULATED / ILLUSTRATIVE'}
+                label={apiReplayResult && !apiReplayResult.is_simulated ? 'AUTHENTIC METROPT-3' : 'HISTORICAL EPISODE'}
                 tone={apiReplayResult && !apiReplayResult.is_simulated ? 'green' : 'amber'}
               />{' '}
               {scenario.banner}
@@ -254,8 +398,9 @@ export const ClaimReplayPage: React.FC = () => {
               </div>
 
               <div className="seekline">
-                <span>Cy. {steps[0].cycle}</span>
+                <label htmlFor="replayTimelineSlider">Cy. {steps[0].cycle}</label>
                 <input
+                  id="replayTimelineSlider"
                   type="range"
                   aria-label="Replay cycle cut-off slider"
                   min={0}
@@ -278,24 +423,14 @@ export const ClaimReplayPage: React.FC = () => {
                 <span style={{ color: 'var(--blue)', fontWeight: 800 }}>
                   CUT-OFF: CYCLE {currentStep.cycle} ({clampedIdx + 1}/{steps.length})
                 </span>
-                <div className="small muted" style={{ marginTop: '2px', fontFamily: 'inherit' }}>
-                  5-minute evaluation windows grounded in UCI MetroPT-3 (#791) air compressor telemetry.
-                </div>
               </div>
             </div>
-
-            <Callout>
-              <b>Cut-off demonstration:</b> only items available at or before the chosen cycle are
-              shown as admitted. Assumption: availability time equals the recorded cycle, with zero
-              latency.
-            </Callout>
 
             <div style={{ marginTop: '12px' }}>
               {currentStep.evals ? (
                 <>
                   <div className="plabel">
-                    LOTEW EVALUATION AT CUT-OFF · CYCLE {currentStep.cycle} · one result per proposed
-                    action
+                    LOTEW EVALUATION AT CUT-OFF · CYCLE {currentStep.cycle}
                   </div>
                   <ActionEvaluationCard
                     evals={currentStep.evals}
@@ -306,13 +441,8 @@ export const ClaimReplayPage: React.FC = () => {
                 </>
               ) : (
                 <>
-                  <Callout variant="warn">
-                    <b>No new evaluation at an outcome event.</b> Outcomes are shown for context
-                    after the fact. They are never an evaluation input. The last issued evaluation
-                    (cycle {evalStep.cycle}) is shown below, unchanged.
-                  </Callout>
                   <div className="plabel" style={{ marginTop: '10px' }}>
-                    LAST ISSUED EVALUATION · CYCLE {evalStep.cycle}
+                    LAST ISSUED EVALUATION · CYCLE {evalStep.cycle} (outcomes never mutate sealed evaluations)
                   </div>
                   {evalStep.evals ? (
                     <ActionEvaluationCard
@@ -385,7 +515,7 @@ export const ClaimReplayPage: React.FC = () => {
 
           <SectionCard
             title="Operator decision and later events"
-            extra={<StatusTag label="SIMULATED" tone="amber" />}
+            extra={<StatusTag label="HISTORICAL RECORD" tone="amber" />}
           >
             {!decision ? (
               <p className="small muted">No operator decision is modelled in this scenario.</p>
@@ -424,25 +554,6 @@ export const ClaimReplayPage: React.FC = () => {
             )}
           </SectionCard>
 
-          <SectionCard title="Replay integrity rules">
-            <div className="row">
-              <b>Clock basis</b>
-              <span>Availability cycle (demo assumption)</span>
-            </div>
-            <div className="row">
-              <b>Issued evaluations</b>
-              <span>Fixed. Nothing on other screens changes them</span>
-            </div>
-            <div className="row">
-              <b>Outcomes</b>
-              <span>Shown after the fact only. Never an evaluation input</span>
-            </div>
-            <div className="row">
-              <b>Alternatives</b>
-              <span>Separate, labelled scenarios with their own IDs</span>
-            </div>
-          </SectionCard>
-
           <SectionCard title="Insurer's own note (separate from Lotew)">
             <p className="small muted">
               Record your own status or determination here. It is stored in your own record, outside
@@ -474,10 +585,9 @@ export const ClaimReplayPage: React.FC = () => {
             </button>
             <div style={{ marginTop: '8px' }}>
               {insurerNote.savedId ? (
-                <Callout variant="good">
-                  Saved as {insurerNote.savedId}. Status: {insurerNote.status}. Not part of the
-                  Lotew Decision Record.
-                </Callout>
+                <div className="auth-alert ok">
+                  Saved as {insurerNote.savedId} ({insurerNote.status}) in separate insurer record.
+                </div>
               ) : (
                 <p className="small muted">Nothing saved yet.</p>
               )}

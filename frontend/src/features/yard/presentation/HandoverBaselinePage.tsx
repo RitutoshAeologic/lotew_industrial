@@ -18,7 +18,6 @@ export const HandoverBaselinePage: React.FC = () => {
   const [selectedAsset, setSelectedAsset] = useState('APU-TRN-01');
   const [baseline, setBaseline] = useState<AssetBaselineResponse | null>(null);
   const [baselineV2, setBaselineV2] = useState<AssetBaselineResponse | null>(null);
-  const [signingOff, setSigningOff] = useState(false);
 
   // Modal state to capture new compressor handover baseline readings
   const [isModalOpen, setModalOpen] = useState(false);
@@ -104,25 +103,6 @@ export const HandoverBaselinePage: React.FC = () => {
       showToast(err instanceof Error ? err.message : 'Failed to save commissioning baseline.', 'alert');
     } finally {
       setSaving(false);
-    }
-  };
-
-  const handleSignOffV2 = async () => {
-    if (!baselineV2) return;
-    setSigningOff(true);
-    try {
-      const res = await yardRepository.verifyBaselineSignoff(selectedAsset, {
-        asset_id: selectedAsset,
-        baseline_id: baselineV2.baseline_id || `BL-${selectedAsset}-v2`,
-        verifier_id: 'chief.engineer@metro-porto.example.test',
-        notes: 'Stage-2 post-repair compressor steady LOADED baseline approved.',
-      });
-      showToast(res.message, 'success');
-      loadBaseline();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to complete Stage-2 sign-off.', 'alert');
-    } finally {
-      setSigningOff(false);
     }
   };
 
@@ -215,20 +195,12 @@ export const HandoverBaselinePage: React.FC = () => {
           <span>Stage 2 · Independent Sign-Off</span>
           <span>
             {v2Verified
-              ? `Verified by ${baselineV2?.signoff_actor || 'chief.engineer@metro-porto.example.test'}`
-              : 'Requires independent fleet engineer sign-off before POST_REPAIR_RESTART can return ACT'}
+              ? `Verified by ${baselineV2?.signoff_actor || 'assigned fleet inspector'}`
+              : 'Stage 2 independent verification is completed by an assigned Fleet Inspector.'}
           </span>
         </div>
-        <div style={{ marginTop: '12px', display: 'flex', gap: '10px', alignItems: 'center' }}>
-          <button
-            type="button"
-            className="btn primary"
-            disabled={v2Verified || signingOff}
-            onClick={() => void handleSignOffV2()}
-          >
-            {v2Verified ? '✓ BL-v2 Signed Off & Verified' : signingOff ? 'Signing Off...' : 'Approve Stage-2 Sign-Off (Promote BL-v2)'}
-          </button>
-          <span className="small muted">Provisional Illustrative Rule: 6 clean LOADED windows + human verification</span>
+        <div style={{ marginTop: '10px' }}>
+          <span className="small muted">Provisional Illustrative Rule: 6 clean LOADED windows + independent human verification</span>
         </div>
       </SectionCard>
 

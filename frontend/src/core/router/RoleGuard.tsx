@@ -1,8 +1,7 @@
 import React from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
-import { ROLE_CONFIG } from '../constants/appConstants';
 import type { RoleId } from '../models/authority';
-import { usePersonaStore } from '../store/usePersonaStore';
+import { useAuthStore } from '../store/useAuthStore';
 
 interface RoleGuardProps {
   allowedRole: RoleId;
@@ -10,12 +9,16 @@ interface RoleGuardProps {
 }
 
 export const RoleGuard: React.FC<RoleGuardProps> = ({ allowedRole, children }) => {
-  const activeRole = usePersonaStore((s) => s.role);
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const user = useAuthStore((s) => s.user);
   const location = useLocation();
 
-  if (activeRole !== allowedRole) {
-    const defaultPath = ROLE_CONFIG[activeRole].nav[0].path;
-    return <Navigate to={defaultPath} state={{ from: location.pathname }} replace />;
+  if (!isAuthenticated || !user) {
+    return <Navigate to="/login" state={{ from: location.pathname }} replace />;
+  }
+
+  if (user.role !== allowedRole) {
+    return <Navigate to="/unauthorized" state={{ from: location.pathname }} replace />;
   }
 
   return <>{children}</>;

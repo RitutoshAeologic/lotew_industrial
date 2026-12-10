@@ -118,9 +118,13 @@ export interface UserItem {
   name: string;
   email: string;
   role: string;
+  tenant_id?: string;
   scope: string;
+  user_scope?: 'PLATFORM_INTERNAL' | 'TENANT_SCOPED';
+  insurer_org_id?: string | null;
   status: string;
   active?: string;
+  last_login_at?: string | null;
 }
 
 export interface UserCreateRequest {
@@ -226,11 +230,19 @@ export interface AssetTelemetryResponse {
 
 export interface ClaimItem {
   claim_id: string;
+  tenant_id?: string;
   asset_id: string;
   rental_party: string;
   component: string;
   amount_demo_usd: number;
   status: string;
+  incident_start_time?: string | null;
+  incident_end_time?: string | null;
+  lead_in_hours?: number;
+  assigned_insurer_id?: string | null;
+  assigned_insurer_name?: string | null;
+  baseline_id?: string | null;
+  replay_scope?: string;
 }
 
 export interface ClaimCreateRequest {
@@ -238,6 +250,13 @@ export interface ClaimCreateRequest {
   rental_party?: string;
   component_name: string;
   amount_demo_usd: number;
+  incident_start_time?: string;
+  incident_end_time?: string;
+  lead_in_hours?: number;
+  assigned_insurer_id?: string;
+  assigned_insurer_name?: string;
+  baseline_id?: string;
+  replay_scope?: string;
 }
 
 export interface OperatorDecisionLogItem {

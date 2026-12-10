@@ -4,20 +4,23 @@ Backed by Supabase (`platform.*`, `industrial.*`) and DatasetProfileService,
 with authentic UCI MetroPT-3 telemetry extracts & seamless offline fallback.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
+import json
 import logging
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel
 
 from .replay import get_pipeline_service, get_replay_service
+from ...adapters.dynamic_csv_adapter import DynamicCSVAdapter, preview_csv_bytes
 from ...adapters.metropt_adapter import METROPT_EPISODES, MetroPTAdapter
 from ...core.config import get_settings
 from ...models.replay import ExpiryStatusResponse, PostRepairSignoffRequest, PostRepairSignoffResponse
-from ...services.dataset_profile_service import get_dataset_profile_service
+from ...services.auth_service import AuthUser, get_current_user, require_roles
+from ...services.dataset_profile_service import ChannelSpec, DatasetProfile, WindowConfig, get_dataset_profile_service
 from ...services.industrial_pipeline import IndustrialPipelineService
 from ...services.operating_context import classify_operating_context
 from ...services.replay_service import ReplayService
@@ -25,7 +28,11 @@ from ...services.supabase_store import get_supabase_workspace_client
 from ...services.ttl_sweeper import compute_asset_expiry_status, sweep_expired_decisions_once
 
 logger = logging.getLogger("lotew.industrial.api.workspace")
-router = APIRouter(prefix="/api/v1/industrial", tags=["Workspace Management & Records"])
+router = APIRouter(
+    prefix="/api/v1/industrial",
+    tags=["Workspace Management & Records"],
+    dependencies=[Depends(get_current_user)],
+)
 
 
 class TenantCreate(BaseModel):
@@ -66,6 +73,32 @@ class ClaimCreate(BaseModel):
     rental_party: str = "Metro do Porto — Line 3 Fleet"
     component_name: str
     amount_demo_usd: float
+    incident_start_time: Optional[str] = None
+    incident_end_time: Optional[str] = None
+    lead_in_hours: int = 24
+    assigned_insurer_id: Optional[str] = "INS-METRO-01"
+    assigned_insurer_name: Optional[str] = None
+    baseline_id: Optional[str] = "BL-APU01-v1"
+    replay_scope: str = "CLAIM_WINDOW_ONLY"
+
+
+class CustomDatasetProfileCreate(BaseModel):
+    profile_id: Optional[str] = None
+    display_name: str
+    asset_class: str = "CUSTOM_INDUSTRIAL_MACHINE"
+    description: Optional[str] = None
+    timestamp_col: str = "timestamp"
+    window_seconds: int = 300
+    channels: List[Dict[str, Any]]
+    operating_modes: List[str] = ["LOADED", "UNLOADED", "OFFLINE"]
+    activate: bool = False
+
+
+class InsurerOrgCreate(BaseModel):
+    insurer_org_id: Optional[str] = None
+    name: str
+    industry: str = "Equipment Insurance"
+    status: str = "ACTIVE"
 
 
 class ActionStandardCreate(BaseModel):
@@ -85,20 +118,32 @@ class WorkspaceStore:
     def __init__(self):
         self.sb = get_supabase_workspace_client()
         self.tenants: List[Dict[str, Any]] = [
+            {"id": "lotew_platform", "name": "Lotew Platform Administration", "industry": "Platform Governance", "access": "Active"},
             {"id": "metro_porto", "name": "Metro do Porto — Fleet Engineering", "industry": "Rail Pneumatic Fleet", "access": "Active"},
             {"id": "metro_ops", "name": "Metro Operations Control", "industry": "Transit Operations", "access": "Active"},
-            {"id": "metro_insurer", "name": "Transit Equipment Insurer (Read-Only)", "industry": "Insurance", "access": "Read-only"},
+            {"id": "INS-METRO-01", "name": "Transit Equipment Insurer", "industry": "Equipment Insurance", "access": "Active"},
+            {"id": "INS-IBERIA-02", "name": "Iberian Rail Underwriters", "industry": "Rail & Fleet Underwriting", "access": "Active"},
+            {"id": "INS-EURO-03", "name": "EuroTransit Risk Assurance", "industry": "Transit Risk Assurance", "access": "Active"},
             {"id": "hydraulic_lab", "name": "UCI Hydraulic Systems Test Rig", "industry": "Dataset benchmark (Deferred)", "access": "DEFERRED"},
         ]
+        self.insurers: List[Dict[str, Any]] = [
+            {"insurer_org_id": "INS-METRO-01", "name": "Transit Equipment Insurer", "industry": "Equipment Insurance", "status": "ACTIVE"},
+            {"insurer_org_id": "INS-IBERIA-02", "name": "Iberian Rail Underwriters", "industry": "Rail & Fleet Underwriting", "status": "ACTIVE"},
+            {"insurer_org_id": "INS-EURO-03", "name": "EuroTransit Risk Assurance", "industry": "Transit Risk Assurance", "status": "ACTIVE"},
+        ]
         self.users: List[Dict[str, Any]] = [
-            {"id": 1, "name": "Lotew Super Admin", "email": "admin@lotew.io", "role": "Platform admin", "scope": "All tenants", "status": "Active", "active": "Active session"},
-            {"id": 2, "name": "Metro Fleet Engineer", "email": "fleet@metro-porto.example.test", "role": "Asset owner", "scope": "Metro do Porto — Fleet Engineering", "status": "Active", "active": "Active session"},
-            {"id": 3, "name": "Control Room Operator", "email": "operator@metro-ops.example.test", "role": "Operator", "scope": "Metro Operations Control", "status": "Active", "active": "Active session"},
-            {"id": 4, "name": "Equipment Underwriting Reviewer", "email": "claims@metro-insurer.example.test", "role": "Insurer read-only", "scope": "Transit Equipment Insurer (Read-Only)", "status": "Active", "active": "Active session"},
+            {"id": 1, "name": "Elena Vance (Platform Admin)", "email": "admin@lotew.io", "role": "admin", "tenant_id": "lotew_platform", "scope": "All Tenants", "user_scope": "PLATFORM_INTERNAL", "status": "ACTIVE", "active": "Active session"},
+            {"id": 2, "name": "Carlos Mendes (Fleet Manager)", "email": "yard@metro-porto.example.test", "role": "yard", "tenant_id": "metro_porto", "scope": "metro_porto", "user_scope": "TENANT_SCOPED", "status": "ACTIVE", "active": "Active session"},
+            {"id": 3, "name": "Sofia Almeida (Control Room Operator)", "email": "operator@metro-ops.example.test", "role": "operator", "tenant_id": "metro_porto", "scope": "metro_porto", "user_scope": "TENANT_SCOPED", "status": "ACTIVE", "active": "Active session"},
+            {"id": 4, "name": "Henrique Silva (Fleet Inspector)", "email": "inspector@metro-porto.example.test", "role": "inspector", "tenant_id": "metro_porto", "scope": "metro_porto", "user_scope": "TENANT_SCOPED", "status": "ACTIVE", "active": "Active session"},
+            {"id": 5, "name": "Beatriz Costa (Transit Equipment Insurer)", "email": "claims@metro-insurer.example.test", "role": "insurer", "tenant_id": "INS-METRO-01", "scope": "INS-METRO-01", "user_scope": "TENANT_SCOPED", "insurer_org_id": "INS-METRO-01", "status": "ACTIVE", "active": "Active session"},
+            {"id": 6, "name": "Mateus Ferreira (Iberian Rail Underwriters)", "email": "underwriting@iberian-rail.example.test", "role": "insurer", "tenant_id": "INS-IBERIA-02", "scope": "INS-IBERIA-02", "user_scope": "TENANT_SCOPED", "insurer_org_id": "INS-IBERIA-02", "status": "ACTIVE", "active": "Active session"},
+            {"id": 7, "name": "Claire Moreau (EuroTransit Risk Assurance)", "email": "audit@eurotransit-risk.example.test", "role": "insurer", "tenant_id": "INS-EURO-03", "scope": "INS-EURO-03", "user_scope": "TENANT_SCOPED", "insurer_org_id": "INS-EURO-03", "status": "ACTIVE", "active": "Active session"},
         ]
         self.assets: List[Dict[str, Any]] = [
             {
                 "asset_id": "APU-TRN-01",
+                "tenant_id": "metro_porto",
                 "tenant": "Metro do Porto — Fleet Engineering",
                 "type": "Rotary Screw Air Compressor (APU)",
                 "profile_id": "metropt3_air_compressor",
@@ -109,6 +154,7 @@ class WorkspaceStore:
             },
             {
                 "asset_id": "APU-TRN-02",
+                "tenant_id": "metro_porto",
                 "tenant": "Metro do Porto — Fleet Engineering",
                 "type": "Rotary Screw Air Compressor (APU)",
                 "profile_id": "metropt3_air_compressor",
@@ -119,7 +165,8 @@ class WorkspaceStore:
             },
             {
                 "asset_id": "APU-TRN-03",
-                "tenant": "Metro Operations Control",
+                "tenant_id": "metro_porto",
+                "tenant": "Metro do Porto — Fleet Engineering",
                 "type": "Rotary Screw Air Compressor (APU)",
                 "profile_id": "metropt3_air_compressor",
                 "operating_context": "LOADED",
@@ -129,7 +176,8 @@ class WorkspaceStore:
             },
             {
                 "asset_id": "APU-TRN-04",
-                "tenant": "Metro Operations Control",
+                "tenant_id": "metro_porto",
+                "tenant": "Metro do Porto — Fleet Engineering",
                 "type": "Rotary Screw Air Compressor (APU)",
                 "profile_id": "metropt3_air_compressor",
                 "operating_context": "SENSOR_GAP",
@@ -163,11 +211,57 @@ class WorkspaceStore:
             },
         }
         self.claims: List[Dict[str, Any]] = [
-            {"claim_id": "CLM-APU01-2020-04", "asset_id": "APU-TRN-01", "rental_party": "Metro do Porto — Line 3 Fleet", "component": "Air Leak / Pneumatic Pressure Loss (Apr 18, 2020)", "amount_demo_usd": 14200.0, "status": "Under Claim Replay Review · Apr 18 Episode"},
-            {"claim_id": "CLM-APU01-2020-05", "asset_id": "APU-TRN-01", "rental_party": "Metro do Porto — Line 3 Fleet", "component": "High Oil Temp & Air Leak Progression (May 29–30, 2020)", "amount_demo_usd": 22800.0, "status": "Evidence Audit · May 29–30 Episode"},
-            {"claim_id": "CLM-APU01-2020-06", "asset_id": "APU-TRN-01", "rental_party": "Metro do Porto — Line 3 Fleet", "component": "Air Leak Repair & Post-Repair Restart (Jun 5–8, 2020)", "amount_demo_usd": 9600.0, "status": "Post-Repair Baseline v2 Verification"},
+            {
+                "claim_id": "CLM-APUTRN01-2020-04",
+                "tenant_id": "metro_porto",
+                "asset_id": "APU-TRN-01",
+                "rental_party": "Metro do Porto — Line 3 Fleet",
+                "component": "Air Leak / Pneumatic Pressure Loss (Apr 18, 2020)",
+                "amount_demo_usd": 14200.0,
+                "status": "Under Claim Replay Review · Apr 18 Episode",
+                "incident_start_time": "2020-04-18T00:00:00Z",
+                "incident_end_time": "2020-04-18T23:59:59Z",
+                "lead_in_hours": 24,
+                "assigned_insurer_id": "INS-METRO-01",
+                "assigned_insurer_name": "Transit Equipment Insurer",
+                "baseline_id": "BL-APU01-v1",
+                "replay_scope": "CLAIM_WINDOW_ONLY",
+            },
+            {
+                "claim_id": "CLM-APUTRN01-2020-05",
+                "tenant_id": "metro_porto",
+                "asset_id": "APU-TRN-01",
+                "rental_party": "Metro do Porto — Line 3 Fleet",
+                "component": "High Oil Temp & LPS Fault Progression (May 29–30, 2020)",
+                "amount_demo_usd": 22800.0,
+                "status": "Evidence Audit · May 29–30 Episode",
+                "incident_start_time": "2020-05-29T18:00:00Z",
+                "incident_end_time": "2020-05-30T12:00:00Z",
+                "lead_in_hours": 24,
+                "assigned_insurer_id": "INS-IBERIA-02",
+                "assigned_insurer_name": "Iberian Rail Underwriters",
+                "baseline_id": "BL-APU01-v1",
+                "replay_scope": "CLAIM_WINDOW_ONLY",
+            },
+            {
+                "claim_id": "CLM-APUTRN01-2020-06",
+                "tenant_id": "metro_porto",
+                "asset_id": "APU-TRN-01",
+                "rental_party": "Metro do Porto — Line 3 Fleet",
+                "component": "Air Leak Repair & Post-Repair Restart (Jun 5–8, 2020)",
+                "amount_demo_usd": 9600.0,
+                "status": "Post-Repair Baseline v2 Verification",
+                "incident_start_time": "2020-06-05T08:00:00Z",
+                "incident_end_time": "2020-06-08T23:59:59Z",
+                "lead_in_hours": 24,
+                "assigned_insurer_id": "INS-EURO-03",
+                "assigned_insurer_name": "EuroTransit Risk Assurance",
+                "baseline_id": "BL-APU01-v2",
+                "replay_scope": "CLAIM_WINDOW_ONLY",
+            },
         ]
         self.custom_standards: Dict[str, Dict[str, Any]] = {}
+        self.custom_telemetry: Dict[str, Dict[str, Any]] = {}
 
 
 @lru_cache()
@@ -175,14 +269,96 @@ def get_workspace_store() -> WorkspaceStore:
     return WorkspaceStore()
 
 
+def _list_users_raw(store: WorkspaceStore) -> List[Dict[str, Any]]:
+    db_users = store.sb.fetch_users()
+    if db_users:
+        store.users = db_users
+        return db_users
+    return store.users
+
+
+def _list_claims_raw(store: WorkspaceStore) -> List[Dict[str, Any]]:
+    db_claims = store.sb.fetch_claims()
+    if db_claims:
+        store.claims = db_claims
+        return db_claims
+    return store.claims
+
+
+def _list_tenants_raw(store: WorkspaceStore) -> List[Dict[str, Any]]:
+    db_rows = store.sb.fetch_tenants()
+    if db_rows:
+        store.tenants = db_rows
+        return db_rows
+    return store.tenants
+
+
+def _list_assets_raw(
+    store: WorkspaceStore,
+    tenant_name: Optional[str] = None,
+    include_deferred: bool = False,
+) -> List[Dict[str, Any]]:
+    db_assets = store.sb.fetch_assets()
+    assets = db_assets if db_assets else store.assets
+    if db_assets:
+        store.assets = db_assets
+    if not include_deferred:
+        assets = [
+            a for a in assets
+            if str(a.get("status", "")).upper() != "DEFERRED" and a.get("asset_id") != "hydraulic_rig_01"
+        ]
+    if tenant_name:
+        return [a for a in assets if a.get("tenant") == tenant_name or a.get("tenant_id") == tenant_name]
+    return assets
+
+
+def _allowed_asset_ids_for_insurer(current_user: AuthUser, store: WorkspaceStore) -> set:
+    if not current_user.insurer_org_id:
+        return set()
+    claims = _list_claims_raw(store)
+    return {
+        str(c.get("asset_id"))
+        for c in claims
+        if c.get("assigned_insurer_id") == current_user.insurer_org_id and c.get("asset_id")
+    }
+
+
+def _filter_assets_for_user(assets: List[Dict[str, Any]], current_user: AuthUser, store: WorkspaceStore) -> List[Dict[str, Any]]:
+    if current_user.role == "admin":
+        return assets
+    if current_user.role == "insurer":
+        allowed = _allowed_asset_ids_for_insurer(current_user, store)
+        return [a for a in assets if a.get("asset_id") in allowed]
+    return [
+        a for a in assets
+        if (a.get("tenant_id") or "metro_porto") == current_user.tenant_id
+    ]
+
+
+def _assert_asset_access(current_user: AuthUser, asset_id: str, store: WorkspaceStore) -> None:
+    if current_user.role == "admin":
+        return
+    resolved = "APU-TRN-01" if asset_id == "APU-01" else asset_id
+    if current_user.role == "insurer":
+        allowed = _allowed_asset_ids_for_insurer(current_user, store)
+        if asset_id not in allowed and resolved not in allowed:
+            raise HTTPException(status_code=403, detail=f"Insurer access denied for asset '{asset_id}'.")
+        return
+    assets = _list_assets_raw(store, None, True)
+    matched = next((a for a in assets if a.get("asset_id") in (asset_id, resolved)), None)
+    if matched and (matched.get("tenant_id") or "metro_porto") != current_user.tenant_id:
+        raise HTTPException(status_code=403, detail=f"Cross-tenant access denied for asset '{asset_id}'.")
+
+
 @router.get("/admin/overview")
 async def admin_overview(
     store: WorkspaceStore = Depends(get_workspace_store),
     pipeline: IndustrialPipelineService = Depends(get_pipeline_service),
+    _user: AuthUser = Depends(require_roles("admin")),
 ) -> Dict[str, Any]:
-    tenants = await list_tenants(store)
-    assets = await list_assets(tenant_name=None, include_deferred=False, store=store)
-    users = await list_users(store)
+    tenants = _list_tenants_raw(store)
+    assets = _list_assets_raw(store, tenant_name=None, include_deferred=False)
+    users = _list_users_raw(store)
     ev_stats = store.sb.count_evidence_streams() if store.sb.connected else None
     active_prof = get_dataset_profile_service().get_active_profile()
     return {
@@ -199,17 +375,23 @@ async def admin_overview(
 
 
 @router.get("/tenants")
-async def list_tenants(store: WorkspaceStore = Depends(get_workspace_store)) -> List[Dict[str, Any]]:
-    db_rows = store.sb.fetch_tenants()
-    if db_rows:
-        store.tenants = db_rows
-        return db_rows
-    return store.tenants
+async def list_tenants(
+    store: WorkspaceStore = Depends(get_workspace_store),
+    current_user: AuthUser = Depends(get_current_user),
+) -> List[Dict[str, Any]]:
+    rows = _list_tenants_raw(store)
+    if current_user.role == "admin":
+        return rows
+    return [t for t in rows if t.get("id") == current_user.tenant_id]
 
 
 @router.post("/tenants")
-async def create_tenant(req: TenantCreate, store: WorkspaceStore = Depends(get_workspace_store)) -> Dict[str, Any]:
-    current = await list_tenants(store)
+async def create_tenant(
+    req: TenantCreate,
+    store: WorkspaceStore = Depends(get_workspace_store),
+    _user: AuthUser = Depends(require_roles("admin")),
+) -> Dict[str, Any]:
+    current = _list_tenants_raw(store)
     new_id = f"TEN-{len(current) + 1:03d}-{uuid4().hex[:4].upper()}"
     t = {"id": new_id, "name": req.name.strip(), "industry": req.industry.strip(), "access": req.access.strip()}
     store.tenants.append(t)
@@ -269,7 +451,10 @@ async def list_datasets(store: WorkspaceStore = Depends(get_workspace_store)) ->
 
 
 @router.post("/datasets/{profile_id}/activate")
-async def activate_dataset_profile(profile_id: str) -> Dict[str, Any]:
+async def activate_dataset_profile(
+    profile_id: str,
+    _user: AuthUser = Depends(require_roles("admin")),
+) -> Dict[str, Any]:
     prof_svc = get_dataset_profile_service()
     try:
         activated = prof_svc.activate_profile(profile_id)
@@ -282,33 +467,226 @@ async def activate_dataset_profile(profile_id: str) -> Dict[str, Any]:
     }
 
 
+@router.post("/datasets/preview-csv")
+async def preview_custom_csv(
+    file: UploadFile = File(...),
+    _user: AuthUser = Depends(require_roles("admin")),
+) -> Dict[str, Any]:
+    raw_bytes = await file.read()
+    try:
+        return preview_csv_bytes(raw_bytes, filename=file.filename or "dataset.csv")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/datasets/profiles")
+async def save_custom_dataset_profile(
+    req: CustomDatasetProfileCreate,
+    current_user: AuthUser = Depends(require_roles("admin")),
+) -> Dict[str, Any]:
+    import re
+    prof_svc = get_dataset_profile_service()
+    slug = req.profile_id or re.sub(r"[^a-z0-9]+", "_", req.display_name.strip().lower()).strip("_")[:42]
+    if not slug:
+        slug = f"custom_dataset_{uuid4().hex[:6]}"
+    channel_specs: List[ChannelSpec] = []
+    chart_primary: List[str] = []
+    thresholds: Dict[str, Any] = {}
+    for ch in req.channels:
+        name = str(ch.get("channel_name") or ch.get("name") or "").strip()
+        if not name:
+            continue
+        unit = str(ch.get("unit") or "").strip()
+        role = str(ch.get("role") or "primary").strip()
+        safe_min = float(ch["safe_min"]) if ch.get("safe_min") not in (None, "") else None
+        safe_max = float(ch["safe_max"]) if ch.get("safe_max") not in (None, "") else None
+        channel_specs.append(
+            ChannelSpec(
+                channel=name,
+                label=str(ch.get("label") or name),
+                unit=unit,
+                component="primary_system",
+                role=role,
+                safe_min=safe_min,
+                safe_max=safe_max,
+            )
+        )
+        if len(chart_primary) < 2 and role in {"primary", "secondary"}:
+            chart_primary.append(name)
+        if safe_min is not None or safe_max is not None:
+            thresholds[name] = {"min": safe_min, "max": safe_max, "unit": unit}
+
+    if not channel_specs:
+        raise HTTPException(status_code=400, detail="At least one sensor channel mapping is required.")
+    if not chart_primary:
+        chart_primary = [c.channel for c in channel_specs[:2]]
+
+    prof = DatasetProfile(
+        profile_id=slug,
+        display_name=req.display_name.strip(),
+        asset_class=req.asset_class.strip() or "CUSTOM_INDUSTRIAL_MACHINE",
+        adapter_key="dynamic_csv",
+        is_active=req.activate,
+        status="ACTIVE" if req.activate else "STANDBY",
+        provisional_status="CUSTOM_USER_DEFINED",
+        provisional_notes=req.description or f"Timestamp column: {req.timestamp_col}; window: {req.window_seconds}s",
+        channels=channel_specs,
+        operating_modes=req.operating_modes or ["LOADED", "UNLOADED", "OFFLINE"],
+        chart_primary_channels=chart_primary,
+        default_thresholds=thresholds,
+        window_config=WindowConfig(
+            sampling_interval_seconds=10,
+            window_duration_seconds=req.window_seconds,
+            replay_point_resolution_seconds=max(10, req.window_seconds // 6),
+        ),
+        action_standard_ids=["STD-COMP-INSP-v1", "STD-COMP-CONT-v1"],
+        source_type="CUSTOM_CSV",
+        created_by=current_user.email,
+    )
+    saved = prof_svc.save_custom_profile(prof, activate=req.activate)
+    return {
+        "status": "SAVED",
+        "profile": saved.model_dump(mode="json"),
+    }
+
+
+@router.post("/datasets/profiles/{profile_id}/ingest-csv")
+async def ingest_custom_csv_for_profile(
+    profile_id: str,
+    file: UploadFile = File(...),
+    tenant_id: str = Form("metro_porto"),
+    asset_id: str = Form(...),
+    asset_type: str = Form("Custom Industrial Machine"),
+    timestamp_col: str = Form("timestamp"),
+    channel_mappings_json: str = Form("[]"),
+    window_seconds: int = Form(300),
+    register_asset: bool = Form(True),
+    store: WorkspaceStore = Depends(get_workspace_store),
+    _user: AuthUser = Depends(require_roles("admin")),
+) -> Dict[str, Any]:
+    prof_svc = get_dataset_profile_service()
+    prof = prof_svc.get_profile(profile_id)
+    if not prof:
+        raise HTTPException(status_code=404, detail=f"Dataset profile '{profile_id}' not found.")
+
+    raw_bytes = await file.read()
+    try:
+        parsed_map = json.loads(channel_mappings_json) if channel_mappings_json else []
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=400, detail="Invalid channel_mappings_json payload.") from exc
+
+    if not parsed_map:
+        parsed_map = [
+            {"csv_col": ch.channel, "channel_name": ch.channel, "unit": ch.unit}
+            for ch in prof.channels
+        ]
+
+    try:
+        adapter = DynamicCSVAdapter()
+        res = adapter.ingest_csv_to_windows(
+            raw_bytes=raw_bytes,
+            filename=file.filename or "dataset.csv",
+            profile=prof,
+            tenant_id=tenant_id.strip(),
+            asset_id=asset_id.strip(),
+            timestamp_col=timestamp_col.strip(),
+            channel_mappings=parsed_map,
+            window_seconds=window_seconds,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if register_asset:
+        comp_names = [m.get("channel_name") or m.get("name") for m in parsed_map if m.get("channel_name") or m.get("name")]
+        asset_row = {
+            "asset_id": asset_id.strip(),
+            "tenant": tenant_id.strip(),
+            "tenant_id": tenant_id.strip(),
+            "type": asset_type.strip() or prof.display_name,
+            "profile_id": prof.profile_id,
+            "operating_context": prof.operating_modes[0] if prof.operating_modes else "LOADED",
+            "components": comp_names[:6] or ["Primary System"],
+            "status": "Active",
+            "last": f"CSV Ingest · {res['windows_created']} windows",
+        }
+        store.assets = [a for a in store.assets if a["asset_id"] != asset_row["asset_id"]] + [asset_row]
+        store.sb.upsert_asset(
+            asset_id=asset_row["asset_id"],
+            tenant_name=tenant_id.strip(),
+            asset_type=asset_row["type"],
+            components=asset_row["components"],
+            status="ACTIVE",
+            profile_id=prof.profile_id,
+            operating_context=asset_row["operating_context"],
+        )
+
+    # Cache live telemetry snapshot for immediate operator inspection (works offline & across profiles)
+    wp_list = res.get("windows_preview") or []
+    if wp_list:
+        latest_wp = wp_list[-1]
+        ch_vals = latest_wp.get("channels") or {}
+        store.custom_telemetry[asset_id.strip()] = {
+            "asset_id": asset_id.strip(),
+            "profile_id": prof.profile_id,
+            "episode_id": None,
+            "operating_context": prof.operating_modes[0] if prof.operating_modes else "LOADED",
+            "wait_restrictions": [],
+            "cycle": latest_wp.get("cycle_id", 1),
+            "timestamp": latest_wp.get("event_time"),
+            "provenance_group": "CUSTOM_CSV_GATEWAY",
+            "source_count": 1,
+            "source_backed_by": f"custom_csv:{res.get('filename', 'upload.csv')}",
+            "chart_channels": prof.chart_primary_channels,
+            "channels": [
+                {
+                    "channel": c.channel,
+                    "value": ch_vals[c.channel],
+                    "unit": c.unit,
+                    "delta_pct": 0.0,
+                }
+                for c in prof.channels
+                if c.channel in ch_vals and ch_vals[c.channel] is not None
+            ],
+            "history_series": [
+                {
+                    "cycle": w["cycle_id"],
+                    "timestamp": w["event_time"],
+                    "operating_context": prof.operating_modes[0] if prof.operating_modes else "LOADED",
+                    "values": w["channels"],
+                }
+                for w in wp_list
+            ],
+        }
+    return res
+
+
 @router.get("/assets")
 async def list_assets(
     tenant_name: Optional[str] = Query(None),
     include_deferred: bool = Query(False),
     store: WorkspaceStore = Depends(get_workspace_store),
+    current_user: AuthUser = Depends(get_current_user),
 ) -> List[Dict[str, Any]]:
-    db_assets = store.sb.fetch_assets()
-    assets = db_assets if db_assets else store.assets
-    if db_assets:
-        store.assets = db_assets
-    if not include_deferred:
-        assets = [a for a in assets if str(a.get("status", "")).upper() != "DEFERRED" and a.get("asset_id") != "hydraulic_rig_01"]
-    if tenant_name:
-        return [a for a in assets if a["tenant"] == tenant_name]
-    return assets
+    assets = _list_assets_raw(store, tenant_name=tenant_name, include_deferred=include_deferred)
+    return _filter_assets_for_user(assets, current_user, store)
 
 
 @router.post("/assets")
-async def create_asset(req: AssetCreate, store: WorkspaceStore = Depends(get_workspace_store)) -> Dict[str, Any]:
+async def create_asset(
+    req: AssetCreate,
+    store: WorkspaceStore = Depends(get_workspace_store),
+    current_user: AuthUser = Depends(require_roles("admin", "yard")),
+) -> Dict[str, Any]:
     prof_svc = get_dataset_profile_service()
     profile = prof_svc.get_profile(req.profile_id) if req.profile_id else prof_svc.get_active_profile()
     if profile is None:
         profile = prof_svc.get_active_profile()
 
+    scoped_tenant_name = current_user.tenant_id if current_user.role == "yard" else req.tenant_name.strip()
     a = {
         "asset_id": req.asset_id.strip(),
-        "tenant": req.tenant_name.strip(),
+        "tenant_id": current_user.tenant_id if current_user.role == "yard" else store.sb.ensure_tenant(scoped_tenant_name),
+        "tenant": scoped_tenant_name,
         "type": req.asset_type.strip() or profile.display_name,
         "profile_id": profile.profile_id,
         "operating_context": profile.operating_modes[0] if profile.operating_modes else "LOADED",
@@ -353,7 +731,9 @@ async def get_asset_baseline(
     version: Optional[str] = Query(None, description="Optional baseline version e.g. v2 or BL-APU01-v2"),
     store: WorkspaceStore = Depends(get_workspace_store),
     pipeline: IndustrialPipelineService = Depends(get_pipeline_service),
+    current_user: AuthUser = Depends(get_current_user),
 ) -> Dict[str, Any]:
+    _assert_asset_access(current_user, asset_id, store)
     resolved_asset_id = "APU-TRN-01" if asset_id == "APU-01" else asset_id
     if version and ("v2" in version.lower()) and "BL-APU01-v2" in pipeline.baselines:
         bl = pipeline.baselines["BL-APU01-v2"]
@@ -382,7 +762,7 @@ async def get_asset_baseline(
     if resolved_asset_id in store.baselines:
         return store.baselines[resolved_asset_id]
 
-    assets = await list_assets(None, True, store)
+    assets = _list_assets_raw(store, None, True)
     if any(a["asset_id"] in (asset_id, resolved_asset_id) for a in assets):
         return {
             "asset_id": asset_id,
@@ -406,12 +786,14 @@ async def create_or_update_baseline(
     asset_id: str,
     req: BaselineCreate,
     store: WorkspaceStore = Depends(get_workspace_store),
+    current_user: AuthUser = Depends(require_roles("admin", "yard")),
 ) -> Dict[str, Any]:
+    _assert_asset_access(current_user, asset_id, store)
     resolved_asset_id = "APU-TRN-01" if asset_id == "APU-01" else asset_id
     channels = req.channels or store.baselines["APU-TRN-01"]["channels"]
     tenant_id = "metro_porto"
     if store.sb.connected:
-        assets = await list_assets(None, True, store)
+        assets = _list_assets_raw(store, None, True)
         matched = next((a for a in assets if a["asset_id"] in (asset_id, resolved_asset_id)), None)
         if matched and matched.get("tenant_id"):
             tenant_id = str(matched["tenant_id"])
@@ -424,27 +806,37 @@ async def create_or_update_baseline(
 async def verify_baseline_signoff(
     asset_id: str,
     req: PostRepairSignoffRequest,
+    store: WorkspaceStore = Depends(get_workspace_store),
     pipeline: IndustrialPipelineService = Depends(get_pipeline_service),
+    current_user: AuthUser = Depends(require_roles("admin", "inspector")),
 ) -> PostRepairSignoffResponse:
+    _assert_asset_access(current_user, asset_id, store)
     """
     Stage-2 Post-Repair Baseline v2 independent sign-off endpoint.
-    Advances maturation ONLY when Stage 1 clean active windows + sign-off are satisfied.
+    Advances maturation ONLY when Stage 1 clean active windows + independent sign-off are satisfied.
     """
     resolved_asset = "APU-TRN-01" if asset_id == "APU-01" else asset_id
     checked = pipeline.verify_baseline_v2_signoff(
         asset_id=resolved_asset,
         baseline_id=req.baseline_id,
-        verifier_id=req.verifier_id,
-        approve=True,
+        verifier_id=current_user.email,
+        approve=req.approve,
     )
+    event_type = "BASELINE_V2_SIGNOFF" if req.approve else "BASELINE_V2_REVIEW_REQUIRED"
     get_supabase_workspace_client().insert_linked_event(
         event_id=f"signoff_{uuid4().hex[:10]}",
         record_id=checked.baseline_id,
-        event_type="BASELINE_V2_SIGNOFF",
-        detail=f"{req.notes or 'Post-repair steady telemetry verified'} ({checked.clean_active_windows}/{checked.required_active_windows} clean windows)",
-        recorded_by=req.verifier_id,
+        event_type=event_type,
+        detail=f"{req.notes or 'Post-repair inspection recorded'} ({checked.clean_active_windows}/{checked.required_active_windows} clean windows)",
+        recorded_by=current_user.email,
     )
     is_promoted = checked.validity_status.value == "VERIFIED"
+    if not req.approve:
+        msg = f"{checked.baseline_id} marked REVIEW_REQUIRED by {current_user.email}."
+    elif is_promoted:
+        msg = f"{checked.baseline_id} verified and promoted ({checked.clean_active_windows}/{checked.required_active_windows} LOADED windows)."
+    else:
+        msg = f"Stage-2 sign-off recorded for {checked.baseline_id}; awaiting Stage-1 completion ({checked.clean_active_windows}/{checked.required_active_windows} clean LOADED windows)."
     return PostRepairSignoffResponse(
         baseline_id=checked.baseline_id,
         asset_id=checked.asset_id,
@@ -455,11 +847,7 @@ async def verify_baseline_signoff(
         independently_verified=checked.independently_verified,
         signoff_actor=checked.signoff_actor,
         signoff_at=checked.signoff_at,
-        message=(
-            f"{checked.baseline_id} verified and promoted ({checked.clean_active_windows}/{checked.required_active_windows} LOADED windows)."
-            if is_promoted
-            else f"Stage-2 sign-off recorded for {checked.baseline_id}; awaiting Stage-1 completion ({checked.clean_active_windows}/{checked.required_active_windows} clean LOADED windows)."
-        ),
+        message=msg,
     )
 
 
@@ -592,17 +980,36 @@ async def get_asset_telemetry(
     episode: Optional[str] = Query(None, description="Optional MetroPT-3 episode filter"),
     store: WorkspaceStore = Depends(get_workspace_store),
     pipeline: IndustrialPipelineService = Depends(get_pipeline_service),
+    current_user: AuthUser = Depends(get_current_user),
 ) -> Dict[str, Any]:
+    _assert_asset_access(current_user, asset_id, store)
     resolved_asset = "APU-TRN-01" if asset_id == "APU-01" else asset_id
+    matched_asset = next(
+        (a for a in _list_assets_raw(store, None, True) if a.get("asset_id") in (asset_id, resolved_asset)),
+        None,
+    )
+    asset_profile_id = str(
+        (matched_asset or {}).get("profile_id")
+        or get_dataset_profile_service().get_profile_for_asset(resolved_asset).profile_id
+    )
+    scoped_episode = episode if asset_profile_id == "metropt3_air_compressor" else None
+
     if store.sb.connected:
-        real_feed = store.sb.fetch_real_telemetry(resolved_asset, episode=episode)
+        real_feed = store.sb.fetch_real_telemetry(resolved_asset, episode=scoped_episode)
         if real_feed:
             real_feed["expiry_status"] = compute_asset_expiry_status(
                 pipeline, resolved_asset, sweeper_enabled=get_settings().ENABLE_TTL_SWEEPER
             ).model_dump(mode="json")
             return real_feed
 
-    data = _metropt_episode_telemetry(resolved_asset, episode=episode or "APR_18")
+    if resolved_asset in store.custom_telemetry:
+        data = dict(store.custom_telemetry[resolved_asset])
+        data["expiry_status"] = compute_asset_expiry_status(
+            pipeline, resolved_asset, sweeper_enabled=get_settings().ENABLE_TTL_SWEEPER
+        ).model_dump(mode="json")
+        return data
+
+    data = _metropt_episode_telemetry(resolved_asset, episode=scoped_episode or "APR_18")
     data["expiry_status"] = compute_asset_expiry_status(
         pipeline, resolved_asset, sweeper_enabled=get_settings().ENABLE_TTL_SWEEPER
     ).model_dump(mode="json")
@@ -613,9 +1020,14 @@ async def get_asset_telemetry(
 async def get_operations_expiry_status(
     asset_id: str = Query("APU-TRN-01"),
     trigger_sweep: bool = Query(False, description="Optionally execute one idempotent append-only sweep check"),
+    store: WorkspaceStore = Depends(get_workspace_store),
     pipeline: IndustrialPipelineService = Depends(get_pipeline_service),
+    current_user: AuthUser = Depends(get_current_user),
 ) -> ExpiryStatusResponse:
+    _assert_asset_access(current_user, asset_id, store)
     if trigger_sweep:
+        if current_user.role not in {"admin", "operator"}:
+            raise HTTPException(status_code=403, detail="Only administrators or operators may trigger expiry sweeps.")
         sweep_expired_decisions_once(pipeline)
     return compute_asset_expiry_status(
         pipeline=pipeline,
@@ -625,39 +1037,114 @@ async def get_operations_expiry_status(
     )
 
 
+@router.get("/insurers")
+async def list_insurers(
+    store: WorkspaceStore = Depends(get_workspace_store),
+    _user: AuthUser = Depends(require_roles("admin", "yard")),
+) -> List[Dict[str, Any]]:
+    db_ins = store.sb.fetch_insurers()
+    if db_ins:
+        store.insurers = db_ins
+        return db_ins
+    return store.insurers
+
+
+@router.post("/insurers")
+async def create_insurer(
+    req: InsurerOrgCreate,
+    store: WorkspaceStore = Depends(get_workspace_store),
+    _user: AuthUser = Depends(require_roles("admin")),
+) -> Dict[str, Any]:
+    org_id = (req.insurer_org_id or f"INS-{uuid4().hex[:6].upper()}").strip().upper()
+    row = {
+        "insurer_org_id": org_id,
+        "name": req.name.strip(),
+        "industry": req.industry.strip() or "Equipment Insurance",
+        "status": req.status.strip().upper() or "ACTIVE",
+    }
+    store.insurers = [i for i in store.insurers if i["insurer_org_id"] != org_id] + [row]
+    store.sb.upsert_insurer(org_id, row["name"], row["industry"], row["status"])
+    return row
+
+
 @router.get("/users")
-async def list_users(store: WorkspaceStore = Depends(get_workspace_store)) -> List[Dict[str, Any]]:
-    db_users = store.sb.fetch_users()
-    if db_users:
-        store.users = db_users
-        return db_users
-    return store.users
+async def list_users(
+    scope: Optional[str] = Query(None, description="Optional filter: tenant | insurer | platform"),
+    store: WorkspaceStore = Depends(get_workspace_store),
+    current_user: AuthUser = Depends(require_roles("admin", "yard")),
+) -> List[Dict[str, Any]]:
+    all_users = _list_users_raw(store)
+    out: List[Dict[str, Any]] = []
+    for u in all_users:
+        u_scope = str(u.get("user_scope") or ("PLATFORM_INTERNAL" if str(u.get("role")).lower() == "admin" else "TENANT_SCOPED"))
+        u_role = str(u.get("role") or "").lower()
+        if current_user.role != "admin":
+            if u_scope == "PLATFORM_INTERNAL" or u_role == "admin":
+                continue
+            if u_role == "insurer":
+                continue
+            if u.get("tenant_id") and u.get("tenant_id") != current_user.tenant_id:
+                continue
+        if scope == "platform":
+            if current_user.role != "admin" or u_scope != "PLATFORM_INTERNAL":
+                continue
+        elif scope == "insurer":
+            if u_role != "insurer":
+                continue
+        elif scope == "tenant":
+            if u_scope == "PLATFORM_INTERNAL" or u_role == "insurer":
+                continue
+        out.append(u)
+    return out
 
 
 @router.post("/users")
-async def create_user(req: UserCreate, store: WorkspaceStore = Depends(get_workspace_store)) -> Dict[str, Any]:
-    users = await list_users(store)
+async def create_user(
+    req: UserCreate,
+    store: WorkspaceStore = Depends(get_workspace_store),
+    current_user: AuthUser = Depends(require_roles("admin", "yard")),
+) -> Dict[str, Any]:
+    norm_role = req.role.strip().lower()
+    if current_user.role == "yard" and norm_role not in {"operator", "inspector"}:
+        raise HTTPException(status_code=403, detail="Fleet Managers can only add Operator or Inspector accounts.")
+    users = _list_users_raw(store)
     new_id = max((u["id"] for u in users), default=0) + 1
+    user_scope = "PLATFORM_INTERNAL" if norm_role == "admin" else "TENANT_SCOPED"
     u = {
         "id": new_id,
         "name": req.name.strip(),
-        "email": req.email.strip(),
+        "email": req.email.strip().lower(),
         "role": req.role.strip(),
         "scope": req.scope.strip(),
+        "tenant_id": current_user.tenant_id if current_user.role == "yard" else ("lotew_platform" if user_scope == "PLATFORM_INTERNAL" else req.scope.strip()),
+        "user_scope": user_scope,
         "status": "Active",
         "active": "Just now",
     }
     store.users.append(u)
-    store.sb.upsert_user(new_id, u["name"], u["email"], u["role"], u["scope"], "Active")
+    store.sb.upsert_user(new_id, u["name"], u["email"], u["role"], u["scope"], "Active", user_scope=user_scope)
     return u
 
 
 @router.patch("/users/{user_id}")
-async def update_user(user_id: int, req: UserUpdate, store: WorkspaceStore = Depends(get_workspace_store)) -> Dict[str, Any]:
-    users = await list_users(store)
+async def update_user(
+    user_id: int,
+    req: UserUpdate,
+    store: WorkspaceStore = Depends(get_workspace_store),
+    current_user: AuthUser = Depends(require_roles("admin", "yard")),
+) -> Dict[str, Any]:
+    users = _list_users_raw(store)
     for u in users:
         if u["id"] == user_id:
+            if current_user.role != "admin" and (
+                u.get("user_scope") == "PLATFORM_INTERNAL"
+                or str(u.get("role", "")).lower() in {"admin", "insurer"}
+                or (u.get("tenant_id") and u.get("tenant_id") != current_user.tenant_id)
+            ):
+                raise HTTPException(status_code=403, detail="Cannot modify platform, insurer, or cross-tenant accounts.")
             if req.role is not None:
+                if current_user.role != "admin" and req.role.strip().lower() not in {"operator", "inspector"}:
+                    raise HTTPException(status_code=403, detail="Fleet Managers cannot promote users to admin or insurer.")
                 u["role"] = req.role.strip()
             if req.scope is not None:
                 u["scope"] = req.scope.strip()
@@ -669,10 +1156,20 @@ async def update_user(user_id: int, req: UserUpdate, store: WorkspaceStore = Dep
 
 
 @router.delete("/users/{user_id}")
-async def delete_user(user_id: int, store: WorkspaceStore = Depends(get_workspace_store)) -> Dict[str, str]:
-    users = await list_users(store)
+async def delete_user(
+    user_id: int,
+    store: WorkspaceStore = Depends(get_workspace_store),
+    current_user: AuthUser = Depends(require_roles("admin", "yard")),
+) -> Dict[str, str]:
+    users = _list_users_raw(store)
     for u in users:
         if u["id"] == user_id:
+            if current_user.role != "admin" and (
+                u.get("user_scope") == "PLATFORM_INTERNAL"
+                or str(u.get("role", "")).lower() in {"admin", "insurer"}
+                or (u.get("tenant_id") and u.get("tenant_id") != current_user.tenant_id)
+            ):
+                raise HTTPException(status_code=403, detail="Cannot delete platform, insurer, or cross-tenant accounts.")
             if u["email"] == "admin@lotew.io":
                 raise HTTPException(status_code=400, detail="Cannot delete primary Platform Administrator")
             store.sb.delete_user_by_email(u["email"])
@@ -682,40 +1179,76 @@ async def delete_user(user_id: int, store: WorkspaceStore = Depends(get_workspac
 
 
 @router.get("/claims")
-async def list_claims(store: WorkspaceStore = Depends(get_workspace_store)) -> List[Dict[str, Any]]:
-    db_claims = store.sb.fetch_claims()
-    if db_claims:
-        store.claims = db_claims
-        return db_claims
-    return store.claims
+async def list_claims(
+    store: WorkspaceStore = Depends(get_workspace_store),
+    current_user: AuthUser = Depends(get_current_user),
+) -> List[Dict[str, Any]]:
+    claims = _list_claims_raw(store)
+    if current_user.role == "insurer":
+        if not current_user.insurer_org_id:
+            return []
+        return [c for c in claims if c.get("assigned_insurer_id") == current_user.insurer_org_id]
+    if current_user.role != "admin":
+        return [c for c in claims if (c.get("tenant_id") or "metro_porto") == current_user.tenant_id]
+    return claims
 
 
 @router.post("/claims")
-async def create_claim(req: ClaimCreate, store: WorkspaceStore = Depends(get_workspace_store)) -> Dict[str, Any]:
-    current = await list_claims(store)
+async def create_claim(
+    req: ClaimCreate,
+    store: WorkspaceStore = Depends(get_workspace_store),
+    current_user: AuthUser = Depends(require_roles("admin", "yard")),
+) -> Dict[str, Any]:
+    current = _list_claims_raw(store)
+    ins_id = (req.assigned_insurer_id or "INS-METRO-01").strip()
+    ins_name = req.assigned_insurer_name
+    if not ins_name:
+        for ins in (store.sb.fetch_insurers() or store.insurers):
+            if ins["insurer_org_id"] == ins_id:
+                ins_name = ins["name"]
+                break
     c = {
         "claim_id": f"CLM-APU-{len(current) + 1}-{uuid4().hex[:4].upper()}",
+        "tenant_id": current_user.tenant_id if current_user.role == "yard" else "metro_porto",
         "asset_id": req.asset_id.strip(),
         "rental_party": req.rental_party.strip(),
         "component": req.component_name.strip(),
         "amount_demo_usd": req.amount_demo_usd,
         "status": "Submitted · under insurer review",
+        "incident_start_time": req.incident_start_time or "2020-04-18T00:00:00Z",
+        "incident_end_time": req.incident_end_time or "2020-04-18T23:59:59Z",
+        "lead_in_hours": req.lead_in_hours,
+        "assigned_insurer_id": ins_id,
+        "assigned_insurer_name": ins_name or ins_id,
+        "baseline_id": req.baseline_id or "BL-APU01-v1",
+        "replay_scope": req.replay_scope or "CLAIM_WINDOW_ONLY",
     }
     store.claims.insert(0, c)
     store.sb.insert_claim(
         claim_id=c["claim_id"],
-        tenant_id="metro_insurer",
+        tenant_id=c["tenant_id"],
         asset_id=c["asset_id"],
         rental_party=c["rental_party"],
         component_name=c["component"],
         amount_demo_usd=c["amount_demo_usd"],
         status=c["status"],
+        incident_start_time=c["incident_start_time"],
+        incident_end_time=c["incident_end_time"],
+        lead_in_hours=c["lead_in_hours"],
+        assigned_insurer_id=c["assigned_insurer_id"],
+        assigned_insurer_name=c["assigned_insurer_name"],
+        baseline_id=c["baseline_id"],
+        replay_scope=c["replay_scope"],
     )
     return c
 
 
 @router.post("/authority/standards")
-async def create_action_standard(req: ActionStandardCreate, store: WorkspaceStore = Depends(get_workspace_store)) -> Dict[str, Any]:
+async def create_action_standard(
+    req: ActionStandardCreate,
+    store: WorkspaceStore = Depends(get_workspace_store),
+    _user: AuthUser = Depends(require_roles("admin")),
+) -> Dict[str, Any]:
     item = {
         "standard_id": req.standard_id.strip(),
         "version": req.version.strip(),
@@ -733,34 +1266,292 @@ async def create_action_standard(req: ActionStandardCreate, store: WorkspaceStor
     return item
 
 
+class ClaimReplayEvalRequest(BaseModel):
+    claim_id: str
+    cutoff_time: str
+    proposed_action: str = "CONTINUE_OPERATION"
+
+
+def _parse_iso_dt(val: Optional[str]) -> Optional[datetime]:
+    if not val:
+        return None
+    s = str(val).strip().replace("Z", "+00:00")
+    try:
+        dt = datetime.fromisoformat(s)
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def _claim_episode_key(claim: Dict[str, Any]) -> str:
+    start_s = str(claim.get("incident_start_time") or "")
+    cid = str(claim.get("claim_id") or "")
+    if "2020-05" in start_s or "2020-05" in cid:
+        return "MAY_29"
+    if "2020-06" in start_s or "2020-06" in cid:
+        return "JUN_05_08"
+    return "APR_18"
+
+
+def _resolve_claim_window(claim: Dict[str, Any]) -> Dict[str, Any]:
+    scope = str(claim.get("replay_scope") or "CLAIM_WINDOW_ONLY")
+    start_dt = _parse_iso_dt(claim.get("incident_start_time"))
+    end_dt = _parse_iso_dt(claim.get("incident_end_time"))
+    lead_h = int(claim.get("lead_in_hours") or 24)
+    effective_start = (start_dt - timedelta(hours=lead_h)) if (start_dt and scope == "CLAIM_WINDOW_ONLY") else start_dt
+    return {
+        "replay_scope": scope,
+        "incident_start_time": start_dt.isoformat() if start_dt else None,
+        "incident_end_time": end_dt.isoformat() if end_dt else None,
+        "lead_in_hours": lead_h,
+        "window_start": effective_start.isoformat() if effective_start else None,
+        "window_end": end_dt.isoformat() if end_dt else None,
+    }
+
+
+@router.get("/claims/{claim_id}/timeline")
+async def get_claim_timeline(
+    claim_id: str,
+    store: WorkspaceStore = Depends(get_workspace_store),
+    pipeline: IndustrialPipelineService = Depends(get_pipeline_service),
+    current_user: AuthUser = Depends(get_current_user),
+) -> Dict[str, Any]:
+    claims = _list_claims_raw(store)
+    claim = next((c for c in claims if c.get("claim_id") == claim_id), None)
+    if not claim:
+        raise HTTPException(status_code=404, detail=f"Claim '{claim_id}' not found.")
+    if current_user.role == "insurer" and claim.get("assigned_insurer_id") != current_user.insurer_org_id:
+        raise HTTPException(status_code=403, detail="Access denied: claim belongs to a different insurer organization.")
+    if current_user.role not in {"admin", "insurer"} and (claim.get("tenant_id") or "metro_porto") != current_user.tenant_id:
+        raise HTTPException(status_code=403, detail=f"Cross-tenant access denied for claim '{claim_id}'.")
+
+    win = _resolve_claim_window(claim)
+    asset_id = str(claim.get("asset_id") or "APU-TRN-01")
+    ep_key = _claim_episode_key(claim)
+
+    frames: List[Dict[str, Any]] = []
+    if store.sb.connected:
+        db_rows = store.sb.fetch_evidence_streams_in_window(
+            asset_id=asset_id,
+            start_iso=win["window_start"] if win["replay_scope"] == "CLAIM_WINDOW_ONLY" else None,
+            end_iso=win["window_end"] if win["replay_scope"] == "CLAIM_WINDOW_ONLY" else None,
+            limit=180,
+        ) or []
+        for idx, r in enumerate(db_rows, start=1):
+            canon = r.get("canonical_data") if isinstance(r.get("canonical_data"), dict) else {}
+            comps = ((canon.get("measurements") or {}).get("components")) or {}
+            values: Dict[str, Any] = {}
+            for comp_vals in comps.values():
+                if isinstance(comp_vals, dict):
+                    for ch_k, ch_obj in comp_vals.items():
+                        if isinstance(ch_obj, dict) and ch_obj.get("latest") is not None:
+                            values[ch_k] = ch_obj["latest"]
+            frames.append({
+                "cycle": r.get("cycle_id") or idx,
+                "timestamp": r.get("event_time") or r.get("available_time"),
+                "operating_context": canon.get("operating_context") or "LOADED",
+                "values": values,
+                "source": "supabase_evidence_streams",
+            })
+
+    if not frames:
+        ep_data = _metropt_episode_telemetry(asset_id, episode=ep_key)
+        frames = [
+            {**pt, "source": ep_data.get("source_backed_by", f"uci-metropt3:{ep_key}")}
+            for pt in (ep_data.get("history_series") or [])
+        ]
+
+    start_dt = _parse_iso_dt(win["window_start"])
+    end_dt = _parse_iso_dt(win["window_end"])
+    decisions: List[Dict[str, Any]] = []
+    for rec in pipeline.sealed_records.values():
+        if rec.asset_id != asset_id:
+            continue
+        rec_ts = rec.evaluated_at if rec.evaluated_at.tzinfo else rec.evaluated_at.replace(tzinfo=timezone.utc)
+        if win["replay_scope"] == "CLAIM_WINDOW_ONLY" and start_dt and end_dt:
+            if not (start_dt <= rec_ts <= end_dt):
+                continue
+        decisions.append(rec.model_dump(mode="json"))
+
+    return {
+        "claim": claim,
+        "episode_key": ep_key,
+        "allowed_window": win,
+        "frames": frames,
+        "decisions": decisions,
+    }
+
+
+@router.post("/replay/evaluate-claim")
+async def evaluate_claim_scoped_replay(
+    req: ClaimReplayEvalRequest,
+    store: WorkspaceStore = Depends(get_workspace_store),
+    pipeline: IndustrialPipelineService = Depends(get_pipeline_service),
+    current_user: AuthUser = Depends(require_roles("admin", "yard", "insurer")),
+) -> Dict[str, Any]:
+    from ...models.authority import ActionEvaluationRequest, CausalObservationInput, ChannelReading, ProposedActionType
+    from ...services.authority_engine import AuthorityEngine
+
+    claims = _list_claims_raw(store)
+    claim = next((c for c in claims if c.get("claim_id") == req.claim_id), None)
+    if not claim:
+        raise HTTPException(status_code=404, detail=f"Claim '{req.claim_id}' not found.")
+    if current_user.role == "insurer" and claim.get("assigned_insurer_id") != current_user.insurer_org_id:
+        raise HTTPException(status_code=403, detail="Access denied: claim belongs to a different insurer organization.")
+    if current_user.role not in {"admin", "insurer"} and (claim.get("tenant_id") or "metro_porto") != current_user.tenant_id:
+        raise HTTPException(status_code=403, detail=f"Cross-tenant access denied for claim '{req.claim_id}'.")
+
+    cutoff_dt = _parse_iso_dt(req.cutoff_time)
+    if not cutoff_dt:
+        raise HTTPException(status_code=400, detail="Invalid ISO-8601 cutoff_time.")
+
+    win = _resolve_claim_window(claim)
+    if current_user.role == "insurer" and win["replay_scope"] == "CLAIM_WINDOW_ONLY":
+        start_dt = _parse_iso_dt(win["window_start"])
+        end_dt = _parse_iso_dt(win["window_end"])
+        if start_dt and end_dt and not (start_dt <= cutoff_dt <= end_dt):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Cutoff timestamp {cutoff_dt.isoformat()} is outside allowed claim window ({win['window_start']} to {win['window_end']}).",
+            )
+
+    timeline = await get_claim_timeline(req.claim_id, store=store, pipeline=pipeline, current_user=current_user)
+    asset_id = str(claim.get("asset_id") or "APU-TRN-01")
+    tenant_id = str(claim.get("tenant_id") or "metro_porto")
+
+    observations: List[CausalObservationInput] = []
+    for f in timeline["frames"]:
+        f_dt = _parse_iso_dt(f.get("timestamp"))
+        if not f_dt or f_dt > cutoff_dt:
+            continue
+        vals = f.get("values") or {}
+        ch_list = [
+            ChannelReading(
+                channel=k,
+                value=float(v),
+                unit="",
+                provenance_group="APU_PLC_GATEWAY",
+            )
+            for k, v in vals.items()
+            if isinstance(v, (int, float))
+        ]
+        observations.append(
+            CausalObservationInput(
+                tenant_id=tenant_id,
+                asset_id=asset_id,
+                profile_id="metropt3_air_compressor",
+                operating_context=str(f.get("operating_context") or "LOADED"),
+                cycle_id=int(f.get("cycle") or 1),
+                documented_time=f_dt,
+                event_time=f_dt,
+                ingestion_time=f_dt + timedelta(seconds=2),
+                available_time=f_dt + timedelta(seconds=5),
+                channels=ch_list,
+            )
+        )
+
+    try:
+        prop_act = ProposedActionType(req.proposed_action)
+    except ValueError:
+        prop_act = ProposedActionType.CONTINUE_OPERATION
+
+    baseline_key = str(claim.get("baseline_id") or "BL-APU01-v1")
+    baseline = pipeline.baselines.get(baseline_key) or pipeline.baselines.get("BL-APU01-v1")
+    engine = AuthorityEngine()
+    decision = engine.evaluate(
+        ActionEvaluationRequest(
+            tenant_id=tenant_id,
+            asset_id=asset_id,
+            profile_id="metropt3_air_compressor",
+            proposed_action=prop_act,
+            cutoff_time=cutoff_dt + timedelta(seconds=10),
+            cutoff_cycle=observations[-1].cycle_id if observations else 0,
+            observations=observations,
+            baseline=baseline,
+        )
+    )
+    return {
+        "claim_id": req.claim_id,
+        "cutoff_time": cutoff_dt.isoformat(),
+        "causal_observations_used": len(observations),
+        "allowed_window": win,
+        "decision": decision.model_dump(mode="json"),
+    }
+
+
 @router.get("/records")
-async def list_records(pipeline: IndustrialPipelineService = Depends(get_pipeline_service)) -> List[Dict[str, Any]]:
-    return [r.model_dump(mode="json") for r in pipeline.sealed_records.values()]
+async def list_records(
+    store: WorkspaceStore = Depends(get_workspace_store),
+    pipeline: IndustrialPipelineService = Depends(get_pipeline_service),
+    current_user: AuthUser = Depends(get_current_user),
+) -> List[Dict[str, Any]]:
+    recs = list(pipeline.sealed_records.values())
+    if current_user.role == "admin":
+        return [r.model_dump(mode="json") for r in recs]
+    if current_user.role == "insurer":
+        allowed = _allowed_asset_ids_for_insurer(current_user, store)
+        return [r.model_dump(mode="json") for r in recs if r.asset_id in allowed]
+    return [r.model_dump(mode="json") for r in recs if r.tenant_id == current_user.tenant_id]
 
 
 @router.get("/records/{record_id}")
-async def get_record(record_id: str, pipeline: IndustrialPipelineService = Depends(get_pipeline_service)) -> Dict[str, Any]:
+async def get_record(
+    record_id: str,
+    store: WorkspaceStore = Depends(get_workspace_store),
+    pipeline: IndustrialPipelineService = Depends(get_pipeline_service),
+    current_user: AuthUser = Depends(get_current_user),
+) -> Dict[str, Any]:
     if record_id not in pipeline.sealed_records:
         raise HTTPException(status_code=404, detail=f"Record {record_id} not found")
-    return pipeline.sealed_records[record_id].model_dump(mode="json")
+    rec = pipeline.sealed_records[record_id]
+    if current_user.role != "admin":
+        if current_user.role == "insurer":
+            if rec.asset_id not in _allowed_asset_ids_for_insurer(current_user, store):
+                raise HTTPException(status_code=403, detail="Access denied for this decision record.")
+        elif rec.tenant_id != current_user.tenant_id:
+            raise HTTPException(status_code=403, detail="Cross-tenant access denied for this decision record.")
+    return rec.model_dump(mode="json")
 
 
 @router.get("/operations/decisions")
-async def list_operator_decisions(replay: ReplayService = Depends(get_replay_service)) -> List[Dict[str, Any]]:
-    return replay.live_operator_actions
+async def list_operator_decisions(
+    store: WorkspaceStore = Depends(get_workspace_store),
+    replay: ReplayService = Depends(get_replay_service),
+    current_user: AuthUser = Depends(get_current_user),
+) -> List[Dict[str, Any]]:
+    replay._hydrate_from_supabase()
+    items = replay.live_operator_actions
+    if current_user.role == "admin":
+        return items
+    allowed_assets = {a.get("asset_id") for a in _filter_assets_for_user(_list_assets_raw(store, None, True), current_user, store)}
+    return [it for it in items if it.get("asset_id") in allowed_assets]
 
 
 @router.get("/operations/history")
-async def list_operator_history(replay: ReplayService = Depends(get_replay_service)) -> List[Dict[str, Any]]:
-    items = [
-        {"title": "Handover baseline BL-APU01-v1 recorded", "detail": "APU-01 · Feb 1, 2020 Healthy LOADED envelope", "timestamp": "2020-02-01T08:00:00Z"},
-        {"title": "Apr 18 Air Leak & Oil Temp deviation detected", "detail": "APU-01 · LOADED TP2 7.38 bar, DV_pressure 2.01 bar, Oil_temp 76.1 °C", "timestamp": "2020-04-18T00:30:00Z"},
-        {"title": "Post-repair Baseline BL-APU01-v2 Stage-1 tracking", "detail": "APU-01 · Jun 8 recovery active clean LOADED windows", "timestamp": "2020-06-08T11:50:00Z"},
-    ]
+async def list_operator_history(
+    store: WorkspaceStore = Depends(get_workspace_store),
+    replay: ReplayService = Depends(get_replay_service),
+    current_user: AuthUser = Depends(get_current_user),
+) -> List[Dict[str, Any]]:
+    replay._hydrate_from_supabase()
+    allowed_assets = (
+        None
+        if current_user.role == "admin"
+        else {a.get("asset_id") for a in _filter_assets_for_user(_list_assets_raw(store, None, True), current_user, store)}
+    )
+    items: List[Dict[str, Any]] = []
     for act in replay.live_operator_actions:
+        if allowed_assets is not None and act.get("asset_id") not in allowed_assets:
+            continue
         items.insert(0, {
             "title": f"Operator decision recorded: {act['action']}",
             "detail": f"Asset {act['asset_id']} · execution_confirmed={act['execution_confirmed']}",
             "timestamp": act["recorded_at"],
         })
+    if not items and (allowed_assets is None or "APU-TRN-01" in allowed_assets):
+        items.extend([
+            {"title": "Handover baseline BL-APU01-v1 recorded", "detail": "APU-TRN-01 · Feb 1, 2020 Healthy LOADED envelope", "timestamp": "2020-02-01T08:00:00Z"},
+            {"title": "Apr 18 Air Leak & Oil Temp deviation detected", "detail": "APU-TRN-01 · LOADED TP2 7.38 bar, DV_pressure 2.01 bar, Oil_temperature 76.1 °C", "timestamp": "2020-04-18T00:30:00Z"},
+            {"title": "Post-repair Baseline BL-APU01-v2 Stage-1 tracking", "detail": "APU-TRN-01 · Jun 8 recovery active clean LOADED windows", "timestamp": "2020-06-08T11:50:00Z"},
+        ])
     return items

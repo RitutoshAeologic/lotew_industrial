@@ -82,14 +82,16 @@ export const RecordsTable: React.FC<RecordsTableProps> = ({ chains, liveRecords 
         <button
           type="button"
           className="btn sm"
-          onClick={() => openRecordModal('LIVE_API', mapped)}
+          onClick={() => openRecordModal('LIVE_API', mapped, backendRec)}
         >
           Open
         </button>
         <button
           type="button"
           className="btn primary sm"
-          onClick={() => exportDemoRecordAsJson('LIVE_API', mapped.record_id, showToast, mapped)}
+          onClick={() =>
+            exportDemoRecordAsJson('LIVE_API', mapped.record_id, showToast, mapped, backendRec)
+          }
         >
           Export JSON
         </button>

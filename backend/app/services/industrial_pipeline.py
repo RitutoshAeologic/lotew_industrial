@@ -147,6 +147,93 @@ class IndustrialPipelineService:
         self._last_block_hash: str = self.authority_engine.genesis_hash
         self._next_block_index: int = 1
         self._seed_initial_records()
+        self.sync_from_database()
+
+    def sync_from_database(self) -> None:
+        """
+        Hydrates sealed decisions, baselines, and linked outcome events from Supabase
+        so multiple backend workers share PostgreSQL as the single source of truth.
+        """
+        sb = get_supabase_workspace_client()
+        if sb.connected:
+            rows = sb.fetch_decisions(limit=300) or []
+            for row in rows:
+                rid = row.get("record_id")
+                if not rid or rid in self.sealed_records:
+                    continue
+                scm = row.get("spin_cost_matrix") if isinstance(row.get("spin_cost_matrix"), dict) else {}
+                esj = row.get("evidence_state_json") if isinstance(row.get("evidence_state_json"), dict) else {}
+                try:
+                    verdict_enum = VerdictType(str(row.get("verdict") or "GET MORE EVIDENCE"))
+                    rec = DecisionRecord8Field(
+                        record_id=rid,
+                        tenant_id=str(row.get("tenant_id") or "metro_porto"),
+                        asset_id=str(row.get("asset_id") or "APU-TRN-01"),
+                        profile_id="uci_hydraulic_test_bench" if str(row.get("component_id")) == "system" else "metropt3_air_compressor",
+                        operating_context=row.get("operating_context"),
+                        proposed_action=str(row.get("action_requested") or "CONTINUE_OPERATION"),
+                        evidence_available=list(esj.get("evidence_available") or []),
+                        missing_evidence=list(esj.get("missing_evidence") or []),
+                        required_standard=scm.get("required_standard") or {},
+                        verdict=verdict_enum,
+                        rationale=str(row.get("rationale_summary") or ""),
+                        decision_owner=scm.get("decision_owner") or {},
+                        later_outcome=str(esj.get("later_outcome") or "UNKNOWN"),
+                        what_would_change_this=list(scm.get("what_would_change_this") or []),
+                        cutoff_cycle=int(scm.get("cutoff_cycle") or 0),
+                        documented_time=row.get("documented_time"),
+                        expires_at=row.get("expires_at"),
+                        supersedes_decision_id=row.get("supersedes_decision_id"),
+                        canonical_data_sha256=str(scm.get("canonical_data_sha256") or ""),
+                        previous_hash=str(scm.get("previous_hash") or self.authority_engine.genesis_hash),
+                        block_hash=str(scm.get("block_hash") or ""),
+                        block_index=int(scm.get("block_index") or self._next_block_index),
+                        evaluated_at=row.get("decided_at") or datetime.now(timezone.utc),
+                    )
+                    self.sealed_records[rid] = rec
+                    if rec.block_hash:
+                        self._last_block_hash = rec.block_hash
+                    if rec.block_index >= self._next_block_index:
+                        self._next_block_index = rec.block_index + 1
+                except Exception:
+                    continue
+            bl_rows = sb.fetch_baseline_versions() or []
+            for row in bl_rows:
+                bid = str(row.get("baseline_id") or "")
+                if not bid:
+                    continue
+                if bid not in self.baselines and not (bid.endswith("-v1") or bid.endswith("-v2")):
+                    continue
+                rep = row.get("representation") if isinstance(row.get("representation"), dict) else {}
+                try:
+                    raw_signoff_at = rep.get("signoff_at")
+                    signoff_dt = (
+                        datetime.fromisoformat(str(raw_signoff_at).replace("Z", "+00:00"))
+                        if raw_signoff_at
+                        else None
+                    )
+                    clean_windows = int(rep.get("clean_active_windows") or row.get("stable_cycles_observed") or 0)
+                    req_windows = int(rep.get("required_active_windows") or 6)
+                    self.baselines[bid] = BaselineRecord(
+                        baseline_id=bid,
+                        asset_id=str(row.get("asset_id") or "APU-TRN-01"),
+                        tenant_id=str(row.get("tenant_id") or "metro_porto"),
+                        profile_id=str(rep.get("profile_id") or "metropt3_air_compressor"),
+                        baseline_origin=str(row.get("baseline_origin") or "Commissioning Handover"),
+                        operating_regime=str(row.get("operating_regime") or "LOADED Reference Envelope"),
+                        baseline_version=str(row.get("baseline_version") or "BL-v2"),
+                        validity_status=BaselineValidityStatus(str(row.get("validity_status") or "UNVERIFIED_STABILITY")),
+                        drift_status=str(row.get("drift_status") or "UNKNOWN"),
+                        stable_cycles_observed=clean_windows,
+                        clean_active_windows=clean_windows,
+                        required_active_windows=req_windows,
+                        independently_verified=bool(row.get("independently_verified", False)),
+                        signoff_actor=rep.get("signoff_actor"),
+                        signoff_at=signoff_dt,
+                        maturation_stage=str(rep.get("maturation_stage") or row.get("maturity_status") or "STAGE_1_COLLECTING_WINDOWS"),
+                    )
+                except Exception:
+                    continue
         self._hydrate_linked_events_from_supabase()
 
     def _hydrate_linked_events_from_supabase(self) -> None:
@@ -297,11 +384,39 @@ class IndustrialPipelineService:
             self._next_block_index += 1
             self.sealed_records[rec.record_id] = rec
 
+    def _persist_baseline_record(self, bl: BaselineRecord, target_id: Optional[str] = None) -> None:
+        """Persists canonical or cycle-scoped baseline state inside industrial.baseline_versions.representation."""
+        self._sb_write(
+            "baseline_versions",
+            {
+                "baseline_id": target_id or bl.baseline_id,
+                "tenant_id": bl.tenant_id,
+                "asset_id": bl.asset_id,
+                "baseline_origin": bl.baseline_origin,
+                "operating_regime": bl.operating_regime,
+                "baseline_version": bl.baseline_version,
+                "maturity_status": bl.maturation_stage,
+                "validity_status": bl.validity_status.value,
+                "drift_status": bl.drift_status,
+                "stable_cycles_observed": bl.clean_active_windows,
+                "independently_verified": bl.independently_verified,
+                "representation": {
+                    "profile_id": bl.profile_id,
+                    "clean_active_windows": bl.clean_active_windows,
+                    "required_active_windows": bl.required_active_windows,
+                    "signoff_actor": bl.signoff_actor,
+                    "signoff_at": bl.signoff_at.isoformat() if bl.signoff_at else None,
+                    "maturation_stage": bl.maturation_stage,
+                },
+            },
+            upsert=True,
+        )
+
     def verify_baseline_v2_signoff(
         self,
         asset_id: str,
         baseline_id: str = "BL-APU01-v2",
-        verifier_id: str = "chief.engineer@metro-porto.example.test",
+        verifier_id: str = "inspector@metro-porto.example.test",
         approve: bool = True,
     ) -> BaselineRecord:
         """
@@ -329,30 +444,16 @@ class IndustrialPipelineService:
             updated.independently_verified = True
             updated.signoff_actor = verifier_id
             updated.signoff_at = datetime.now(timezone.utc)
-        checked = evaluate_baseline_validity(updated)
+            checked = evaluate_baseline_validity(updated)
+        else:
+            updated.independently_verified = False
+            updated.signoff_actor = verifier_id
+            updated.signoff_at = datetime.now(timezone.utc)
+            updated.validity_status = BaselineValidityStatus.REVIEW_REQUIRED
+            updated.maturation_stage = "STAGE_2_REVIEW_REQUIRED"
+            checked = updated
         self.baselines[baseline_id] = checked
-        self._sb_write(
-            "baseline_versions",
-            {
-                "baseline_id": checked.baseline_id,
-                "tenant_id": checked.tenant_id,
-                "asset_id": checked.asset_id,
-                "baseline_origin": checked.baseline_origin,
-                "operating_regime": checked.operating_regime,
-                "baseline_version": checked.baseline_version,
-                "maturity_status": checked.maturation_stage,
-                "validity_status": checked.validity_status.value,
-                "drift_status": checked.drift_status,
-                "stable_cycles_observed": checked.clean_active_windows,
-                "clean_active_windows": checked.clean_active_windows,
-                "required_active_windows": checked.required_active_windows,
-                "signoff_actor": checked.signoff_actor,
-                "signoff_at": checked.signoff_at.isoformat() if checked.signoff_at else None,
-                "maturation_stage": checked.maturation_stage,
-                "independently_verified": checked.independently_verified,
-            },
-            upsert=True,
-        )
+        self._persist_baseline_record(checked)
         return checked
 
     def evaluate_and_seal(self, req: ActionEvaluationRequest, record_id: Optional[str] = None) -> DecisionRecord8Field:
@@ -512,6 +613,8 @@ class IndustrialPipelineService:
         usable_channels: List[ChannelReading],
         fault_channels: List[str],
         transition: Optional[TransitionRecordModel],
+        asset_id: Optional[str] = None,
+        profile_id: Optional[str] = None,
     ) -> IndustrialSpinResult:
         """Stage 4: Industrial SPIN 4 Evaluators + Descriptive MeasuredStateComposer."""
         vals = {c.channel: c.value for c in usable_channels if not c.is_fault and c.value is not None}
@@ -524,10 +627,14 @@ class IndustrialPipelineService:
             reason=f"Fault channels excluded: {fault_channels}" if fault_channels else "All channels clean.",
         )
 
-        # 2. Transition plausibility driven by DatasetProfile primary channel
+        # 2. Transition plausibility driven strictly by per-asset DatasetProfile
         from .dataset_profile_service import get_dataset_profile_service
-        prof = get_dataset_profile_service().get_profile(
-            "uci_hydraulic_test_bench" if ("PS1" in vals and "TP2" not in vals) else "metropt3_air_compressor"
+        resolved_profile_id = profile_id or (
+            "uci_hydraulic_test_bench" if ("PS1" in vals and "TP2" not in vals) else None
+        )
+        prof = get_dataset_profile_service().get_profile_for_asset(
+            asset_id or "",
+            profile_id=resolved_profile_id,
         )
         primary_ch = (prof.chart_primary_channels[0] if prof and prof.chart_primary_channels else None) or ("TP2" if "TP2" in vals else "PS1")
         if primary_ch not in vals and vals:
@@ -711,24 +818,17 @@ class IndustrialPipelineService:
             )
 
         checked_baseline = evaluate_baseline_validity(baseline)
-        self._sb_write(
-            "baseline_versions",
-            {
-                "baseline_id": f"{checked_baseline.baseline_id}-{obs.cycle_id}",
-                "tenant_id": obs.tenant_id,
-                "asset_id": obs.asset_id,
-                "baseline_origin": checked_baseline.baseline_origin,
-                "operating_regime": checked_baseline.operating_regime,
-                "baseline_version": checked_baseline.baseline_version,
-                "maturity_status": checked_baseline.maturation_stage,
-                "validity_status": checked_baseline.validity_status.value,
-                "drift_status": checked_baseline.drift_status,
-                "stable_cycles_observed": checked_baseline.clean_active_windows,
-                "independently_verified": checked_baseline.independently_verified,
-            },
-            upsert=True,
+        self._persist_baseline_record(
+            checked_baseline,
+            target_id=f"{checked_baseline.baseline_id}-{obs.cycle_id}",
         )
-        spin_res = self.run_spin(qg.usable_channels, qg.fault_channels, transition)
+        spin_res = self.run_spin(
+            qg.usable_channels,
+            qg.fault_channels,
+            transition,
+            asset_id=obs.asset_id,
+            profile_id=obs.profile_id,
+        )
         self._sb_write(
             "spin_results",
             {
@@ -751,6 +851,7 @@ class IndustrialPipelineService:
             ActionEvaluationRequest(
                 tenant_id=obs.tenant_id,
                 asset_id=obs.asset_id,
+                profile_id=obs.profile_id,
                 proposed_action=proposed_action,
                 cutoff_time=cutoff_time or obs.available_time,
                 cutoff_cycle=obs.cycle_id,
@@ -828,7 +929,9 @@ class IndustrialPipelineService:
             bl_v2 = self.baselines["BL-APU01-v2"]
             bl_v2.clean_active_windows += 1
             bl_v2.stable_cycles_observed = bl_v2.clean_active_windows
-            self.baselines["BL-APU01-v2"] = evaluate_baseline_validity(bl_v2)
+            updated_v2 = evaluate_baseline_validity(bl_v2)
+            self.baselines["BL-APU01-v2"] = updated_v2
+            self._persist_baseline_record(updated_v2)
 
         ev_time = canonical.timestamps.event_time or canonical.timestamps.ingestion_time
         avail_time = canonical.timestamps.available_time or canonical.timestamps.ingestion_time

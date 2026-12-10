@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import type { InsurerOrg } from '../../../core/models/authority';
 import type { AssetItem, ClaimItem } from '../../../core/models/workspace';
+import { apiClient } from '../../../core/network/apiClient';
+import { API_ENDPOINTS } from '../../../core/network/apiEndpoints';
 import { useUiStore } from '../../../core/store/useUiStore';
-import { Callout } from '../../../shared/components/Callout';
 import { DataTable } from '../../../shared/components/DataTable';
 import { ModalDialog } from '../../../shared/components/ModalDialog';
 import { PageHeader } from '../../../shared/components/PageHeader';
@@ -15,6 +17,7 @@ export const YardClaimsPage: React.FC = () => {
 
   const [claims, setClaims] = useState<ClaimItem[]>([]);
   const [assets, setAssets] = useState<AssetItem[]>([]);
+  const [insurers, setInsurers] = useState<InsurerOrg[]>([]);
 
   // Modal state for submitting a damage claim
   const [isModalOpen, setModalOpen] = useState(false);
@@ -22,16 +25,28 @@ export const YardClaimsPage: React.FC = () => {
   const [rentalParty, setRentalParty] = useState('Metro do Porto — Line 3 Fleet');
   const [componentName, setComponentName] = useState('Dryer Valve / Pneumatic Air Leak Assembly');
   const [amountUsd, setAmountUsd] = useState('4500');
+  const [incidentStart, setIncidentStart] = useState('2020-04-18T00:00');
+  const [incidentEnd, setIncidentEnd] = useState('2020-04-18T23:59');
+  const [assignedInsurerId, setAssignedInsurerId] = useState('INS-METRO-01');
+  const [replayScope, setReplayScope] = useState('CLAIM_WINDOW_ONLY');
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const load = useCallback(() => {
-    void Promise.all([yardRepository.getClaims(), yardRepository.getYardAssets()])
-      .then(([cs, as]) => {
+    void Promise.all([
+      yardRepository.getClaims(),
+      yardRepository.getYardAssets(),
+      apiClient.get<InsurerOrg[]>(API_ENDPOINTS.insurers).then((r) => r.data).catch(() => []),
+    ])
+      .then(([cs, as, insList]) => {
         setClaims(cs);
         setAssets(as);
+        setInsurers(insList);
         if (as.length > 0 && !as.some((a) => a.asset_id === assetId)) {
           setAssetId(as[0].asset_id);
+        }
+        if (insList.length > 0 && !insList.some((i) => i.insurer_org_id === assignedInsurerId)) {
+          setAssignedInsurerId(insList[0].insurer_org_id);
         }
       })
       .catch((err) => {
@@ -65,11 +80,19 @@ export const YardClaimsPage: React.FC = () => {
 
     setSubmitting(true);
     try {
+      const insObj = insurers.find((i) => i.insurer_org_id === assignedInsurerId);
       const created = await yardRepository.createClaim({
         asset_id: assetId.trim(),
         rental_party: rentalParty.trim() || 'Metro do Porto — Line 3 Fleet',
         component_name: componentName.trim(),
         amount_demo_usd: parsedAmount,
+        incident_start_time: new Date(incidentStart).toISOString(),
+        incident_end_time: new Date(incidentEnd).toISOString(),
+        lead_in_hours: 24,
+        assigned_insurer_id: assignedInsurerId,
+        assigned_insurer_name: insObj?.name || assignedInsurerId,
+        baseline_id: 'BL-APU01-v1',
+        replay_scope: replayScope,
       });
       setModalOpen(false);
       showToast(`Claim ${created.claim_id} submitted for ${created.asset_id}.`, 'success');
@@ -84,7 +107,7 @@ export const YardClaimsPage: React.FC = () => {
   return (
     <>
       <PageHeader
-        eyebrow="DEMO RENTAL YARD"
+        eyebrow="FLEET ENGINEERING · CLAIMS"
         title="Damage claims"
         subtitle="Track damage or equipment-failure claims you have submitted. Claim outcomes are the insurer's own decisions."
         action={
@@ -96,24 +119,31 @@ export const YardClaimsPage: React.FC = () => {
 
       <SectionCard title="Claims portfolio">
         <DataTable
-          headers={['Claim ID', 'Asset', 'Rental party', 'Component', 'Amount (USD)', 'Status']}
+          headers={[
+            'Claim ID',
+            'Asset',
+            'Incident Window',
+            'Assigned Insurer',
+            'Component',
+            'Amount (USD)',
+            'Status',
+          ]}
           rows={claims.map((c) => [
             <span key={`${c.claim_id}-id`} className="hash-cell">
               {c.claim_id}
             </span>,
             <b key={`${c.claim_id}-a`}>{c.asset_id}</b>,
-            c.rental_party,
+            <span key={`${c.claim_id}-w`} className="small mono">
+              {c.incident_start_time ? c.incident_start_time.slice(0, 10) : '—'} →{' '}
+              {c.incident_end_time ? c.incident_end_time.slice(0, 10) : '—'}
+            </span>,
+            c.assigned_insurer_name || c.assigned_insurer_id || 'Unassigned',
             c.component,
             `$${c.amount_demo_usd.toLocaleString()}`,
             <StatusTag key={c.claim_id} label={c.status} tone="amber" />,
           ])}
         />
       </SectionCard>
-
-      <Callout>
-        Claim submissions add evidence to the case history. They do not overwrite observations or
-        issued records. Lotew does not decide claims.
-      </Callout>
 
       <ModalDialog
         isOpen={isModalOpen}
@@ -200,6 +230,68 @@ export const YardClaimsPage: React.FC = () => {
                 setAmountUsd(e.target.value);
                 if (formError) setFormError(null);
               }}
+            />
+          </div>
+          <div>
+            <label className="plabel" htmlFor="claimInsurerSelect">
+              Assigned Insurer Organization *
+            </label>
+            <select
+              id="claimInsurerSelect"
+              className="modal-select"
+              value={assignedInsurerId}
+              onChange={(e) => setAssignedInsurerId(e.target.value)}
+            >
+              {(insurers.length > 0
+                ? insurers
+                : [
+                    { insurer_org_id: 'INS-METRO-01', name: 'Transit Equipment Insurer', industry: 'Equipment Insurance', status: 'ACTIVE' },
+                    { insurer_org_id: 'INS-IBERIA-02', name: 'Iberian Rail Underwriters', industry: 'Rail', status: 'ACTIVE' },
+                    { insurer_org_id: 'INS-EURO-03', name: 'EuroTransit Risk Assurance', industry: 'Assurance', status: 'ACTIVE' },
+                  ]
+              ).map((ins) => (
+                <option key={ins.insurer_org_id} value={ins.insurer_org_id}>
+                  {ins.name} ({ins.insurer_org_id})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="plabel" htmlFor="claimReplayScopeSelect">
+              Insurer Replay Access Scope
+            </label>
+            <select
+              id="claimReplayScopeSelect"
+              className="modal-select"
+              value={replayScope}
+              onChange={(e) => setReplayScope(e.target.value)}
+            >
+              <option value="CLAIM_WINDOW_ONLY">Claim Window Only (Incident + 24h lead-in)</option>
+              <option value="FULL_ASSET_HISTORY">Full Asset Telemetry History</option>
+            </select>
+          </div>
+          <div>
+            <label className="plabel" htmlFor="claimStartInput">
+              Incident Start (UTC) *
+            </label>
+            <input
+              id="claimStartInput"
+              type="datetime-local"
+              className="modal-input"
+              value={incidentStart}
+              onChange={(e) => setIncidentStart(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className="plabel" htmlFor="claimEndInput">
+              Incident End (UTC) *
+            </label>
+            <input
+              id="claimEndInput"
+              type="datetime-local"
+              className="modal-input"
+              value={incidentEnd}
+              onChange={(e) => setIncidentEnd(e.target.value)}
             />
           </div>
           {formError ? <div className="form-error">{formError}</div> : null}

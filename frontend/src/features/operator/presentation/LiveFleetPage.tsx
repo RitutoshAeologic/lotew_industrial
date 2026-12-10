@@ -66,9 +66,12 @@ export const LiveFleetPage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [registryVersion]);
 
+  const selectedAssetMeta = assets.find((a) => a.asset_id === liveSelectedAsset);
+  const isMetroProfile = !selectedAssetMeta?.profile_id || selectedAssetMeta.profile_id === 'metropt3_air_compressor';
+
   useEffect(() => {
     void operatorRepository
-      .getTelemetry(liveSelectedAsset, selectedEpisode)
+      .getTelemetry(liveSelectedAsset, isMetroProfile ? selectedEpisode : undefined)
       .then((data) => {
         setTelemetryForAsset(liveSelectedAsset, data);
         if (data.expiry_status) {
@@ -95,7 +98,7 @@ export const LiveFleetPage: React.FC = () => {
           'warning'
         );
       });
-  }, [liveSelectedAsset, selectedEpisode, opState.decision, setTelemetryForAsset, showToast]);
+  }, [liveSelectedAsset, isMetroProfile, selectedEpisode, opState.decision, setTelemetryForAsset, showToast]);
 
   // Poll /operations/expiry-status every 30s to reflect 15-min TTL countdown / auto-expiry
   useEffect(() => {
@@ -222,38 +225,45 @@ export const LiveFleetPage: React.FC = () => {
           value={opState.exec ? 'Yes' : 'No'}
           subtext="Not assumed from a request"
         />
-        <StatCard
+          <StatCard
           label="Authority TTL state"
           value={effectiveExpiry?.is_expired ? 'EXPIRED' : effectiveExpiry?.active_verdict || 'Available'}
-          subtext={engineFailure ? 'Engine failure simulated' : '15-min provisional cap'}
+          subtext={engineFailure ? 'Engine evaluation unavailable' : '15-min provisional cap'}
         />
       </div>
 
-      <div className="split">
-        <div>
-          <SectionCard title="Live Compressor Waveform & Operating Context">
-            <div className="stream-selector-bar" style={{ gap: '10px', flexWrap: 'wrap' }}>
-              <select
-                id="waveformAssetSelect"
-                value={liveSelectedAsset}
-                onChange={(e) => setLiveSelectedAsset(e.target.value)}
-              >
-                {assetOptions.map((opt) => (
-                  <option key={opt.asset_id} value={opt.asset_id}>
-                    {opt.asset_id} · {opt.type}
-                  </option>
-                ))}
-              </select>
-              <select
-                id="episodeSelector"
-                value={selectedEpisode}
-                onChange={(e) => setSelectedEpisode(e.target.value)}
-              >
-                <option value="APR_18">Apr 18 Episode (Air Leak)</option>
-                <option value="MAY_29">May 29–30 Episode (High Oil Temp)</option>
-                <option value="JUN_05_08">Jun 5–8 Episode (LPS Fault &amp; Recovery)</option>
-                <option value="FEB_HEALTHY">Feb 1 Baseline (Healthy)</option>
-              </select>
+      <div style={{ display: 'grid', gap: '18px' }}>
+        <SectionCard title="Live Compressor Waveform & Operating Context">
+            <div className="stream-selector-bar" style={{ gap: '12px', flexWrap: 'wrap', alignItems: 'flex-end' }}>
+              <div className="field" style={{ margin: 0, flex: '1 1 260px' }}>
+                <label htmlFor="waveformAssetSelect">COMPRESSOR ASSET</label>
+                <select
+                  id="waveformAssetSelect"
+                  value={liveSelectedAsset}
+                  onChange={(e) => setLiveSelectedAsset(e.target.value)}
+                >
+                  {assetOptions.map((opt) => (
+                    <option key={opt.asset_id} value={opt.asset_id}>
+                      {opt.asset_id} · {opt.type}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {isMetroProfile ? (
+                <div className="field" style={{ margin: 0, flex: '1 1 240px' }}>
+                  <label htmlFor="episodeSelector">METROPT-3 EPISODE</label>
+                  <select
+                    id="episodeSelector"
+                    value={selectedEpisode}
+                    onChange={(e) => setSelectedEpisode(e.target.value)}
+                  >
+                    <option value="APR_18">Apr 18 Episode (Air Leak)</option>
+                    <option value="MAY_29">May 29–30 Episode (High Oil Temp)</option>
+                    <option value="JUN_05_08">Jun 5–8 Episode (LPS Fault &amp; Recovery)</option>
+                    <option value="FEB_HEALTHY">Feb 1 Baseline (Healthy)</option>
+                  </select>
+                </div>
+              ) : null}
             </div>
 
             <div style={{ margin: '10px 0' }}>
@@ -358,11 +368,14 @@ export const LiveFleetPage: React.FC = () => {
               </Callout>
             </div>
           </SectionCard>
-        </div>
 
-        <div>
-          <LiveEvaluationPanel />
-          <AlertPanel />
+        <div className="split balanced">
+          <div>
+            <LiveEvaluationPanel />
+          </div>
+          <div>
+            <AlertPanel />
+          </div>
         </div>
       </div>
     </>

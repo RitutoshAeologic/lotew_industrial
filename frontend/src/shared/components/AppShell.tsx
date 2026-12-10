@@ -1,5 +1,6 @@
 import React from 'react';
 import { Outlet } from 'react-router-dom';
+import { ENABLE_SANDBOX_CONTROLS } from '../../core/constants/appConstants';
 import { AddAssetModal } from './AddAssetModal';
 import { DecisionRecordModal } from './DecisionRecordModal';
 import { DemoStrip } from './DemoStrip';
@@ -13,7 +14,7 @@ export const AppShell: React.FC = () => {
       <SidebarNav />
       <main className="main">
         <TopBar />
-        <DemoStrip />
+        {ENABLE_SANDBOX_CONTROLS ? <DemoStrip /> : null}
         <div className="content">
           <Outlet />
         </div>

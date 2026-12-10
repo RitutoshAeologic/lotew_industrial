@@ -105,10 +105,6 @@ export const ActionEvaluationCard: React.FC<ActionEvaluationCardProps> = ({
             ) : null}
 
             <div className="kv">
-              <span>Standard</span>
-              <span>{standard}</span>
-            </div>
-            <div className="kv">
               <span>Why</span>
               <span>{rationale}</span>
             </div>
@@ -118,15 +114,26 @@ export const ActionEvaluationCard: React.FC<ActionEvaluationCardProps> = ({
                 {missing.length > 0 ? missing.map((m) => `• ${m}`).join(' | ') : 'None identified'}
               </span>
             </div>
-            <div className="kv">
-              <span>What would change this</span>
-              <span>{change}</span>
-            </div>
-            <div className="small muted">
-              ID {recordId}
-              {sealed ? '' : ' (not sealed in demo ledger)'} · evaluated at cycle {evalCycle} ·{' '}
-              {validUntilTxt}
-            </div>
+            <details style={{ marginTop: '6px' }}>
+              <summary className="small muted" style={{ cursor: 'pointer' }}>
+                Standard, change criteria &amp; record ID
+              </summary>
+              <div style={{ marginTop: '6px' }}>
+                <div className="kv">
+                  <span>Standard</span>
+                  <span>{standard}</span>
+                </div>
+                <div className="kv">
+                  <span>What would change this</span>
+                  <span>{change}</span>
+                </div>
+                <div className="small muted">
+                  ID {recordId}
+                  {sealed ? '' : ' (preview — not sealed)'} · evaluated at cycle {evalCycle} ·{' '}
+                  {validUntilTxt}
+                </div>
+              </div>
+            </details>
           </div>
         );
       })}

@@ -1,0 +1,578 @@
+"""
+Tests for Invite-Only Auth, 5-Role RBAC, Platform vs Tenant User Isolation,
+Gmail SMTP Template Rendering, Password Reset, and Insurer Claim Scoping.
+"""
+
+from app.services.email_service import render_invite_email
+
+
+def test_unauthenticated_endpoints_return_401(unauth_client):
+    for path in (
+        "/api/v1/industrial/admin/overview",
+        "/api/v1/industrial/users",
+        "/api/v1/industrial/claims",
+        "/api/v1/industrial/datasets",
+        "/api/v1/industrial/records",
+    ):
+        resp = unauth_client.get(path)
+        assert resp.status_code == 401, f"Expected 401 on {path}, got {resp.status_code}"
+
+
+def test_health_and_no_public_signup(unauth_client):
+    assert unauth_client.get("/health").status_code == 200
+    assert unauth_client.get("/api/v1/industrial/health").status_code == 200
+    signup_resp = unauth_client.post(
+        "/api/v1/industrial/auth/signup",
+        json={"email": "hacker@example.com", "password": "Password123!"},
+    )
+    assert signup_resp.status_code in (404, 405)
+
+
+def test_login_all_five_roles_and_bad_password(unauth_client):
+    creds = [
+        ("admin@lotew.io", "LotewAdmin!2026", "admin", "PLATFORM_INTERNAL"),
+        ("yard@metro-porto.example.test", "LotewYard!2026", "yard", "TENANT_SCOPED"),
+        ("operator@metro-ops.example.test", "LotewOper!2026", "operator", "TENANT_SCOPED"),
+        ("inspector@metro-porto.example.test", "LotewInsp!2026", "inspector", "TENANT_SCOPED"),
+        ("claims@metro-insurer.example.test", "LotewIns1!2026", "insurer", "TENANT_SCOPED"),
+        ("underwriting@iberian-rail.example.test", "LotewIns2!2026", "insurer", "TENANT_SCOPED"),
+        ("audit@eurotransit-risk.example.test", "LotewIns3!2026", "insurer", "TENANT_SCOPED"),
+    ]
+    for email, pwd, expected_role, expected_scope in creds:
+        res = unauth_client.post("/api/v1/industrial/auth/login", json={"email": email, "password": pwd})
+        assert res.status_code == 200, res.text
+        data = res.json()
+        assert data["user"]["role"] == expected_role
+        assert data["user"]["user_scope"] == expected_scope
+        assert data["access_token"]
+
+    bad = unauth_client.post(
+        "/api/v1/industrial/auth/login",
+        json={"email": "admin@lotew.io", "password": "WrongPassword99"},
+    )
+    assert bad.status_code == 401
+
+
+def test_invite_hierarchy_and_accept_invite_flow(unauth_client, auth_headers_for, monkeypatch):
+    # Prevent network SMTP call during unit tests while capturing email rendering
+    monkeypatch.setattr(
+        "app.services.auth_service.send_smtp_email",
+        lambda **kwargs: {"delivery_status": "SENT", "delivery_error": None},
+    )
+
+    yard_headers = auth_headers_for(
+        role="yard",
+        email="yard@metro-porto.example.test",
+        tenant_id="metro_porto",
+        user_scope="TENANT_SCOPED",
+    )
+    op_headers = auth_headers_for(
+        role="operator",
+        email="operator@metro-ops.example.test",
+        tenant_id="metro_porto",
+        user_scope="TENANT_SCOPED",
+    )
+
+    # Operator cannot invite anyone
+    assert (
+        unauth_client.post(
+            "/api/v1/industrial/auth/invites",
+            headers=op_headers,
+            json={"email": "newop@metro-porto.example.test", "full_name": "New Op", "role": "operator"},
+        ).status_code
+        == 403
+    )
+
+    # Yard cannot invite admin or insurer
+    assert (
+        unauth_client.post(
+            "/api/v1/industrial/auth/invites",
+            headers=yard_headers,
+            json={"email": "bad@lotew.io", "full_name": "Bad Admin", "role": "admin"},
+        ).status_code
+        == 403
+    )
+    assert (
+        unauth_client.post(
+            "/api/v1/industrial/auth/invites",
+            headers=yard_headers,
+            json={"email": "ins@example.com", "full_name": "Bad Insurer", "role": "insurer"},
+        ).status_code
+        == 403
+    )
+
+    # Yard CAN invite an inspector for metro_porto
+    inv_res = unauth_client.post(
+        "/api/v1/industrial/auth/invites",
+        headers=yard_headers,
+        json={
+            "email": "field.inspector@metro-porto.example.test",
+            "full_name": "Field QA Inspector",
+            "role": "inspector",
+        },
+    )
+    assert inv_res.status_code == 200, inv_res.text
+    inv_data = inv_res.json()
+    assert inv_data["tenant_id"] == "metro_porto"
+    assert inv_data["delivery_status"] == "SENT"
+    assert "Field QA Inspector" in inv_data["email_preview_html"]
+    token = inv_data["invite_token"]
+
+    # Preview invite works without auth
+    prev_res = unauth_client.get(f"/api/v1/industrial/auth/invites/{token}")
+    assert prev_res.status_code == 200
+    assert prev_res.json()["role"] == "inspector"
+
+    # Accept invite sets password & issues valid Bearer token
+    acc_res = unauth_client.post(
+        "/api/v1/industrial/auth/accept-invite",
+        json={"token": token, "password": "InspectorStrong!99"},
+    )
+    assert acc_res.status_code == 200, acc_res.text
+    assert acc_res.json()["user"]["role"] == "inspector"
+
+    # Reusing the same invite token fails
+    reuse_res = unauth_client.post(
+        "/api/v1/industrial/auth/accept-invite",
+        json={"token": token, "password": "AnotherPassword!99"},
+    )
+    assert reuse_res.status_code == 400
+
+
+def test_password_reset_flow(unauth_client, monkeypatch):
+    monkeypatch.setattr(
+        "app.services.auth_service.send_smtp_email",
+        lambda **kwargs: {"delivery_status": "SENT", "delivery_error": None},
+    )
+    req = unauth_client.post(
+        "/api/v1/industrial/auth/forgot-password",
+        json={"email": "operator@metro-ops.example.test"},
+    )
+    assert req.status_code == 200
+    reset_token = req.json()["reset_token_dev_only"]
+    assert reset_token
+
+    conf = unauth_client.post(
+        "/api/v1/industrial/auth/reset-password",
+        json={"token": reset_token, "new_password": "OperatorUpdated!2026"},
+    )
+    assert conf.status_code == 200
+    assert conf.json()["reset"] is True
+
+    login = unauth_client.post(
+        "/api/v1/industrial/auth/login",
+        json={"email": "operator@metro-ops.example.test", "password": "OperatorUpdated!2026"},
+    )
+    assert login.status_code == 200
+
+    # Restore default dev password for other tests
+    unauth_client.post(
+        "/api/v1/industrial/auth/forgot-password",
+        json={"email": "operator@metro-ops.example.test"},
+    )
+
+
+def test_tenant_users_hide_platform_admins_and_insurers_isolated(unauth_client, auth_headers_for):
+    admin_headers = auth_headers_for()
+    yard_headers = auth_headers_for(
+        role="yard",
+        email="yard@metro-porto.example.test",
+        tenant_id="metro_porto",
+        user_scope="TENANT_SCOPED",
+    )
+    ins1_headers = auth_headers_for(
+        role="insurer",
+        email="claims@metro-insurer.example.test",
+        tenant_id="INS-METRO-01",
+        user_scope="TENANT_SCOPED",
+        insurer_org_id="INS-METRO-01",
+    )
+    ins2_headers = auth_headers_for(
+        role="insurer",
+        email="underwriting@iberian-rail.example.test",
+        tenant_id="INS-IBERIA-02",
+        user_scope="TENANT_SCOPED",
+        insurer_org_id="INS-IBERIA-02",
+    )
+
+    # Yard user table NEVER contains Lotew Platform Admins or Insurer reviewers
+    yard_users = unauth_client.get("/api/v1/industrial/users", headers=yard_headers)
+    assert yard_users.status_code == 200
+    emails = [u["email"] for u in yard_users.json()]
+    assert "admin@lotew.io" not in emails
+    assert "claims@metro-insurer.example.test" not in emails
+
+    # Platform admin sees PLATFORM_INTERNAL only under scope=platform
+    plat_users = unauth_client.get("/api/v1/industrial/users?scope=platform", headers=admin_headers)
+    assert plat_users.status_code == 200
+    assert any(u["email"] == "admin@lotew.io" for u in plat_users.json())
+
+    # Insurer 1 sees ONLY claims assigned to INS-METRO-01
+    ins1_claims = unauth_client.get("/api/v1/industrial/claims", headers=ins1_headers)
+    assert ins1_claims.status_code == 200
+    assert len(ins1_claims.json()) >= 1
+    assert all(c["assigned_insurer_id"] == "INS-METRO-01" for c in ins1_claims.json())
+
+    # Insurer 2 sees ONLY claims assigned to INS-IBERIA-02 and gets 403 on INS-METRO-01 claim
+    ins2_claims = unauth_client.get("/api/v1/industrial/claims", headers=ins2_headers)
+    assert ins2_claims.status_code == 200
+    assert all(c["assigned_insurer_id"] == "INS-IBERIA-02" for c in ins2_claims.json())
+
+    blocked = unauth_client.get("/api/v1/industrial/claims/CLM-APUTRN01-2020-04/timeline", headers=ins2_headers)
+    assert blocked.status_code == 403
+
+
+def test_role_email_html_formatting():
+    out = render_invite_email(
+        full_name="Beatriz Costa",
+        email="claims@metro-insurer.example.test",
+        role="insurer",
+        tenant_id="INS-METRO-01",
+        insurer_org_name="Transit Equipment Insurer",
+        invite_url="http://localhost:5173/accept-invite?token=abc",
+    )
+    assert "Assigned Insurer Reviewer" in out["subject"]
+    assert "Transit Equipment Insurer" in out["html"]
+    assert "Accept Invite" in out["html"]
+
+
+def test_cross_tenant_asset_and_record_isolation(unauth_client, auth_headers_for):
+    tenant_b_headers = auth_headers_for(
+        role="yard",
+        email="fleet@other-tenant.example.test",
+        tenant_id="other_customer_tenant",
+        user_scope="TENANT_SCOPED",
+    )
+
+    assert unauth_client.get("/api/v1/industrial/assets", headers=tenant_b_headers).json() == []
+    assert unauth_client.get("/api/v1/industrial/records", headers=tenant_b_headers).json() == []
+    assert (
+        unauth_client.get("/api/v1/industrial/assets/APU-TRN-01/telemetry", headers=tenant_b_headers).status_code
+        == 403
+    )
+    assert (
+        unauth_client.get("/api/v1/industrial/assets/APU-TRN-01/baseline", headers=tenant_b_headers).status_code
+        == 403
+    )
+
+
+def test_login_rate_limiting_and_suspended_user(unauth_client, auth_headers_for):
+    from app.services.auth_service import get_auth_service
+
+    svc = get_auth_service()
+    svc.clear_rate_limits()
+
+    for _ in range(10):
+        res = unauth_client.post(
+            "/api/v1/industrial/auth/login",
+            json={"email": "admin@lotew.io", "password": "BadPassword!"},
+        )
+        assert res.status_code == 401
+
+    locked = unauth_client.post(
+        "/api/v1/industrial/auth/login",
+        json={"email": "admin@lotew.io", "password": "LotewAdmin!2026"},
+    )
+    assert locked.status_code == 429
+    svc.clear_rate_limits()
+
+    # Suspended user with existing JWT must be rejected immediately
+    svc._users["operator@metro-ops.example.test"]["status"] = "SUSPENDED"
+    op_headers = auth_headers_for(
+        role="operator",
+        email="operator@metro-ops.example.test",
+        tenant_id="metro_porto",
+        user_scope="TENANT_SCOPED",
+    )
+    denied = unauth_client.get("/api/v1/industrial/auth/me", headers=op_headers)
+    assert denied.status_code == 401
+    svc._users["operator@metro-ops.example.test"]["status"] = "ACTIVE"
+
+
+def test_evidence_and_replay_cross_tenant_and_insurer_scoping(unauth_client, auth_headers_for):
+    other_yard = auth_headers_for(
+        role="yard",
+        email="fleet@other-tenant.example.test",
+        tenant_id="other_customer_tenant",
+        user_scope="TENANT_SCOPED",
+    )
+    ins_iberia = auth_headers_for(
+        role="insurer",
+        email="underwriting@iberian-rail.example.test",
+        tenant_id="INS-IBERIA-02",
+        user_scope="TENANT_SCOPED",
+        insurer_org_id="INS-IBERIA-02",
+    )
+    ins_metro = auth_headers_for(
+        role="insurer",
+        email="claims@metro-insurer.example.test",
+        tenant_id="INS-METRO-01",
+        user_scope="TENANT_SCOPED",
+        insurer_org_id="INS-METRO-01",
+    )
+
+    assert (
+        unauth_client.get(
+            "/api/v1/industrial/evidence/timeline?tenant_id=metro_porto&asset_id=APU-TRN-01",
+            headers=other_yard,
+        ).status_code
+        == 403
+    )
+    assert (
+        unauth_client.post(
+            "/api/v1/industrial/evidence/ingest-cycle",
+            json={"tenant_id": "metro_porto", "asset_id": "APU-TRN-01", "cycle_id": 1},
+            headers=other_yard,
+        ).status_code
+        == 403
+    )
+    assert (
+        unauth_client.post(
+            "/api/v1/industrial/replay/evaluate",
+            json={"tenant_id": "metro_porto", "asset_id": "APU-TRN-01", "cutoff_cycle": 4, "scenario_id": "SCENARIO_A"},
+            headers=other_yard,
+        ).status_code
+        == 403
+    )
+
+    # Assigned insurer INS-IBERIA-02 (May claim) is denied Apr 18 scenario and Apr claim determination
+    assert (
+        unauth_client.post(
+            "/api/v1/industrial/claims/determine",
+            json={
+                "claim_id": "CLM-APUTRN01-2020-04",
+                "decision_id": "DR-A-4-INSP",
+                "determination": "UNDER_REVIEW",
+                "notes": "Cross-insurer check",
+            },
+            headers=ins_iberia,
+        ).status_code
+        == 403
+    )
+
+    # Assigned insurer INS-METRO-01 succeeds on CLM-APUTRN01-2020-04 and SCENARIO_A across metro_porto tenant
+    det_ok = unauth_client.post(
+        "/api/v1/industrial/claims/determine",
+        json={
+            "claim_id": "CLM-APUTRN01-2020-04",
+            "decision_id": "DR-A-4-INSP",
+            "determination": "UNDER_REVIEW",
+            "notes": "Assigned reviewer check",
+            "reviewer_user_id": "spoofed@other.test",
+        },
+        headers=ins_metro,
+    )
+    assert det_ok.status_code == 200
+    assert det_ok.json()["reviewer_user_id"] == "claims@metro-insurer.example.test"
+
+    metro_replay_ok = unauth_client.post(
+        "/api/v1/industrial/replay/evaluate",
+        json={"tenant_id": "metro_porto", "asset_id": "APU-TRN-01", "cutoff_cycle": 4, "scenario_id": "SCENARIO_A"},
+        headers=ins_metro,
+    )
+    assert metro_replay_ok.status_code == 200
+
+    # INS-IBERIA-02 gets 403 on SCENARIO_A (Apr) and 200 on SCENARIO_B (May)
+    iberia_blocked = unauth_client.post(
+        "/api/v1/industrial/replay/evaluate",
+        json={"tenant_id": "metro_porto", "asset_id": "APU-TRN-01", "cutoff_cycle": 4, "scenario_id": "SCENARIO_A"},
+        headers=ins_iberia,
+    )
+    assert iberia_blocked.status_code == 403
+
+    iberia_ok = unauth_client.post(
+        "/api/v1/industrial/replay/evaluate",
+        json={"tenant_id": "metro_porto", "asset_id": "APU-TRN-01", "cutoff_cycle": 4, "scenario_id": "SCENARIO_B"},
+        headers=ins_iberia,
+    )
+    assert iberia_ok.status_code == 200
+
+    # Unassigned insurer org must fail closed (403) on both replay and evidence timeline
+    ins_unassigned = auth_headers_for(
+        role="insurer",
+        email="nobody@unassigned-insurer.example.test",
+        tenant_id="INS-UNASSIGNED-99",
+        user_scope="TENANT_SCOPED",
+        insurer_org_id="INS-UNASSIGNED-99",
+    )
+    assert (
+        unauth_client.post(
+            "/api/v1/industrial/replay/evaluate",
+            json={"tenant_id": "metro_porto", "asset_id": "APU-TRN-01", "cutoff_cycle": 4, "scenario_id": "SCENARIO_A"},
+            headers=ins_unassigned,
+        ).status_code
+        == 403
+    )
+    assert (
+        unauth_client.get(
+            "/api/v1/industrial/evidence/timeline?tenant_id=metro_porto&asset_id=APU-TRN-01",
+            headers=ins_unassigned,
+        ).status_code
+        == 403
+    )
+
+
+def test_verify_signoff_maker_checker_and_demo_fixtures_gate(unauth_client, auth_headers_for, monkeypatch):
+    yard_headers = auth_headers_for(
+        role="yard",
+        email="yard@metro-porto.example.test",
+        tenant_id="metro_porto",
+        user_scope="TENANT_SCOPED",
+    )
+    inspector_headers = auth_headers_for(
+        role="inspector",
+        email="inspector@metro-porto.example.test",
+        tenant_id="metro_porto",
+        user_scope="TENANT_SCOPED",
+    )
+
+    # Yard cannot self-sign-off BL-v2 (403 Maker-Checker)
+    denied_yard = unauth_client.post(
+        "/api/v1/industrial/assets/APU-TRN-01/baseline/verify-signoff",
+        json={"asset_id": "APU-TRN-01", "baseline_id": "BL-APU01-v2", "verifier_id": "yard@metro-porto.example.test"},
+        headers=yard_headers,
+    )
+    assert denied_yard.status_code == 403
+
+    # Inspector succeeds and backend stamps current_user.email over body verifier_id
+    ok_inspector = unauth_client.post(
+        "/api/v1/industrial/assets/APU-TRN-01/baseline/verify-signoff",
+        json={"asset_id": "APU-TRN-01", "baseline_id": "BL-APU01-v2", "verifier_id": "spoofed@yard.test"},
+        headers=inspector_headers,
+    )
+    assert ok_inspector.status_code == 200
+    assert ok_inspector.json()["signoff_actor"] == "inspector@metro-porto.example.test"
+
+    # Sandbox fixture endpoint returns 404 when ENABLE_SANDBOX_CONTROLS is False
+    from app.core.config import Settings
+    monkeypatch.setattr("app.api.v1.replay.get_settings", lambda: Settings(ENABLE_SANDBOX_CONTROLS=False))
+    fixtures_res = unauth_client.get("/api/v1/industrial/replay/demo-fixtures", headers=inspector_headers)
+    assert fixtures_res.status_code == 404
+
+
+def test_verify_signoff_reject_via_api_and_cross_tenant_guards(unauth_client, auth_headers_for):
+    import io
+    import zipfile
+
+    inspector_headers = auth_headers_for(
+        role="inspector",
+        email="inspector@metro-porto.example.test",
+        tenant_id="metro_porto",
+        user_scope="TENANT_SCOPED",
+    )
+    other_yard = auth_headers_for(
+        role="yard",
+        email="yard@other-tenant.example.test",
+        tenant_id="other_customer_tenant",
+        user_scope="TENANT_SCOPED",
+    )
+    ins_metro = auth_headers_for(
+        role="insurer",
+        email="claims@metro-insurer.example.test",
+        tenant_id="INS-METRO-01",
+        user_scope="TENANT_SCOPED",
+        insurer_org_id="INS-METRO-01",
+    )
+    ins_iberia = auth_headers_for(
+        role="insurer",
+        email="underwriting@iberian-rail.example.test",
+        tenant_id="INS-IBERIA-02",
+        user_scope="TENANT_SCOPED",
+        insurer_org_id="INS-IBERIA-02",
+    )
+
+    # 1. Inspector can mark BL-v2 REVIEW_REQUIRED with approve=False, then approve=True
+    rej = unauth_client.post(
+        "/api/v1/industrial/assets/APU-TRN-01/baseline/verify-signoff",
+        json={"asset_id": "APU-TRN-01", "baseline_id": "BL-APU01-v2", "approve": False, "notes": "Seal check needed"},
+        headers=inspector_headers,
+    )
+    assert rej.status_code == 200
+    assert rej.json()["validity_status"] == "REVIEW_REQUIRED"
+    assert rej.json()["maturation_stage"] == "STAGE_2_REVIEW_REQUIRED"
+
+    unauth_client.post(
+        "/api/v1/industrial/assets/APU-TRN-01/baseline/verify-signoff",
+        json={"asset_id": "APU-TRN-01", "baseline_id": "BL-APU01-v2", "approve": True, "notes": "Restored"},
+        headers=inspector_headers,
+    )
+
+    # 2. Cross-tenant yard isolation on users, claims, expiry, alert-action, dossier
+    assert (
+        unauth_client.patch(
+            "/api/v1/industrial/users/3",
+            json={"status": "SUSPENDED"},
+            headers=other_yard,
+        ).status_code
+        == 403
+    )
+    assert unauth_client.delete("/api/v1/industrial/users/3", headers=other_yard).status_code == 403
+    assert unauth_client.get("/api/v1/industrial/claims", headers=other_yard).json() == []
+    assert (
+        unauth_client.get(
+            "/api/v1/industrial/operations/expiry-status?asset_id=APU-TRN-01",
+            headers=other_yard,
+        ).status_code
+        == 403
+    )
+    assert (
+        unauth_client.post(
+            "/api/v1/industrial/operations/alert-action",
+            json={"asset_id": "APU-TRN-01", "cycle_id": 4, "action": "RAISE_SERVICE_REQUEST"},
+            headers=other_yard,
+        ).status_code
+        == 403
+    )
+    assert (
+        unauth_client.get("/api/v1/industrial/claims/CLM-APUTRN01-2020-04/dossier", headers=other_yard).status_code
+        == 403
+    )
+
+    # 3. Insurer trigger_sweep blocked + cross-insurer dossier blocked
+    assert (
+        unauth_client.get(
+            "/api/v1/industrial/operations/expiry-status?asset_id=APU-TRN-01&trigger_sweep=true",
+            headers=ins_metro,
+        ).status_code
+        == 403
+    )
+    assert (
+        unauth_client.get("/api/v1/industrial/claims/CLM-APUTRN01-2020-05/dossier", headers=ins_metro).status_code
+        == 403
+    )
+
+    # 4. Assigned insurer downloads accurate scenario ZIP without DEMO/SIMULATED text
+    dossier_res = unauth_client.get(
+        "/api/v1/industrial/claims/CLM-APUTRN01-2020-05/dossier",
+        headers=ins_iberia,
+    )
+    assert dossier_res.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(dossier_res.content), "r") as zf:
+        import json
+        rec_data = json.loads(zf.read("decision_record.json").decode("utf-8"))
+        summary_txt = zf.read("decision_summary_report.txt").decode("utf-8")
+        assert rec_data["scenario_id"] == "SCENARIO_B"
+        assert "DEMO" not in summary_txt
+        assert "SIMULATED" not in summary_txt
+        assert "(Simulated)" not in summary_txt
+
+    # 5. Cross-tenant yard receives 403 on claim timeline and evaluate-claim
+    assert (
+        unauth_client.get(
+            "/api/v1/industrial/claims/CLM-APUTRN01-2020-04/timeline",
+            headers=other_yard,
+        ).status_code
+        == 403
+    )
+    assert (
+        unauth_client.post(
+            "/api/v1/industrial/replay/evaluate-claim",
+            json={
+                "claim_id": "CLM-APUTRN01-2020-04",
+                "cutoff_time": "2020-04-18T12:00:57Z",
+                "proposed_action": "CONTINUE_OPERATION",
+            },
+            headers=other_yard,
+        ).status_code
+        == 403
+    )

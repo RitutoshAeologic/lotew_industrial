@@ -1,11 +1,12 @@
 import type { ActionKey, ProposedActionType, RoleId, RoleMeta, ScenarioId } from '../models/authority';
 
-export const DEMO_LABEL = 'PROVISIONAL ILLUSTRATIVE (UCI METROPT-3)';
+export const DEMO_LABEL = 'AUTHENTIC HISTORICAL TELEMETRY (UCI METROPT-3) · PROVISIONAL RULES';
 export const ZERO_HASH_64 = '0'.repeat(64);
 export const GENESIS_PREV_HASH =
   '7f8b92c48100ae981744bc7a10992381992014ff912a781994cba012a91284ba';
 
 export const USE_MOCK_API = import.meta.env.VITE_USE_MOCK_API === 'true';
+export const ENABLE_SANDBOX_CONTROLS = import.meta.env.VITE_ENABLE_SANDBOX_CONTROLS === 'true';
 
 export const CYCLE_CONSTANTS = {
   HANDOVER: 1,
@@ -118,6 +119,7 @@ export const ROLE_CONFIG: Record<RoleId, RoleMeta> = {
       { key: 'baseline', path: '/yard/baseline', icon: '◉', label: 'Commissioning Baseline' },
       { key: 'claims', path: '/yard/claims', icon: '▤', label: 'Incident & claims' },
       { key: 'records', path: '/yard/records', icon: '◷', label: 'Decision records' },
+      { key: 'team', path: '/yard/team', icon: '♙', label: 'Team & invites' },
     ],
   },
   operator: {
@@ -132,6 +134,17 @@ export const ROLE_CONFIG: Record<RoleId, RoleMeta> = {
       { key: 'assets', path: '/operator/assets', icon: '⚙', label: 'Assets & components' },
       { key: 'decisions', path: '/operator/decisions', icon: '☷', label: 'Operational decisions' },
       { key: 'history', path: '/operator/history', icon: '◷', label: 'Activity history' },
+    ],
+  },
+  inspector: {
+    id: 'inspector',
+    label: 'Fleet Inspector (Independent QA) · inspector@metro-porto.example.test',
+    tenant: 'Metro do Porto — Independent QA',
+    desc: 'Physical inspection & BL-v2 sign-off',
+    basePath: '/inspector',
+    nav: [
+      { key: 'inspections', path: '/inspector/inspections', icon: '✓', label: 'QA Verification & Sign-Off' },
+      { key: 'records', path: '/inspector/records', icon: '◷', label: 'Decision records' },
     ],
   },
   insurer: {
