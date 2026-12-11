@@ -18,8 +18,6 @@ import { StatusTag } from '../../../shared/components/StatusTag';
 import { TrendChartSvg } from '../../../shared/components/TrendChartSvg';
 import { adminRepository } from '../../admin/data/adminRepository';
 import { operatorRepository } from '../data/operatorRepository';
-import { AlertPanel } from './AlertPanel';
-import { LiveEvaluationPanel } from './LiveEvaluationPanel';
 
 let alertNotifiedOnEntry = false;
 
@@ -36,16 +34,38 @@ export const LiveFleetPage: React.FC = () => {
   const setTelemetryForAsset = useOperatorStore((s) => s.setTelemetryForAsset);
 
   const [assets, setAssets] = useState<AssetItem[]>([]);
+  const [profiles, setProfiles] = useState<DatasetProfile[]>([]);
   const [activeProfile, setActiveProfile] = useState<DatasetProfile | null>(null);
   const [selectedEpisode, setSelectedEpisode] = useState<string>('APR_18');
   const [expiryStatus, setExpiryStatus] = useState<ExpiryStatusResponse | null>(null);
   const [ingesting, setIngesting] = useState(false);
+  const [loadingTelemetry, setLoadingTelemetry] = useState(false);
+  const [justUpdated, setJustUpdated] = useState(false);
+  const [lastUpdatedInfo, setLastUpdatedInfo] = useState<string>('');
   const prevExpiredRef = React.useRef<boolean>(false);
+  const flashTimerRef = React.useRef<number | null>(null);
+
+  const triggerUpdateFlash = React.useCallback((windowNum?: number, epLabel?: string) => {
+    const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    setLastUpdatedInfo(`Window W.${windowNum ?? '—'}${epLabel ? ` · ${epLabel}` : ''} · Updated ${timeStr}`);
+    setJustUpdated(true);
+    if (flashTimerRef.current) {
+      window.clearTimeout(flashTimerRef.current);
+    }
+    flashTimerRef.current = window.setTimeout(() => setJustUpdated(false), 1200);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     void adminRepository
       .getDatasets()
       .then((res) => {
+        if (res.profiles) setProfiles(res.profiles);
         if (res.active_profile) setActiveProfile(res.active_profile);
       })
       .catch(() => {});
@@ -70,13 +90,17 @@ export const LiveFleetPage: React.FC = () => {
   const isMetroProfile = !selectedAssetMeta?.profile_id || selectedAssetMeta.profile_id === 'metropt3_air_compressor';
 
   useEffect(() => {
+    let cancelled = false;
+    setLoadingTelemetry(true);
     void operatorRepository
       .getTelemetry(liveSelectedAsset, isMetroProfile ? selectedEpisode : undefined)
       .then((data) => {
+        if (cancelled) return;
         setTelemetryForAsset(liveSelectedAsset, data);
         if (data.expiry_status) {
           setExpiryStatus(data.expiry_status);
         }
+        triggerUpdateFlash(data.cycle, data.episode_id || (isMetroProfile ? selectedEpisode : undefined));
         const tp2 = data.channels.find((c) => c.channel === 'TP2');
         const oil = data.channels.find((c) => c.channel === 'Oil_temperature');
         if (
@@ -93,12 +117,19 @@ export const LiveFleetPage: React.FC = () => {
         }
       })
       .catch((err) => {
+        if (cancelled) return;
         showToast(
           err instanceof Error ? err.message : `Unable to fetch telemetry for ${liveSelectedAsset}.`,
           'warning'
         );
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingTelemetry(false);
       });
-  }, [liveSelectedAsset, isMetroProfile, selectedEpisode, opState.decision, setTelemetryForAsset, showToast]);
+    return () => {
+      cancelled = true;
+    };
+  }, [liveSelectedAsset, isMetroProfile, selectedEpisode, opState.decision, setTelemetryForAsset, showToast, triggerUpdateFlash]);
 
   // Poll /operations/expiry-status every 30s to reflect 15-min TTL countdown / auto-expiry
   useEffect(() => {
@@ -153,16 +184,25 @@ export const LiveFleetPage: React.FC = () => {
 
   const handleIngestNextCycle = async () => {
     setIngesting(true);
+    setLoadingTelemetry(true);
     try {
       const nextWindow = Math.max(1, (feed.cycle || 4) + 1);
       await operatorRepository.ingestCycle(nextWindow, 'metro_porto', liveSelectedAsset);
-      const updated = await operatorRepository.getTelemetry(liveSelectedAsset, selectedEpisode);
+      const updated = await operatorRepository.getTelemetry(
+        liveSelectedAsset,
+        isMetroProfile ? selectedEpisode : undefined
+      );
       setTelemetryForAsset(liveSelectedAsset, updated);
+      if (updated.expiry_status) {
+        setExpiryStatus(updated.expiry_status);
+      }
+      triggerUpdateFlash(updated.cycle, updated.episode_id || (isMetroProfile ? selectedEpisode : undefined));
       showToast(`5-minute telemetry window #${nextWindow} ingested for ${liveSelectedAsset}.`, 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to ingest next telemetry window.', 'alert');
     } finally {
       setIngesting(false);
+      setLoadingTelemetry(false);
     }
   };
 
@@ -185,6 +225,38 @@ export const LiveFleetPage: React.FC = () => {
   };
 
   const effectiveExpiry = expiryStatus || feed.expiry_status;
+
+  // Resolve the selected asset's own dataset profile so unrelated global profile switches never break its chart
+  const assetProfileId =
+    selectedAssetMeta?.profile_id || feed.profile_id || 'metropt3_air_compressor';
+  const assetProfile =
+    profiles.find((p) => p.profile_id === assetProfileId) ||
+    (activeProfile?.profile_id === assetProfileId ? activeProfile : null);
+
+  const seriesKeys = Array.from(
+    new Set(
+      feed.history_series.flatMap((pt) => (pt.values ? Object.keys(pt.values) : []))
+    )
+  );
+  const orderedCandidates = [
+    feed.chart_channels?.[0],
+    feed.chart_channels?.[2],
+    feed.chart_channels?.[1],
+    ...(feed.chart_channels || []),
+    ...(assetProfile?.chart_primary_channels || []),
+    ...feed.channels.map((c) => c.channel),
+    ...seriesKeys,
+  ].filter((c): c is string => Boolean(c));
+  const hasSeriesPoint = (ch: string) => seriesKeys.length === 0 || seriesKeys.includes(ch);
+  const resolvedPrimaryChannel =
+    orderedCandidates.find((ch) => hasSeriesPoint(ch)) || feed.channels?.[0]?.channel || 'TP2';
+  const resolvedSecondaryChannel =
+    orderedCandidates.find((ch) => ch !== resolvedPrimaryChannel && hasSeriesPoint(ch)) ||
+    feed.channels?.find((c) => c.channel !== resolvedPrimaryChannel)?.channel;
+  const resolvedPrimarySpec = assetProfile?.channels?.find((c) => c.channel === resolvedPrimaryChannel);
+  const resolvedPrimaryUnit =
+    resolvedPrimarySpec?.unit ||
+    feed.channels?.find((c) => c.channel === resolvedPrimaryChannel)?.unit;
 
   return (
     <>
@@ -275,7 +347,15 @@ export const LiveFleetPage: React.FC = () => {
               />
             </div>
 
-            <div className="stream-panel">
+            <div
+              className="stream-panel"
+              style={{
+                opacity: loadingTelemetry ? 0.62 : 1,
+                borderColor: justUpdated ? '#3565d4' : undefined,
+                boxShadow: justUpdated ? '0 0 0 2px rgba(53, 101, 212, 0.22)' : undefined,
+                transition: 'opacity 0.18s ease, border-color 0.25s ease, box-shadow 0.25s ease',
+              }}
+            >
               <div className="stream-head">
                 <div>
                   <b>
@@ -284,55 +364,52 @@ export const LiveFleetPage: React.FC = () => {
                   <div className="small muted">
                     Gateway: {feed.provenance_group} · Sources: {feed.source_count}
                     {feed.source_backed_by ? ` · ${feed.source_backed_by}` : ''}
+                    {lastUpdatedInfo ? ` · ${lastUpdatedInfo}` : ''}
                   </div>
                 </div>
                 <StatusTag
-                  label={isAlarmAsset ? 'DEVIATION · STREAMING' : 'STREAMING'}
-                  tone={isAlarmAsset ? 'amber' : 'green'}
+                  label={
+                    loadingTelemetry
+                      ? 'UPDATING...'
+                      : justUpdated
+                        ? 'UPDATED'
+                        : isAlarmAsset
+                          ? 'DEVIATION · STREAMING'
+                          : 'STREAMING'
+                  }
+                  tone={
+                    loadingTelemetry
+                      ? 'blue'
+                      : justUpdated
+                        ? 'blue'
+                        : isAlarmAsset
+                          ? 'amber'
+                          : 'green'
+                  }
                 />
               </div>
 
               <TrendChartSvg
                 assetId={liveSelectedAsset}
                 history={feed.history_series}
-                primaryChannel={
-                  activeProfile?.chart_primary_channels?.[0] ||
-                  feed.chart_channels?.[0] ||
-                  feed.channels?.[0]?.channel
-                }
-                secondaryChannel={
-                  activeProfile?.chart_primary_channels?.[2] ||
-                  activeProfile?.chart_primary_channels?.[1] ||
-                  feed.chart_channels?.[2] ||
-                  feed.channels?.[1]?.channel
-                }
-                primaryUnit={
-                  activeProfile?.channels?.find(
-                    (c) =>
-                      c.channel ===
-                      (activeProfile?.chart_primary_channels?.[0] || feed.chart_channels?.[0])
-                  )?.unit || feed.channels?.[0]?.unit
-                }
+                primaryChannel={resolvedPrimaryChannel}
+                secondaryChannel={resolvedSecondaryChannel}
+                primaryUnit={resolvedPrimaryUnit}
                 thresholdLow={
-                  typeof activeProfile?.default_thresholds?.tp2_min_bar === 'number'
-                    ? activeProfile.default_thresholds.tp2_min_bar
-                    : typeof activeProfile?.default_thresholds?.ps1_inspect_min_bar === 'number'
-                      ? activeProfile.default_thresholds.ps1_inspect_min_bar
-                      : undefined
+                  typeof assetProfile?.default_thresholds?.tp2_min_bar === 'number'
+                    ? assetProfile.default_thresholds.tp2_min_bar
+                    : resolvedPrimarySpec?.safe_min ??
+                      (typeof assetProfile?.default_thresholds?.ps1_inspect_min_bar === 'number'
+                        ? assetProfile.default_thresholds.ps1_inspect_min_bar
+                        : undefined)
                 }
-                nominalRef={
-                  activeProfile?.channels?.find(
-                    (c) =>
-                      c.channel ===
-                      (activeProfile?.chart_primary_channels?.[0] || feed.chart_channels?.[0])
-                  )?.safe_loaded?.[1] ?? undefined
-                }
+                nominalRef={resolvedPrimarySpec?.safe_loaded?.[1] ?? resolvedPrimarySpec?.safe_max ?? undefined}
               />
               <div className="small muted" style={{ marginTop: '4px' }}>
-                {activeProfile?.window_config
-                  ? `${Math.round(activeProfile.window_config.window_duration_seconds / 60)}-minute windows over ~${activeProfile.window_config.sampling_interval_seconds}s ${activeProfile.display_name} telemetry.`
+                {assetProfile?.window_config
+                  ? `${Math.round(assetProfile.window_config.window_duration_seconds / 60)}-minute windows over ~${assetProfile.window_config.sampling_interval_seconds}s ${assetProfile.display_name} telemetry.`
                   : 'Operational window telemetry.'}{' '}
-                Gaps &gt;{activeProfile?.window_config?.gap_threshold_seconds ?? 60}s remain broken.
+                Gaps &gt;{assetProfile?.window_config?.gap_threshold_seconds ?? 60}s remain broken.
               </div>
 
               <div className="chgrid">
@@ -368,15 +445,6 @@ export const LiveFleetPage: React.FC = () => {
               </Callout>
             </div>
           </SectionCard>
-
-        <div className="split balanced">
-          <div>
-            <LiveEvaluationPanel />
-          </div>
-          <div>
-            <AlertPanel />
-          </div>
-        </div>
       </div>
     </>
   );

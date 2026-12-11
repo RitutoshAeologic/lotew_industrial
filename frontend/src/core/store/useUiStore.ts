@@ -81,7 +81,7 @@ function inferTone(msg: string): ToastTone {
   return 'info';
 }
 
-export const useUiStore = create<UiState>((set) => ({
+export const useUiStore = create<UiState>((set, get) => ({
   toastMessage: null,
   toasts: [],
   modalRecord: null,
@@ -94,6 +94,12 @@ export const useUiStore = create<UiState>((set) => ({
         ? { tone: toneOrOptions }
         : toneOrOptions || {};
     const tone = opts.tone || inferTone(msg);
+    const alreadyVisible = get().toasts.some(
+      (t) => t.message === msg && t.title === opts.title && t.tone === tone
+    );
+    if (alreadyVisible) {
+      return;
+    }
     const id = `t_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const duration = opts.durationMs ?? (tone === 'alert' ? 7500 : 5500);
 

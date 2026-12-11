@@ -13,6 +13,7 @@ interface ActionEvaluationCardProps {
   idPrefix: string;
   sealed?: boolean;
   engineFailure?: boolean;
+  columns?: 1 | 2;
 }
 
 const NAME_ACCENT: Partial<Record<ActionKey, string>> = {
@@ -28,9 +29,10 @@ export const ActionEvaluationCard: React.FC<ActionEvaluationCardProps> = ({
   idPrefix,
   sealed = true,
   engineFailure = false,
+  columns = 1,
 }) => {
   return (
-    <div>
+    <div className={columns === 2 ? 'eval-grid-2' : undefined}>
       {ACTION_EVAL_ORDER.filter((key) => evals[key] || apiRecords?.[key]).map((actKey) => {
         const meta = ACTION_META[actKey];
         const snap = evals[actKey];

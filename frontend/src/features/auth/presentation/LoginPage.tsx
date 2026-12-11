@@ -3,10 +3,12 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-do
 import { ROLE_CONFIG } from '../../../core/constants/appConstants';
 import { getErrorMessage } from '../../../core/network/networkException';
 import { roleDefaultPath, useAuthStore } from '../../../core/store/useAuthStore';
+import { useUiStore } from '../../../core/store/useUiStore';
 
 export const LoginPage: React.FC = () => {
   const login = useAuthStore((s) => s.login);
   const loading = useAuthStore((s) => s.loading);
+  const showToast = useUiStore((s) => s.showToast);
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
@@ -23,6 +25,12 @@ export const LoginPage: React.FC = () => {
     setError(null);
     try {
       const user = await login(email.trim(), password);
+      const signedInName =
+        user.full_name?.replace(/\s*\([^)]*\)\s*$/, '').trim() || user.email;
+      showToast(`${signedInName} signed in successfully.`, {
+        tone: 'success',
+        title: 'Signed in',
+      });
       const fromPath = (location.state as { from?: string } | null)?.from;
       const roleBase = ROLE_CONFIG[user.role]?.basePath || '';
       const target =

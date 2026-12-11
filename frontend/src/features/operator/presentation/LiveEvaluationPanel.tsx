@@ -25,7 +25,38 @@ import { SectionCard } from '../../../shared/components/SectionCard';
 import { StatusTag, VerdictTag } from '../../../shared/components/StatusTag';
 import { operatorRepository } from '../data/operatorRepository';
 
-export const LiveEvaluationPanel: React.FC = () => {
+export const SealedEvaluationHistoryCard: React.FC = () => {
+  const liveSet = useOperatorStore((s) => s.liveSet);
+  const liveHistory = useOperatorStore((s) => s.liveHistory);
+
+  const histRows = liveHistory
+    .slice()
+    .reverse()
+    .map((h) => [
+      <span key={`${h.id}-id`} className="hash-cell">
+        {h.id}
+      </span>,
+      ACTION_META[h.act].name,
+      <VerdictTag key={`${h.id}-v`} verdict={h.verdict} />,
+      h.cycle === liveSet.cycle ? (
+        <StatusTag key={`${h.id}-s`} label="Current" tone="green" />
+      ) : (
+        <StatusTag key={`${h.id}-s`} label="Superseded (kept)" />
+      ),
+    ]);
+
+  return (
+    <SectionCard title="Sealed evaluation history">
+      <DataTable headers={['Record ID', 'Action', 'Verdict', 'Status']} rows={histRows} />
+    </SectionCard>
+  );
+};
+
+interface LiveEvaluationPanelProps {
+  showHistory?: boolean;
+}
+
+export const LiveEvaluationPanel: React.FC<LiveEvaluationPanelProps> = ({ showHistory = true }) => {
   const authUser = useAuthStore((s) => s.user);
   const liveSelectedAsset = useOperatorStore((s) => s.liveSelectedAsset);
   const engineFailure = useOperatorStore((s) => s.engineFailure);
@@ -242,11 +273,16 @@ export const LiveEvaluationPanel: React.FC = () => {
         cycle={activeSet.cycle}
         idPrefix={prefix}
         engineFailure={engineFailure}
+        columns={2}
       />
 
-      <SectionCard title="Sealed evaluation history">
-        <DataTable headers={['Record ID', 'Action', 'Verdict', 'Status']} rows={histRows} />
-      </SectionCard>
+      {showHistory ? (
+        <div style={{ marginTop: '14px' }}>
+          <SectionCard title="Sealed evaluation history">
+            <DataTable headers={['Record ID', 'Action', 'Verdict', 'Status']} rows={histRows} />
+          </SectionCard>
+        </div>
+      ) : null}
     </SectionCard>
   );
 };

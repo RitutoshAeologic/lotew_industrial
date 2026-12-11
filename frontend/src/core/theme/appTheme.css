@@ -34,6 +34,12 @@ body {
 
 .side {
   width: 245px;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  align-self: flex-start;
+  overflow-y: auto;
+  flex-shrink: 0;
   background: var(--white);
   border-right: 1px solid var(--line);
   padding: 23px 15px;
@@ -133,6 +139,9 @@ body {
 
 .top {
   height: 66px;
+  position: sticky;
+  top: 0;
+  z-index: 20;
   background: var(--white);
   border-bottom: 1px solid var(--line);
   display: flex;
@@ -733,6 +742,20 @@ tr:last-child td {
   background: var(--white);
 }
 
+.eval-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: stretch;
+}
+
+.eval-grid-2 .evalrow {
+  margin-bottom: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
 .kv {
   display: flex;
   gap: 12px;
@@ -759,11 +782,19 @@ tr:last-child td {
   margin-bottom: 6px;
 }
 
+.four {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  align-items: stretch;
+}
+
 .four .part {
   border: 1px solid var(--line);
   border-radius: 9px;
   padding: 10px 12px;
-  margin-bottom: 8px;
+  margin-bottom: 0;
+  height: 100%;
   background: var(--white);
 }
 
@@ -1026,7 +1057,9 @@ a.link-action {
     width: 210px;
   }
   .grid,
-  .split {
+  .split,
+  .eval-grid-2,
+  .four {
     grid-template-columns: 1fr;
   }
   .stats {
@@ -1046,6 +1079,9 @@ a.link-action {
   }
   .side {
     width: auto;
+    position: static;
+    height: auto;
+    overflow-y: visible;
     padding: 12px;
     border-right: 0;
     border-bottom: 1px solid var(--line);
@@ -1067,6 +1103,7 @@ a.link-action {
     width: auto;
   }
   .top {
+    position: static;
     padding: 10px 13px;
   }
   .crumb {
@@ -1291,7 +1328,7 @@ a.link-action {
   display: flex;
   align-items: center;
   gap: 9px;
-  padding: 5px 12px 5px 6px;
+  padding: 5px 7px 5px 6px;
   border: 1px solid var(--line);
   border-radius: 999px;
   background: #fafbfd;
@@ -1335,6 +1372,39 @@ a.link-action {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   letter-spacing: 0.3px;
   white-space: nowrap;
+}
+
+.topbar-chip-sep {
+  width: 1px;
+  height: 22px;
+  background: var(--line);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
+.topbar-signout-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.topbar-signout-btn:hover {
+  background: var(--redbg);
+  color: var(--red);
+}
+
+.topbar-signout-btn:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
 }
 
 .topbar-action-btn {

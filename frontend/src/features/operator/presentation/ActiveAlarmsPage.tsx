@@ -8,7 +8,7 @@ import { SectionCard } from '../../../shared/components/SectionCard';
 import { StatusTag } from '../../../shared/components/StatusTag';
 import { operatorRepository } from '../data/operatorRepository';
 import { AlertPanel } from './AlertPanel';
-import { LiveEvaluationPanel } from './LiveEvaluationPanel';
+import { LiveEvaluationPanel, SealedEvaluationHistoryCard } from './LiveEvaluationPanel';
 
 export const ActiveAlarmsPage: React.FC = () => {
   const opState = useOperatorStore((s) => s.opState);
@@ -70,13 +70,16 @@ export const ActiveAlarmsPage: React.FC = () => {
         subtitle="Observed conditions, Lotew's evaluation, your decision and confirmed execution are shown separately."
       />
 
-      <div className="split balanced" style={{ marginBottom: 16 }}>
-        <div>
-          <AlertPanel />
-        </div>
-        <div>
-          <LiveEvaluationPanel />
-        </div>
+      <div style={{ marginBottom: 16 }}>
+        <AlertPanel />
+      </div>
+
+      <div style={{ marginBottom: 16 }}>
+        <LiveEvaluationPanel showHistory={false} />
+      </div>
+
+      <div style={{ marginBottom: 16 }}>
+        <SealedEvaluationHistoryCard />
       </div>
 
       <SectionCard title="Alarm & decision history log">
