@@ -29,6 +29,7 @@ export const HandoverBaselinePage: React.FC = () => {
     'MetroPT-3 compressor LOADED commissioning baseline (Feb 1, 2020).'
   );
   const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     void yardRepository
@@ -47,22 +48,25 @@ export const HandoverBaselinePage: React.FC = () => {
 
   const loadBaseline = useCallback(() => {
     if (!selectedAsset) return;
-    void yardRepository
-      .getBaseline(selectedAsset)
-      .then(setBaseline)
-      .catch((err) => {
-        setBaseline(null);
-        showToast(
-          err instanceof Error ? err.message : `No baseline recorded yet for ${selectedAsset}.`,
-          'warning'
-        );
-      });
-    void yardRepository
-      .getBaseline(selectedAsset, 'v2')
-      .then(setBaselineV2)
-      .catch(() => {
-        setBaselineV2(null);
-      });
+    setLoading(true);
+    void Promise.all([
+      yardRepository
+        .getBaseline(selectedAsset)
+        .then(setBaseline)
+        .catch((err) => {
+          setBaseline(null);
+          showToast(
+            err instanceof Error ? err.message : `No baseline recorded yet for ${selectedAsset}.`,
+            'warning'
+          );
+        }),
+      yardRepository
+        .getBaseline(selectedAsset, 'v2')
+        .then(setBaselineV2)
+        .catch(() => {
+          setBaselineV2(null);
+        }),
+    ]).finally(() => setLoading(false));
   }, [selectedAsset, showToast]);
 
   useEffect(() => {
@@ -162,17 +166,20 @@ export const HandoverBaselinePage: React.FC = () => {
           label="Handover window"
           value={`W.${baseline?.cycle ?? '1'}`}
           subtext="When recorded"
+          loading={loading}
         />
         <StatCard
           label="Channels recorded"
           value={baseline?.channels.length ?? 0}
           subtext="MetroPT-3 primary channels"
+          loading={loading}
         />
-        <StatCard label="Version" value={baseline?.baseline_version ?? 'BL-APU01-v1'} subtext="Commissioning ref" />
+        <StatCard label="Version" value={baseline?.baseline_version ?? 'BL-APU01-v1'} subtext="Commissioning ref" loading={loading} />
         <StatCard
           label="BL-v2 Maturation"
           value={`${v2Clean}/${v2Req} windows`}
           subtext={v2Verified ? 'Stage 2 Verified' : 'Stage 1 + Sign-off pending'}
+          loading={loading}
         />
       </div>
 
@@ -209,6 +216,7 @@ export const HandoverBaselinePage: React.FC = () => {
       >
         <DataTable
           headers={['Sensor channel', 'Nominal value', 'Reference band', 'Position vs band']}
+          loading={loading}
           rows={(baseline?.channels || []).map((ch) => [
             <b key={`${ch.channel}-c`}>{ch.channel}</b>,
             `${ch.value} ${ch.unit}`,

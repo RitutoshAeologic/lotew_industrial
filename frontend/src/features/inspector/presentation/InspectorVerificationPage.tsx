@@ -41,6 +41,7 @@ export const InspectorVerificationPage: React.FC = () => {
     'Independent physical inspection completed at Line 3 depot: pneumatic seal, drain valve seat, and oil sump verified.'
   );
   const [submitting, setSubmitting] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     void apiClient
@@ -57,6 +58,7 @@ export const InspectorVerificationPage: React.FC = () => {
   }, []);
 
   const loadBaseline = async (targetAsset: string) => {
+    setLoading(true);
     try {
       const { data } = await apiClient.get<BaselineState>(
         `${API_ENDPOINTS.assetBaseline(targetAsset)}?version=v2`
@@ -64,6 +66,8 @@ export const InspectorVerificationPage: React.FC = () => {
       setBaseline(data);
     } catch {
       setBaseline(null);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -111,16 +115,19 @@ export const InspectorVerificationPage: React.FC = () => {
           label="Stage 1 Clean Windows"
           value={`${cleanWin} / ${reqWin}`}
           subtext="Consecutive LOADED 5-min windows"
+          loading={loading}
         />
         <StatCard
           label="Stage 2 Human Sign-Off"
           value={baseline?.independently_verified ? 'VERIFIED' : 'PENDING'}
           subtext={baseline?.signoff_actor || 'Awaiting inspector'}
+          loading={loading}
         />
         <StatCard
           label="Validity Status"
           value={baseline?.validity_status || 'UNVERIFIED_STABILITY'}
           subtext={baseline?.maturation_stage || 'STAGE_1_COLLECTING_WINDOWS'}
+          loading={loading}
         />
       </div>
 

@@ -18,8 +18,10 @@ export const YardFleetPage: React.FC = () => {
   const [assets, setAssets] = useState<AssetItem[]>([]);
   const [claims, setClaims] = useState<ClaimItem[]>([]);
   const [recordsCount, setRecordsCount] = useState(0);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    setLoading(true);
     void Promise.all([
       yardRepository.getYardAssets(),
       yardRepository.getClaims(),
@@ -32,7 +34,8 @@ export const YardFleetPage: React.FC = () => {
       })
       .catch((err) => {
         showToast(err instanceof Error ? err.message : 'Unable to load yard fleet.', 'alert');
-      });
+      })
+      .finally(() => setLoading(false));
   }, [registryVersion, showToast]);
 
   const readyCount = assets.filter((a) =>
@@ -70,15 +73,16 @@ export const YardFleetPage: React.FC = () => {
       />
 
       <div className="stats">
-        <StatCard label="Fleet assets" value={assets.length} subtext="Synced from registry" />
-        <StatCard label="Active / operational" value={readyCount} subtext="Ready or deployed" />
-        <StatCard label="Open claims" value={claims.length} subtext={`${attentionCount} assets flagged`} />
-        <StatCard label="Decision records visible" value={recordsCount} subtext="Sealed in ledger" />
+        <StatCard label="Fleet assets" value={assets.length} subtext="Synced from registry" loading={loading} />
+        <StatCard label="Active / operational" value={readyCount} subtext="Ready or deployed" loading={loading} />
+        <StatCard label="Open claims" value={claims.length} subtext={`${attentionCount} assets flagged`} loading={loading} />
+        <StatCard label="Decision records visible" value={recordsCount} subtext="Sealed in ledger" loading={loading} />
       </div>
 
       <SectionCard title="Fleet condition">
         <DataTable
           headers={['Asset', 'Tenant', 'Type', 'Components', 'Status']}
+          loading={loading}
           rows={assets.map((a) => [
             <b key={`${a.asset_id}-id`}>{a.asset_id}</b>,
             a.tenant,

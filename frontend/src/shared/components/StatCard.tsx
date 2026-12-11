@@ -4,13 +4,14 @@ interface StatCardProps {
   label: string;
   value: string | number;
   subtext: string;
+  loading?: boolean;
 }
 
-export const StatCard: React.FC<StatCardProps> = ({ label, value, subtext }) => {
+export const StatCard: React.FC<StatCardProps> = ({ label, value, subtext, loading = false }) => {
   return (
-    <div className="stat">
+    <div className="stat" aria-busy={loading || undefined}>
       <div className="stat-label">{label}</div>
-      <strong>{value}</strong>
+      {loading ? <div className="shimmer-bar shimmer-stat" aria-label={`Loading ${label}`} /> : <strong>{value}</strong>}
       <small>{subtext}</small>
     </div>
   );

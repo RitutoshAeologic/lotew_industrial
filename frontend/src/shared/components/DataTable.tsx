@@ -5,6 +5,8 @@ interface DataTableProps {
   rows: React.ReactNode[][];
   wrap?: boolean;
   emptyMessage?: string;
+  loading?: boolean;
+  skeletonRows?: number;
 }
 
 export const DataTable: React.FC<DataTableProps> = ({
@@ -12,7 +14,39 @@ export const DataTable: React.FC<DataTableProps> = ({
   rows,
   wrap = false,
   emptyMessage = 'No records available.',
+  loading = false,
+  skeletonRows = 4,
 }) => {
+  if (loading) {
+    return (
+      <div className={`tablewrap ${wrap ? 'wraptable' : ''}`.trim()} aria-busy="true">
+        <table>
+          <thead>
+            <tr>
+              {headers.map((header) => (
+                <th key={header}>{header}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {Array.from({ length: skeletonRows }).map((_, rowIdx) => (
+              <tr key={`skeleton-${rowIdx}`}>
+                {headers.map((header, cellIdx) => (
+                  <td key={`${header}-${cellIdx}`}>
+                    <span
+                      className="shimmer-bar shimmer-cell"
+                      style={{ width: cellIdx === 0 ? '88%' : cellIdx % 2 === 0 ? '64%' : '76%' }}
+                    />
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
+
   if (rows.length === 0) {
     return <p className="small muted">{emptyMessage}</p>;
   }

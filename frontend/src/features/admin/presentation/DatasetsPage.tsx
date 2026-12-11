@@ -13,12 +13,20 @@ export const DatasetsPage: React.FC = () => {
   const showToast = useUiStore((s) => s.showToast);
   const bumpRegistryVersion = useUiStore((s) => s.bumpRegistryVersion);
   const [data, setData] = useState<DatasetsResponse | null>(null);
+  const [loading, setLoading] = useState(true);
   const [switching, setSwitching] = useState<string | null>(null);
   const [wizardOpen, setWizardOpen] = useState(false);
 
   const load = useCallback(() => {
-    void adminRepository.getDatasets().then(setData);
-  }, []);
+    setLoading(true);
+    void adminRepository
+      .getDatasets()
+      .then(setData)
+      .catch((err) => {
+        showToast(err instanceof Error ? err.message : 'Unable to load datasets.', 'alert');
+      })
+      .finally(() => setLoading(false));
+  }, [showToast]);
 
   useEffect(() => {
     load();
@@ -58,14 +66,15 @@ export const DatasetsPage: React.FC = () => {
       />
 
       <div className="stats">
-        <StatCard label="Registered profiles" value={datasets.length || 2} subtext="Dataset-agnostic adapters" />
-        <StatCard label="Active profile" value={activeCount} subtext={data?.pilot_enabled || 'MetroPT-3 APU'} />
+        <StatCard label="Registered profiles" value={datasets.length || 2} subtext="Dataset-agnostic adapters" loading={loading} />
+        <StatCard label="Active profile" value={activeCount} subtext={data?.pilot_enabled || 'MetroPT-3 APU'} loading={loading} />
         <StatCard
           label="Channels schema"
           value={activeProf?.channels.length ?? 15}
           subtext={activeProf ? `${activeProf.window_config.window_duration_seconds}s eval window` : '5-min windows'}
+          loading={loading}
         />
-        <StatCard label="Deferred sources" value={deferredCount} subtext="Preserved inactive" />
+        <StatCard label="Deferred sources" value={deferredCount} subtext="Preserved inactive" loading={loading} />
       </div>
 
       <SectionCard
@@ -74,6 +83,7 @@ export const DatasetsPage: React.FC = () => {
       >
         <DataTable
           headers={['Dataset Profile', 'Tenant Scope', 'Format', 'Records', 'Status', 'Action']}
+          loading={loading}
           rows={datasets.map((d) => {
             const isActive = d.status === 'PILOT_ENABLED' || d.status === 'ACTIVE';
             return [

@@ -74,8 +74,10 @@ export const UserManagementPage: React.FC = () => {
   const [editStatus, setEditStatus] = useState('ACTIVE');
   const [deleteTarget, setDeleteTarget] = useState<UserItem | null>(null);
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   const load = useCallback(() => {
+    setLoading(true);
     void Promise.all([
       adminRepository.getUsers(),
       adminRepository.getTenants({ customerOnly: true }),
@@ -88,7 +90,8 @@ export const UserManagementPage: React.FC = () => {
       })
       .catch((err) => {
         showToast(err instanceof Error ? err.message : 'Unable to load user directory.', 'alert');
-      });
+      })
+      .finally(() => setLoading(false));
   }, [showToast]);
 
   useEffect(() => {
@@ -366,6 +369,8 @@ export const UserManagementPage: React.FC = () => {
         >
           <DataTable
             headers={['Org ID', 'Organization Name', 'Domain', 'Status']}
+            loading={loading}
+            skeletonRows={3}
             rows={insurers.map((ins) => [
               <span key={`${ins.insurer_org_id}-id`} className="mono">
                 {ins.insurer_org_id}
@@ -451,6 +456,7 @@ export const UserManagementPage: React.FC = () => {
       >
         <DataTable
           headers={['User', 'Email', 'Role', 'Workspace / Org', 'Scope', 'Status', 'Actions']}
+          loading={loading}
           rows={displayedUsers.map((u) => [
             <b key={`${u.id}-n`}>{u.name}</b>,
             u.email,

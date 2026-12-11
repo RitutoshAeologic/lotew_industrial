@@ -17,8 +17,10 @@ export const OperationalDecisionsPage: React.FC = () => {
 
   const [apiDecisions, setApiDecisions] = useState<OperatorDecisionLogItem[]>([]);
   const [liveRecords, setLiveRecords] = useState<DecisionRecord8Field[]>([]);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    setLoading(true);
     void Promise.all([operatorRepository.getDecisionsLog(), insurerRepository.getRecords()])
       .then(([decs, recs]) => {
         setApiDecisions(decs);
@@ -29,7 +31,8 @@ export const OperationalDecisionsPage: React.FC = () => {
           err instanceof Error ? err.message : 'Unable to sync operator decisions.',
           'alert'
         );
-      });
+      })
+      .finally(() => setLoading(false));
   }, [showToast]);
 
   const combinedDecisions: OperatorDecisionLogItem[] = [
@@ -52,6 +55,8 @@ export const OperationalDecisionsPage: React.FC = () => {
 
       <SectionCard title="Operator decision log">
         <DataTable
+          loading={loading}
+          skeletonRows={3}
           headers={[
             'Time',
             'Asset',

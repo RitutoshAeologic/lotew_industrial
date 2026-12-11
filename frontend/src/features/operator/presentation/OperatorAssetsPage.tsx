@@ -14,14 +14,17 @@ export const OperatorAssetsPage: React.FC = () => {
   const registryVersion = useUiStore((s) => s.registryVersion);
 
   const [assets, setAssets] = useState<AssetItem[]>([]);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    setLoading(true);
     void adminRepository
       .getAssets()
       .then(setAssets)
       .catch((err) => {
         showToast(err instanceof Error ? err.message : 'Unable to load operator assets.', 'alert');
-      });
+      })
+      .finally(() => setLoading(false));
   }, [registryVersion, showToast]);
 
   const apu01Status = {
@@ -48,6 +51,7 @@ export const OperatorAssetsPage: React.FC = () => {
       <SectionCard title="Assigned & registered assets">
         <DataTable
           headers={['Asset ID', 'Tenant', 'Type', 'Component(s) monitored', 'Current status']}
+          loading={loading}
           rows={assets.map((a) => [
             <b key={`${a.asset_id}-id`}>{a.asset_id}</b>,
             a.tenant,

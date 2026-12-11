@@ -31,8 +31,10 @@ export const YardClaimsPage: React.FC = () => {
   const [replayScope, setReplayScope] = useState('CLAIM_WINDOW_ONLY');
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   const load = useCallback(() => {
+    setLoading(true);
     void Promise.all([
       yardRepository.getClaims(),
       yardRepository.getYardAssets(),
@@ -51,7 +53,8 @@ export const YardClaimsPage: React.FC = () => {
       })
       .catch((err) => {
         showToast(err instanceof Error ? err.message : 'Unable to load damage claims.', 'alert');
-      });
+      })
+      .finally(() => setLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showToast]);
 
@@ -119,6 +122,8 @@ export const YardClaimsPage: React.FC = () => {
 
       <SectionCard title="Claims portfolio">
         <DataTable
+          loading={loading}
+          skeletonRows={3}
           headers={[
             'Claim ID',
             'Asset',

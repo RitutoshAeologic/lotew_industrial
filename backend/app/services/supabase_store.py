@@ -4,10 +4,13 @@ Syncs directly with Supabase schemas (`platform.*`, `industrial.*`) when configu
 and falls back safely to in-memory storage during offline unit tests.
 """
 
+import copy
 from datetime import datetime, timezone
 import logging
 import re
-from typing import Any, Dict, List, Optional
+import threading
+import time
+from typing import Any, Dict, List, Optional, Tuple
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from ..core.config import get_settings
@@ -26,6 +29,9 @@ class SupabaseWorkspaceClient:
     def __init__(self) -> None:
         self.settings = get_settings()
         self._client = None
+        self._cache_lock = threading.Lock()
+        self._read_cache: Dict[str, Tuple[float, Any]] = {}
+        self._cache_ttl_seconds: float = 20.0
         url = self.settings.clean_supabase_url
         key = self.settings.active_supabase_key
         if url and key:
@@ -36,6 +42,36 @@ class SupabaseWorkspaceClient:
                 logger.info("SupabaseWorkspaceClient connected to Supabase.")
             except Exception as exc:
                 logger.warning(f"SupabaseWorkspaceClient offline fallback: {exc}")
+
+    def _cache_get(self, key: str) -> Any:
+        now = time.monotonic()
+        with self._cache_lock:
+            entry = self._read_cache.get(key)
+            if not entry:
+                return None
+            expires_at, payload = entry
+            if now >= expires_at:
+                self._read_cache.pop(key, None)
+                return None
+            return copy.deepcopy(payload)
+
+    def _cache_set(self, key: str, payload: Any) -> Any:
+        if payload is None:
+            return None
+        with self._cache_lock:
+            self._read_cache[key] = (
+                time.monotonic() + self._cache_ttl_seconds,
+                copy.deepcopy(payload),
+            )
+        return payload
+
+    def invalidate_cache(self, *keys: str) -> None:
+        with self._cache_lock:
+            if not keys:
+                self._read_cache.clear()
+                return
+            for key in keys:
+                self._read_cache.pop(key, None)
 
     @property
     def connected(self) -> bool:
@@ -53,6 +89,9 @@ class SupabaseWorkspaceClient:
     def fetch_tenants(self) -> Optional[List[Dict[str, Any]]]:
         if not self._client:
             return None
+        cached = self._cache_get("tenants")
+        if cached is not None:
+            return cached
         try:
             rows = self._table("platform", "tenants").select("*").order("created_at").execute().data or []
             out: List[Dict[str, Any]] = []
@@ -64,7 +103,7 @@ class SupabaseWorkspaceClient:
                     "industry": meta.get("industry") or r.get("domain") or "Equipment rental",
                     "access": meta.get("access") or ("Active" if r.get("status") == "ACTIVE" else r.get("status", "Active")),
                 })
-            return out
+            return self._cache_set("tenants", out)
         except Exception as exc:
             logger.warning(f"fetch_tenants failed: {exc}")
             return None
@@ -82,6 +121,7 @@ class SupabaseWorkspaceClient:
                 "status": status[:32],
                 "metadata": {"industry": industry, "access": access},
             }).execute()
+            self.invalidate_cache("tenants", "insurers")
             return True
         except Exception as exc:
             logger.warning(f"insert_tenant failed: {exc}")
@@ -102,6 +142,9 @@ class SupabaseWorkspaceClient:
     def fetch_users(self) -> Optional[List[Dict[str, Any]]]:
         if not self._client:
             return None
+        cached = self._cache_get("users")
+        if cached is not None:
+            return cached
         try:
             rows = self._table("platform", "users_roles").select("*").order("created_at").execute().data or []
             out: List[Dict[str, Any]] = []
@@ -126,7 +169,7 @@ class SupabaseWorkspaceClient:
                     "active": meta.get("active") or "Supabase synced",
                     "last_login_at": r.get("last_login_at"),
                 })
-            return out
+            return self._cache_set("users", out)
         except Exception as exc:
             logger.warning(f"fetch_users failed: {exc}")
             return None
@@ -193,6 +236,7 @@ class SupabaseWorkspaceClient:
                 self._table("platform", "users_roles").update(payload).eq("id", existing[0]["id"]).execute()
             else:
                 self._table("platform", "users_roles").insert(payload).execute()
+            self.invalidate_cache("users")
             return True
         except Exception as exc:
             logger.warning(f"upsert_user failed: {exc}")
@@ -203,6 +247,7 @@ class SupabaseWorkspaceClient:
             return False
         try:
             self._table("platform", "users_roles").delete().eq("user_id", email).execute()
+            self.invalidate_cache("users")
             return True
         except Exception as exc:
             logger.warning(f"delete_user_by_email failed: {exc}")
@@ -213,6 +258,9 @@ class SupabaseWorkspaceClient:
     def fetch_assets(self) -> Optional[List[Dict[str, Any]]]:
         if not self._client:
             return None
+        cached = self._cache_get("assets")
+        if cached is not None:
+            return cached
         try:
             tenants = {t["id"]: t["name"] for t in (self.fetch_tenants() or [])}
             asset_rows = self._table("industrial", "assets").select("*").order("created_at", desc=True).execute().data or []
@@ -237,7 +285,7 @@ class SupabaseWorkspaceClient:
                     "status": status,
                     "last": meta.get("last") or str(a.get("created_at") or "Synced")[:19].replace("T", " "),
                 })
-            return out
+            return self._cache_set("assets", out)
         except Exception as exc:
             logger.warning(f"fetch_assets failed: {exc}")
             return None
@@ -289,6 +337,7 @@ class SupabaseWorkspaceClient:
                     "name": comp,
                     "component_type": "CUSTOM_COMPONENT",
                 }).execute()
+            self.invalidate_cache("assets")
             return True
         except Exception as exc:
             logger.warning(f"upsert_asset failed: {exc}")
@@ -509,9 +558,12 @@ class SupabaseWorkspaceClient:
     def count_evidence_streams(self) -> Optional[Dict[str, int]]:
         if not self._client:
             return None
+        cached = self._cache_get("evidence_counts")
+        if cached is not None:
+            return cached
         try:
             total = self._table("industrial", "evidence_streams").select("id", count="exact").limit(1).execute().count or 0
-            return {"total": int(total)}
+            return self._cache_set("evidence_counts", {"total": int(total)})
         except Exception as exc:
             logger.warning(f"count_evidence_streams failed: {exc}")
             return None
@@ -521,9 +573,12 @@ class SupabaseWorkspaceClient:
     def fetch_claims(self) -> Optional[List[Dict[str, Any]]]:
         if not self._client:
             return None
+        cached = self._cache_get("claims")
+        if cached is not None:
+            return cached
         try:
             rows = self._table("industrial", "claims").select("*").order("created_at", desc=True).execute().data or []
-            return [
+            out = [
                 {
                     "claim_id": r["claim_id"],
                     "tenant_id": r.get("tenant_id"),
@@ -542,6 +597,7 @@ class SupabaseWorkspaceClient:
                 }
                 for r in rows
             ]
+            return self._cache_set("claims", out)
         except Exception as exc:
             logger.warning(f"fetch_claims failed: {exc}")
             return None
@@ -582,6 +638,7 @@ class SupabaseWorkspaceClient:
                 "baseline_id": baseline_id,
                 "replay_scope": replay_scope,
             }).execute()
+            self.invalidate_cache("claims")
             return True
         except Exception as exc:
             logger.warning(f"insert_claim failed: {exc}")
@@ -751,6 +808,7 @@ class SupabaseWorkspaceClient:
                 "status": "ACTIVE",
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             }).eq("user_id", email.strip().lower()).execute()
+            self.invalidate_cache("users")
             return True
         except Exception as exc:
             logger.warning(f"update_user_password failed: {exc}")
@@ -763,6 +821,7 @@ class SupabaseWorkspaceClient:
             self._table("platform", "users_roles").update({
                 "last_login_at": datetime.now(timezone.utc).isoformat(),
             }).eq("user_id", email.strip().lower()).execute()
+            self.invalidate_cache("users")
         except Exception as exc:
             logger.warning(f"touch_user_login failed: {exc}")
 
@@ -867,6 +926,9 @@ class SupabaseWorkspaceClient:
     def fetch_insurers(self) -> Optional[List[Dict[str, Any]]]:
         if not self._client:
             return None
+        cached = self._cache_get("insurers")
+        if cached is not None:
+            return cached
         try:
             rows = self._table("platform", "tenants").select("*").order("created_at").execute().data or []
             out: List[Dict[str, Any]] = []
@@ -881,7 +943,7 @@ class SupabaseWorkspaceClient:
                         "industry": industry,
                         "status": r.get("status") or "ACTIVE",
                     })
-            return out
+            return self._cache_set("insurers", out)
         except Exception as exc:
             logger.warning(f"fetch_insurers failed: {exc}")
             return None
@@ -901,6 +963,7 @@ class SupabaseWorkspaceClient:
                 },
                 on_conflict="tenant_id",
             ).execute()
+            self.invalidate_cache("insurers", "tenants")
             return True
         except Exception as exc:
             logger.warning(f"upsert_insurer failed: {exc}")
@@ -937,6 +1000,7 @@ class SupabaseWorkspaceClient:
             return False
         try:
             self._table("industrial", "evidence_streams").insert(rows).execute()
+            self.invalidate_cache("evidence_counts")
             return True
         except Exception:
             ok = False
@@ -959,6 +1023,8 @@ class SupabaseWorkspaceClient:
                     ok = True
                 except Exception as inner:
                     logger.warning(f"insert_evidence_windows row failed: {inner}")
+            if ok:
+                self.invalidate_cache("evidence_counts")
             return ok
 
     def fetch_decisions(

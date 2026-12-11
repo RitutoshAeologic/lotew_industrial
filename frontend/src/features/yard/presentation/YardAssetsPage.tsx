@@ -13,14 +13,17 @@ export const YardAssetsPage: React.FC = () => {
   const registryVersion = useUiStore((s) => s.registryVersion);
 
   const [assets, setAssets] = useState<AssetItem[]>([]);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    setLoading(true);
     void yardRepository
       .getYardAssets()
       .then(setAssets)
       .catch((err) => {
         showToast(err instanceof Error ? err.message : 'Unable to load yard assets.', 'alert');
-      });
+      })
+      .finally(() => setLoading(false));
   }, [registryVersion, showToast]);
 
   const toneFor = (status: string) =>
@@ -50,6 +53,7 @@ export const YardAssetsPage: React.FC = () => {
       <SectionCard title="Asset register">
         <DataTable
           headers={['Asset ID', 'Tenant', 'Type', 'Components', 'Status']}
+          loading={loading}
           rows={assets.map((a) => [
             <b key={`${a.asset_id}-id`}>{a.asset_id}</b>,
             a.tenant,

@@ -16,6 +16,7 @@ export const TenantDirectoryPage: React.FC = () => {
   const [tenants, setTenants] = useState<TenantItem[]>([]);
   const [assets, setAssets] = useState<AssetItem[]>([]);
   const [users, setUsers] = useState<UserItem[]>([]);
+  const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'Active' | 'Read-only'>('ALL');
   const [includeStandby, setIncludeStandby] = useState(false);
 
@@ -27,6 +28,7 @@ export const TenantDirectoryPage: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
 
   const load = useCallback(() => {
+    setLoading(true);
     void Promise.all([
       adminRepository.getTenants({ customerOnly: true, includeDeferred: includeStandby }),
       adminRepository.getAssets(),
@@ -39,7 +41,8 @@ export const TenantDirectoryPage: React.FC = () => {
       })
       .catch((err) => {
         showToast(err instanceof Error ? err.message : 'Unable to load tenants.', 'alert');
-      });
+      })
+      .finally(() => setLoading(false));
   }, [includeStandby, showToast]);
 
   useEffect(() => {
@@ -139,6 +142,8 @@ export const TenantDirectoryPage: React.FC = () => {
       >
         <DataTable
           headers={['Tenant', 'Tenant ID', 'Industry', 'Users', 'Assets', 'Access']}
+          loading={loading}
+          skeletonRows={3}
           rows={filteredTenants.map((t) => [
             <b key={`${t.id}-n`}>{t.name}</b>,
             <span key={`${t.id}-id`} className="hash-cell">

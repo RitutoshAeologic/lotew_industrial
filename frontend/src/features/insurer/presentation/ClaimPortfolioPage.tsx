@@ -15,8 +15,10 @@ export const ClaimPortfolioPage: React.FC = () => {
   const showToast = useUiStore((s) => s.showToast);
   const [claims, setClaims] = useState<ClaimItem[]>([]);
   const [liveRecords, setLiveRecords] = useState<DecisionRecord8Field[]>([]);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    setLoading(true);
     void Promise.all([insurerRepository.getClaims(), insurerRepository.getRecords()])
       .then(([cs, recs]) => {
         setClaims(cs);
@@ -24,7 +26,8 @@ export const ClaimPortfolioPage: React.FC = () => {
       })
       .catch((err) => {
         showToast(err instanceof Error ? err.message : 'Unable to load insurer portfolio.', 'alert');
-      });
+      })
+      .finally(() => setLoading(false));
   }, [showToast]);
 
   return (
@@ -36,18 +39,21 @@ export const ClaimPortfolioPage: React.FC = () => {
       />
 
       <div className="stats">
-        <StatCard label="Claims listed" value={claims.length} subtext="Synced from claims table" />
+        <StatCard label="Claims listed" value={claims.length} subtext="Synced from claims table" loading={loading} />
         <StatCard
           label="Lotew evaluations"
           value={liveRecords.length}
           subtext="Sealed backend records"
+          loading={loading}
         />
-        <StatCard label="Hash chains" value={1} subtext="Live SHA-256 ledger" />
+        <StatCard label="Hash chains" value={1} subtext="Live SHA-256 ledger" loading={loading} />
         <StatCard label="Role boundary" value="Read-Only" subtext="Cannot edit Lotew records" />
       </div>
 
       <SectionCard title="Assigned claims">
         <DataTable
+          loading={loading}
+          skeletonRows={3}
           headers={[
             'Claim ID',
             'Asset',

@@ -13,14 +13,17 @@ export const AdminAssetsPage: React.FC = () => {
   const registryVersion = useUiStore((s) => s.registryVersion);
 
   const [assets, setAssets] = useState<AssetItem[]>([]);
+  const [loading, setLoading] = useState(true);
 
   const load = useCallback(() => {
+    setLoading(true);
     void adminRepository
       .getAssets()
       .then(setAssets)
       .catch((err) => {
         showToast(err instanceof Error ? err.message : 'Unable to load asset registry.', 'alert');
-      });
+      })
+      .finally(() => setLoading(false));
   }, [showToast]);
 
   useEffect(() => {
@@ -54,6 +57,7 @@ export const AdminAssetsPage: React.FC = () => {
       <SectionCard title="Asset registry">
         <DataTable
           headers={['Asset', 'Tenant', 'Type', 'Components', 'Last activity', 'Status']}
+          loading={loading}
           rows={assets.map((a) => [
             <b key={`${a.asset_id}-id`}>{a.asset_id}</b>,
             a.tenant,

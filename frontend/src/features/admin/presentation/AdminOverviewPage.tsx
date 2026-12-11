@@ -18,8 +18,10 @@ export const AdminOverviewPage: React.FC = () => {
   const [tenants, setTenants] = useState<TenantItem[]>([]);
   const [assets, setAssets] = useState<AssetItem[]>([]);
   const [storageMode, setStorageMode] = useState<string>('Checking...');
+  const [loading, setLoading] = useState<boolean>(true);
 
   useEffect(() => {
+    setLoading(true);
     void Promise.all([
       adminRepository.getOverview(),
       adminRepository.getTenants(),
@@ -34,7 +36,8 @@ export const AdminOverviewPage: React.FC = () => {
       })
       .catch((err) => {
         showToast(err instanceof Error ? err.message : 'Unable to load platform overview.', 'alert');
-      });
+      })
+      .finally(() => setLoading(false));
   }, [registryVersion, showToast]);
 
   const tenantAccessTone = (access: string) =>
@@ -53,16 +56,19 @@ export const AdminOverviewPage: React.FC = () => {
           label="Registered tenants"
           value={overview?.tenants_count ?? tenants.length}
           subtext="Isolated workspaces"
+          loading={loading}
         />
         <StatCard
           label="Registered assets"
           value={overview?.assets_count ?? assets.length}
           subtext="Live asset registry"
+          loading={loading}
         />
         <StatCard
           label="Decision records"
           value={overview?.sealed_records_count ?? 0}
           subtext="Sealed in ledger"
+          loading={loading}
         />
         <StatCard
           label="Evidence streams"
@@ -72,6 +78,7 @@ export const AdminOverviewPage: React.FC = () => {
               : '—'
           }
           subtext={overview?.supabase_connected ? 'Supabase persisted' : storageMode}
+          loading={loading}
         />
       </div>
 
@@ -91,6 +98,8 @@ export const AdminOverviewPage: React.FC = () => {
           >
             <DataTable
               headers={['Tenant', 'Domain', 'Assets', 'Status']}
+              loading={loading}
+              skeletonRows={3}
               rows={tenants.map((t) => [
                 t.name,
                 t.industry,

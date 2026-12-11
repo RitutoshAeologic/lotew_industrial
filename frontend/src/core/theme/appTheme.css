@@ -1496,3 +1496,38 @@ a.link-action {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+@keyframes shimmer-slide {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.shimmer-bar {
+  display: inline-block;
+  border-radius: 6px;
+  background: linear-gradient(90deg, #eef2f7 25%, #e2e8f0 50%, #eef2f7 75%);
+  background-size: 200% 100%;
+  animation: shimmer-slide 1.35s ease-in-out infinite;
+}
+
+.shimmer-stat {
+  width: 68%;
+  height: 26px;
+  margin: 6px 0 4px;
+}
+
+.shimmer-cell {
+  width: 82%;
+  height: 13px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shimmer-bar {
+    animation: none;
+    background: #eef2f7;
+  }
+}
