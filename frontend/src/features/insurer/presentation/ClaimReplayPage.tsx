@@ -323,140 +323,142 @@ export const ClaimReplayPage: React.FC = () => {
         </SectionCard>
       ) : null}
 
+      <SectionCard
+        title={`${claimTimeline ? `${claimTimeline.claim.claim_id} · ` : ''}Asset ${claimTimeline?.claim?.asset_id || scenario.asset}`}
+      >
+        {!claimTimeline ? (
+          <div className="field" style={{ margin: '0 0 10px' }}>
+            <label htmlFor="scenarioSelect">EPISODE TIMELINE</label>
+            <select
+              id="scenarioSelect"
+              value={scenarioId}
+              onChange={(e) => setScenarioId(e.target.value as ScenarioId)}
+              style={{ fontWeight: 700 }}
+            >
+              {SCENARIO_ORDER.map((id) => (
+                <option key={id} value={id}>
+                  {REPLAY_SCENARIOS[id].label}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : null}
+
+        <Callout variant={scenarioId === 'A' ? 'info' : 'warn'}>
+          <StatusTag
+            label={apiReplayResult && !apiReplayResult.is_simulated ? 'AUTHENTIC METROPT-3' : 'HISTORICAL EPISODE'}
+            tone={apiReplayResult && !apiReplayResult.is_simulated ? 'green' : 'amber'}
+          />{' '}
+          {scenario.banner}
+          {apiReplayResult ? (
+            <div className="small muted" style={{ marginTop: '4px' }}>
+              Live Backend Cutoff: <b>{apiReplayResult.cutoff_time_utc}</b> · Context:{' '}
+              <b>{apiReplayResult.operating_context || 'UNKNOWN'}</b>
+              {apiReplayResult.expires_at ? ` · TTL Expires: ${apiReplayResult.expires_at}` : ''}
+            </div>
+          ) : null}
+        </Callout>
+
+        <div className="row">
+          <div>
+            <b>Question under review</b>
+            <span className="small muted">
+              Did the evidence available at this cut-off justify the operational action? Lotew
+              does not decide claims.
+            </span>
+          </div>
+        </div>
+
+        <div className="transport">
+          <div className="transport-controls">
+            <button type="button" className="btn primary" onClick={handleTogglePlay}>
+              {isPlaying ? 'Ⅱ Pause' : '▶ Play'}
+            </button>
+            <button type="button" className="btn" onClick={() => seekDelta(-1)}>
+              ⏮ Previous
+            </button>
+            <button type="button" className="btn" onClick={() => seekDelta(1)}>
+              ⏭ Next
+            </button>
+            {REPLAY_SPEEDS.map((spd) => (
+              <button
+                key={spd}
+                type="button"
+                className={`btn speed ${replaySpeed === spd ? 'active' : ''}`}
+                onClick={() => setReplaySpeed(spd)}
+              >
+                {spd}×
+              </button>
+            ))}
+            <span className="playstate">
+              {isPlaying ? `Playing · ${replaySpeed}×` : 'Paused'}
+            </span>
+          </div>
+
+          <div className="seekline">
+            <label htmlFor="replayTimelineSlider">Cy. {steps[0].cycle}</label>
+            <input
+              id="replayTimelineSlider"
+              type="range"
+              aria-label="Replay cycle cut-off slider"
+              min={0}
+              max={maxIdx}
+              step={1}
+              value={clampedIdx}
+              onChange={(e) => setMilestoneIndex(Number(e.target.value))}
+            />
+            <span>Cy. {steps[maxIdx].cycle}</span>
+          </div>
+
+          <div
+            style={{
+              marginTop: '6px',
+              fontSize: '10px',
+              fontFamily: 'ui-monospace, monospace',
+              textAlign: 'center',
+            }}
+          >
+            <span style={{ color: 'var(--blue)', fontWeight: 800 }}>
+              CUT-OFF: CYCLE {currentStep.cycle} ({clampedIdx + 1}/{steps.length})
+            </span>
+          </div>
+        </div>
+      </SectionCard>
+
+      <SectionCard
+        title={
+          currentStep.evals
+            ? `Lotew evaluation at cut-off · Cycle ${currentStep.cycle}`
+            : `Last issued evaluation · Cycle ${evalStep.cycle}`
+        }
+        extra={
+          !currentStep.evals ? (
+            <StatusTag label="Outcomes never mutate sealed evaluations" tone="amber" />
+          ) : undefined
+        }
+      >
+        {currentStep.evals ? (
+          <ActionEvaluationCard
+            evals={currentStep.evals}
+            apiRecords={liveApiRecords}
+            cycle={currentStep.cycle}
+            idPrefix={`DR-${scenario.id}`}
+            columns={2}
+          />
+        ) : evalStep.evals ? (
+          <ActionEvaluationCard
+            evals={evalStep.evals}
+            apiRecords={liveApiRecords}
+            cycle={evalStep.cycle}
+            idPrefix={`DR-${scenario.id}`}
+            columns={2}
+          />
+        ) : null}
+      </SectionCard>
+
       <div className="split balanced">
         <div>
-          <SectionCard
-            title={`${claimTimeline ? `${claimTimeline.claim.claim_id} · ` : ''}Asset ${claimTimeline?.claim?.asset_id || scenario.asset}`}
-          >
-            {!claimTimeline ? (
-              <div className="field" style={{ margin: '0 0 10px' }}>
-                <label htmlFor="scenarioSelect">EPISODE TIMELINE</label>
-                <select
-                  id="scenarioSelect"
-                  value={scenarioId}
-                  onChange={(e) => setScenarioId(e.target.value as ScenarioId)}
-                  style={{ fontWeight: 700 }}
-                >
-                  {SCENARIO_ORDER.map((id) => (
-                    <option key={id} value={id}>
-                      {REPLAY_SCENARIOS[id].label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ) : null}
-
-            <Callout variant={scenarioId === 'A' ? 'info' : 'warn'}>
-              <StatusTag
-                label={apiReplayResult && !apiReplayResult.is_simulated ? 'AUTHENTIC METROPT-3' : 'HISTORICAL EPISODE'}
-                tone={apiReplayResult && !apiReplayResult.is_simulated ? 'green' : 'amber'}
-              />{' '}
-              {scenario.banner}
-              {apiReplayResult ? (
-                <div className="small muted" style={{ marginTop: '4px' }}>
-                  Live Backend Cutoff: <b>{apiReplayResult.cutoff_time_utc}</b> · Context:{' '}
-                  <b>{apiReplayResult.operating_context || 'UNKNOWN'}</b>
-                  {apiReplayResult.expires_at ? ` · TTL Expires: ${apiReplayResult.expires_at}` : ''}
-                </div>
-              ) : null}
-            </Callout>
-
-            <div className="row">
-              <div>
-                <b>Question under review</b>
-                <span className="small muted">
-                  Did the evidence available at this cut-off justify the operational action? Lotew
-                  does not decide claims.
-                </span>
-              </div>
-            </div>
-
-            <div className="transport">
-              <div className="transport-controls">
-                <button type="button" className="btn primary" onClick={handleTogglePlay}>
-                  {isPlaying ? 'Ⅱ Pause' : '▶ Play'}
-                </button>
-                <button type="button" className="btn" onClick={() => seekDelta(-1)}>
-                  ⏮ Previous
-                </button>
-                <button type="button" className="btn" onClick={() => seekDelta(1)}>
-                  ⏭ Next
-                </button>
-                {REPLAY_SPEEDS.map((spd) => (
-                  <button
-                    key={spd}
-                    type="button"
-                    className={`btn speed ${replaySpeed === spd ? 'active' : ''}`}
-                    onClick={() => setReplaySpeed(spd)}
-                  >
-                    {spd}×
-                  </button>
-                ))}
-                <span className="playstate">
-                  {isPlaying ? `Playing · ${replaySpeed}×` : 'Paused'}
-                </span>
-              </div>
-
-              <div className="seekline">
-                <label htmlFor="replayTimelineSlider">Cy. {steps[0].cycle}</label>
-                <input
-                  id="replayTimelineSlider"
-                  type="range"
-                  aria-label="Replay cycle cut-off slider"
-                  min={0}
-                  max={maxIdx}
-                  step={1}
-                  value={clampedIdx}
-                  onChange={(e) => setMilestoneIndex(Number(e.target.value))}
-                />
-                <span>Cy. {steps[maxIdx].cycle}</span>
-              </div>
-
-              <div
-                style={{
-                  marginTop: '6px',
-                  fontSize: '10px',
-                  fontFamily: 'ui-monospace, monospace',
-                  textAlign: 'center',
-                }}
-              >
-                <span style={{ color: 'var(--blue)', fontWeight: 800 }}>
-                  CUT-OFF: CYCLE {currentStep.cycle} ({clampedIdx + 1}/{steps.length})
-                </span>
-              </div>
-            </div>
-
-            <div style={{ marginTop: '12px' }}>
-              {currentStep.evals ? (
-                <>
-                  <div className="plabel">
-                    LOTEW EVALUATION AT CUT-OFF · CYCLE {currentStep.cycle}
-                  </div>
-                  <ActionEvaluationCard
-                    evals={currentStep.evals}
-                    apiRecords={liveApiRecords}
-                    cycle={currentStep.cycle}
-                    idPrefix={`DR-${scenario.id}`}
-                  />
-                </>
-              ) : (
-                <>
-                  <div className="plabel" style={{ marginTop: '10px' }}>
-                    LAST ISSUED EVALUATION · CYCLE {evalStep.cycle} (outcomes never mutate sealed evaluations)
-                  </div>
-                  {evalStep.evals ? (
-                    <ActionEvaluationCard
-                      evals={evalStep.evals}
-                      apiRecords={liveApiRecords}
-                      cycle={evalStep.cycle}
-                      idPrefix={`DR-${scenario.id}`}
-                    />
-                  ) : null}
-                </>
-              )}
-            </div>
-
-            <h3 style={{ fontSize: '12px', margin: '16px 0 6px' }}>Evidence at this cut-off</h3>
+          <SectionCard title="Evidence at this cut-off">
             <div>
               {steps.map((s, sIdx) =>
                 s.evidence.map((evItem) => {
@@ -482,34 +484,6 @@ export const ClaimReplayPage: React.FC = () => {
                   );
                 })
               )}
-            </div>
-          </SectionCard>
-        </div>
-
-        <div>
-          <SectionCard title="Chronological timeline">
-            <div className="timeline">
-              {steps.map((m, idx) => {
-                const cls =
-                  idx > clampedIdx ? 'future' : idx === clampedIdx ? 'current' : 'past';
-                return (
-                  <div key={m.cycle} className={`event ${cls}`}>
-                    <small>
-                      Cycle {m.cycle} ·{' '}
-                      <span
-                        style={{
-                          color: idx > clampedIdx ? '#bd4b4b' : '#16845b',
-                          fontSize: '9px',
-                        }}
-                      >
-                        {idx > clampedIdx ? '[NOT YET AVAILABLE]' : '[AVAILABLE]'}
-                      </span>
-                    </small>
-                    <b>{m.title}</b>
-                    <p>{m.evidence[0]?.text}</p>
-                  </div>
-                );
-              })}
             </div>
           </SectionCard>
 
@@ -552,6 +526,34 @@ export const ClaimReplayPage: React.FC = () => {
                 </div>
               </>
             )}
+          </SectionCard>
+        </div>
+
+        <div>
+          <SectionCard title="Chronological timeline">
+            <div className="timeline">
+              {steps.map((m, idx) => {
+                const cls =
+                  idx > clampedIdx ? 'future' : idx === clampedIdx ? 'current' : 'past';
+                return (
+                  <div key={m.cycle} className={`event ${cls}`}>
+                    <small>
+                      Cycle {m.cycle} ·{' '}
+                      <span
+                        style={{
+                          color: idx > clampedIdx ? '#bd4b4b' : '#16845b',
+                          fontSize: '9px',
+                        }}
+                      >
+                        {idx > clampedIdx ? '[NOT YET AVAILABLE]' : '[AVAILABLE]'}
+                      </span>
+                    </small>
+                    <b>{m.title}</b>
+                    <p>{m.evidence[0]?.text}</p>
+                  </div>
+                );
+              })}
+            </div>
           </SectionCard>
 
           <SectionCard title="Insurer's own note (separate from Lotew)">
