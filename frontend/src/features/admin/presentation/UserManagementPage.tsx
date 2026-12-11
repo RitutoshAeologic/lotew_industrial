@@ -60,8 +60,8 @@ export const UserManagementPage: React.FC = () => {
 
   // Table filters
   const [filterTenantId, setFilterTenantId] = useState('ALL');
+  const [filterRole, setFilterRole] = useState('ALL');
   const [filterStatus, setFilterStatus] = useState('ALL');
-  // const [filterInsurerOrg, setFilterInsurerOrg] = useState('ALL');
 
   // Edit / Delete modal state
   const [editUser, setEditUser] = useState<UserItem | null>(null);
@@ -101,11 +101,13 @@ export const UserManagementPage: React.FC = () => {
 
   const tenantUsers = manageableUsers.filter((u) => {
     const scope = u.user_scope || (u.role === 'admin' ? 'PLATFORM_INTERNAL' : 'TENANT_SCOPED');
-    if (scope === 'PLATFORM_INTERNAL' || u.role === 'admin' || u.role === 'insurer' || u.role === 'inspector') {
+    if (scope === 'PLATFORM_INTERNAL' || u.role === 'admin' || u.role === 'inspector') {
       return false;
     }
-    // Admin manages Tenant Fleet Managers (yard); Yard manages Control Room Operators (operator)
-    return isPlatformAdmin ? u.role === 'yard' : u.role === 'operator';
+    // Admin manages Tenant Fleet Managers (yard); Yard manages Operators & Assigned Insurers
+    return isPlatformAdmin
+      ? u.role === 'yard'
+      : u.role === 'operator' || u.role === 'insurer';
   });
 
   // Temporarily hidden while Insurer Orgs & Reviewers tab is commented out
@@ -290,6 +292,7 @@ export const UserManagementPage: React.FC = () => {
     ) {
       return false;
     }
+    if (!isPlatformAdmin && filterRole !== 'ALL' && u.role !== filterRole) return false;
     if (filterStatus !== 'ALL' && u.status.toUpperCase() !== filterStatus) return false;
     return true;
   });
@@ -347,7 +350,7 @@ export const UserManagementPage: React.FC = () => {
           className={`tab-btn ${activeTab === 'tenant' ? 'active' : ''}`}
           onClick={() => setActiveTab('tenant')}
         >
-          {isPlatformAdmin ? `Tenant Fleet Managers (${tenantUsers.length})` : `Tenant Operators (${tenantUsers.length})`}
+          {isPlatformAdmin ? `Tenant Fleet Managers (${tenantUsers.length})` : `Operators & Insurers (${tenantUsers.length})`}
         </button>
         {/* Commented out Insurer Orgs & Reviewers tab per requirements
         {isPlatformAdmin ? (
@@ -407,7 +410,7 @@ export const UserManagementPage: React.FC = () => {
           activeTab === 'tenant'
             ? isPlatformAdmin
               ? `Tenant Fleet Managers (${displayedUsers.length})`
-              : `Control Room Operators (${displayedUsers.length})`
+              : `Operators & Assigned Insurers (${displayedUsers.length})`
             : activeTab === 'insurer'
               ? `Assigned Insurer Reviewer Accounts (${displayedUsers.length})`
               : 'Lotew Internal Platform Staff (Hidden from Customer Tenants)'
@@ -430,7 +433,19 @@ export const UserManagementPage: React.FC = () => {
                     </option>
                   ))}
                 </select>
-              ) : null}
+              ) : (
+                <select
+                  aria-label="Filter by role"
+                  className="modal-select"
+                  style={{ width: 'auto', minWidth: '120px', padding: '5px 10px', fontSize: '12px' }}
+                  value={filterRole}
+                  onChange={(e) => setFilterRole(e.target.value)}
+                >
+                  <option value="ALL">All roles</option>
+                  <option value="operator">operator</option>
+                  <option value="insurer">insurer</option>
+                </select>
+              )}
               <select
                 aria-label="Filter by user status"
                 className="modal-select"
@@ -768,11 +783,13 @@ export const UserManagementPage: React.FC = () => {
                 value={
                   editRole === 'admin'
                     ? 'All Tenants (lotew_platform)'
-                    : (() => {
-                        const tid = currentUser?.tenant_id || editScope;
-                        const matched = tenants.find((t) => t.id === tid);
-                        return matched ? `${matched.name} (${matched.id})` : tid;
-                      })()
+                    : editRole === 'insurer'
+                      ? editUser?.insurer_org_id || editScope
+                      : (() => {
+                          const tid = currentUser?.tenant_id || editScope;
+                          const matched = tenants.find((t) => t.id === tid);
+                          return matched ? `${matched.name} (${matched.id})` : tid;
+                        })()
                 }
               />
             ) : (

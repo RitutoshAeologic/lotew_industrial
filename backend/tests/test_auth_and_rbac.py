@@ -237,12 +237,26 @@ def test_tenant_users_hide_platform_admins_and_insurers_isolated(unauth_client, 
         insurer_org_id="INS-IBERIA-02",
     )
 
-    # Yard user table NEVER contains Lotew Platform Admins or Insurer reviewers
+    # Yard user table NEVER contains Lotew Platform Admins or peer Fleet Managers,
+    # and includes tenant operators + assigned insurers scoped to this tenant
     yard_users = unauth_client.get("/api/v1/industrial/users", headers=yard_headers)
     assert yard_users.status_code == 200
     emails = [u["email"] for u in yard_users.json()]
+    roles = {u["role"] for u in yard_users.json()}
     assert "admin@lotew.io" not in emails
-    assert "claims@metro-insurer.example.test" not in emails
+    assert "yard" not in roles
+    assert "inspector" not in roles
+    assert "operator@metro-ops.example.test" in emails
+    assert "claims@metro-insurer.example.test" in emails
+
+    # Cross-tenant Yard sees no Metro Porto operators or insurers
+    other_yard = auth_headers_for(
+        role="yard",
+        email="yard@other-tenant.example.test",
+        tenant_id="other_customer_tenant",
+        user_scope="TENANT_SCOPED",
+    )
+    assert unauth_client.get("/api/v1/industrial/users", headers=other_yard).json() == []
 
     # Platform admin sees only Tenant Fleet Managers (yard) under scope=tenant (no operators/inspectors)
     admin_tenant_users = unauth_client.get("/api/v1/industrial/users?scope=tenant", headers=admin_headers)
@@ -713,9 +727,9 @@ def test_update_user_role_and_scope_guardrails(unauth_client, auth_headers_for):
     )
     assert r_suspend.status_code == 400
 
-    # Yard user sees operators (not self or other yard/admin/insurer) and cannot delete own active account
+    # Yard user sees operators and assigned insurers (not self or admin/yard/inspector) and cannot delete own active account
     yard_users = unauth_client.get("/api/v1/industrial/users", headers=yard_hdrs).json()
-    assert all(u["role"] == "operator" for u in yard_users)
+    assert all(u["role"] in {"operator", "insurer"} for u in yard_users)
     r_self_del = unauth_client.delete(
         "/api/v1/industrial/users/2",
         headers=yard_hdrs,

@@ -1111,6 +1111,29 @@ async def create_insurer(
     return row
 
 
+def _allowed_insurer_orgs_for_tenant(tenant_id: str, store: WorkspaceStore) -> set:
+    claims = _list_claims_raw(store)
+    return {
+        str(c.get("assigned_insurer_id"))
+        for c in claims
+        if c.get("tenant_id") == tenant_id and c.get("assigned_insurer_id")
+    }
+
+
+def _is_yard_visible_user(u: Dict[str, Any], yard_tenant_id: str, allowed_insurer_orgs: set) -> bool:
+    u_scope = str(u.get("user_scope") or ("PLATFORM_INTERNAL" if str(u.get("role")).lower() == "admin" else "TENANT_SCOPED"))
+    u_role = str(u.get("role") or "").lower()
+    if u_scope == "PLATFORM_INTERNAL" or u_role in {"admin", "yard", "inspector"}:
+        return False
+    u_tenant = str(u.get("tenant_id") or "")
+    if u_role == "operator":
+        return not u_tenant or u_tenant == yard_tenant_id
+    if u_role == "insurer":
+        u_ins = str(u.get("insurer_org_id") or u.get("tenant_id") or "")
+        return u_tenant == yard_tenant_id or (bool(u_ins) and u_ins in allowed_insurer_orgs)
+    return False
+
+
 @router.get("/users")
 async def list_users(
     scope: Optional[str] = Query(None, description="Optional filter: tenant | insurer | platform"),
@@ -1118,6 +1141,11 @@ async def list_users(
     current_user: AuthUser = Depends(require_roles("admin", "yard")),
 ) -> List[Dict[str, Any]]:
     all_users = _list_users_raw(store)
+    allowed_insurer_orgs = (
+        _allowed_insurer_orgs_for_tenant(current_user.tenant_id, store)
+        if current_user.role != "admin"
+        else set()
+    )
     out: List[Dict[str, Any]] = []
     for u in all_users:
         u_scope = str(u.get("user_scope") or ("PLATFORM_INTERNAL" if str(u.get("role")).lower() == "admin" else "TENANT_SCOPED"))
@@ -1130,13 +1158,7 @@ async def list_users(
             if u_role == "operator" and scope != "platform":
                 continue
         else:
-            if u_scope == "PLATFORM_INTERNAL" or u_role == "admin":
-                continue
-            if u_role == "insurer":
-                continue
-            if u_role != "operator":
-                continue
-            if u.get("tenant_id") and u.get("tenant_id") != current_user.tenant_id:
+            if not _is_yard_visible_user(u, current_user.tenant_id, allowed_insurer_orgs):
                 continue
         if scope == "platform":
             if current_user.role != "admin" or u_scope != "PLATFORM_INTERNAL":
@@ -1195,6 +1217,11 @@ async def update_user(
 ) -> Dict[str, Any]:
     users = _list_users_raw(store)
     all_tenants = _list_tenants_raw(store)
+    allowed_insurer_orgs = (
+        _allowed_insurer_orgs_for_tenant(current_user.tenant_id, store)
+        if current_user.role != "admin"
+        else set()
+    )
     for u in users:
         if u["id"] == user_id:
             existing_role = str(u.get("role", "")).lower()
@@ -1205,12 +1232,8 @@ async def update_user(
                     status_code=403,
                     detail="Platform Admins cannot modify Operator accounts; Operators are managed by their Tenant Fleet Manager.",
                 )
-            if current_user.role != "admin" and (
-                u.get("user_scope") == "PLATFORM_INTERNAL"
-                or existing_role in {"admin", "insurer", "yard"}
-                or (u.get("tenant_id") and u.get("tenant_id") != current_user.tenant_id)
-            ):
-                raise HTTPException(status_code=403, detail="Cannot modify platform, manager, insurer, or cross-tenant accounts.")
+            if current_user.role != "admin" and not _is_yard_visible_user(u, current_user.tenant_id, allowed_insurer_orgs):
+                raise HTTPException(status_code=403, detail="Cannot modify platform, manager, or cross-tenant accounts.")
             if str(u.get("email", "")).lower() == current_user.email.lower():
                 if req.role is not None and req.role.strip().lower() != existing_role:
                     raise HTTPException(status_code=400, detail="Cannot change your own active administrator role.")
@@ -1225,12 +1248,21 @@ async def update_user(
                         status_code=403,
                         detail="Platform Admins cannot assign Operator role; Operators are managed by their Tenant Fleet Manager.",
                     )
-                if current_user.role != "admin" and req_role != "operator":
-                    raise HTTPException(status_code=403, detail="Fleet Managers cannot promote users beyond Operator.")
+                if current_user.role != "admin" and req_role != existing_role:
+                    raise HTTPException(status_code=403, detail="Fleet Managers cannot promote or change user roles.")
                 u["role"] = req_role
             if req.scope is not None:
                 req_scope = req.scope.strip()
-                if current_user.role != "admin" and req_scope != current_user.tenant_id:
+                allowed_scopes = {current_user.tenant_id}
+                if existing_role == "insurer":
+                    allowed_scopes.update(
+                        {
+                            str(u.get("insurer_org_id") or ""),
+                            str(u.get("tenant_id") or ""),
+                            str(u.get("scope") or ""),
+                        }
+                    )
+                if current_user.role != "admin" and req_scope not in allowed_scopes:
                     raise HTTPException(status_code=403, detail="Fleet Managers cannot reassign users across tenants.")
                 u["scope"] = req_scope
             if req.status is not None:
@@ -1247,7 +1279,8 @@ async def update_user(
                 user_scope = "TENANT_SCOPED"
                 insurer_org_id = scope_clean if scope_clean.upper().startswith("INS-") else (u.get("insurer_org_id") or "INS-METRO-01")
                 u["scope"] = insurer_org_id
-                u["tenant_id"] = insurer_org_id
+                cur_tid = str(u.get("tenant_id") or "")
+                u["tenant_id"] = cur_tid if cur_tid and not cur_tid.upper().startswith("INS-") else insurer_org_id
             else:
                 user_scope = "TENANT_SCOPED"
                 matched_tenant = next(
@@ -1301,6 +1334,11 @@ async def delete_user(
     current_user: AuthUser = Depends(require_roles("admin", "yard")),
 ) -> Dict[str, str]:
     users = _list_users_raw(store)
+    allowed_insurer_orgs = (
+        _allowed_insurer_orgs_for_tenant(current_user.tenant_id, store)
+        if current_user.role != "admin"
+        else set()
+    )
     for u in users:
         if u["id"] == user_id:
             existing_role = str(u.get("role", "")).lower()
@@ -1313,12 +1351,8 @@ async def delete_user(
                     status_code=403,
                     detail="Platform Admins cannot delete Operator accounts; Operators are managed by their Tenant Fleet Manager.",
                 )
-            if current_user.role != "admin" and (
-                u.get("user_scope") == "PLATFORM_INTERNAL"
-                or existing_role in {"admin", "insurer", "yard"}
-                or (u.get("tenant_id") and u.get("tenant_id") != current_user.tenant_id)
-            ):
-                raise HTTPException(status_code=403, detail="Cannot delete platform, manager, insurer, or cross-tenant accounts.")
+            if current_user.role != "admin" and not _is_yard_visible_user(u, current_user.tenant_id, allowed_insurer_orgs):
+                raise HTTPException(status_code=403, detail="Cannot delete platform, manager, or cross-tenant accounts.")
             if u["email"] == "admin@lotew.io":
                 raise HTTPException(status_code=400, detail="Cannot delete primary Platform Administrator")
             store.sb.delete_user_by_email(u["email"])
