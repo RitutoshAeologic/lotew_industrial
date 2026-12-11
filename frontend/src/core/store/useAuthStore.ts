@@ -47,8 +47,9 @@ export function roleDefaultPath(role: RoleId): string {
       return '/yard/fleet';
     case 'operator':
       return '/operator/live';
-    case 'inspector':
-      return '/inspector/inspections';
+    // Inspector role commented out until client requests it
+    // case 'inspector':
+    //   return '/inspector/inspections';
     case 'insurer':
       return '/insurer/claims';
     default:

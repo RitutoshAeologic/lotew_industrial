@@ -30,7 +30,7 @@ ROLE_EMAIL_PROFILES: Dict[str, Dict[str, str]] = {
         "accent": "#0f766e",
         "capabilities": (
             "Onboard tenant machines & components, publish handover reference baselines, "
-            "invite operators and fleet inspectors, and open scoped incident claims."
+            "invite operators, and open scoped incident claims."
         ),
     },
     "operator": {
@@ -42,15 +42,16 @@ ROLE_EMAIL_PROFILES: Dict[str, Dict[str, str]] = {
             "GET MORE EVIDENCE), inspect TTL timers, and record executed maintenance outcomes."
         ),
     },
-    "inspector": {
-        "title": "Fleet Inspector (Independent QA Verifier)",
-        "scope_label": "Independent Physical Corroboration & Sign-Off",
-        "accent": "#7c3aed",
-        "capabilities": (
-            "Submit independent physical inspection findings with distinct provenance and issue "
-            "authorized Stage-2 post-repair baseline sign-offs (BL-v2 verification)."
-        ),
-    },
+    # Inspector role commented out until client requests it
+    # "inspector": {
+    #     "title": "Fleet Inspector (Independent QA Verifier)",
+    #     "scope_label": "Independent Physical Corroboration & Sign-Off",
+    #     "accent": "#7c3aed",
+    #     "capabilities": (
+    #         "Submit independent physical inspection findings with distinct provenance and issue "
+    #         "authorized Stage-2 post-repair baseline sign-offs (BL-v2 verification)."
+    #     ),
+    # },
     "insurer": {
         "title": "Assigned Insurer Reviewer",
         "scope_label": "Read-Only Claim-Scoped Replay & Cryptographic Audit",

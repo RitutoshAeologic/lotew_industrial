@@ -28,12 +28,13 @@ def test_health_and_no_public_signup(unauth_client):
     assert signup_resp.status_code in (404, 405)
 
 
-def test_login_all_five_roles_and_bad_password(unauth_client):
+def test_login_all_active_roles_and_bad_password(unauth_client):
     creds = [
         ("admin@lotew.io", "LotewAdmin!2026", "admin", "PLATFORM_INTERNAL"),
         ("yard@metro-porto.example.test", "LotewYard!2026", "yard", "TENANT_SCOPED"),
         ("operator@metro-ops.example.test", "LotewOper!2026", "operator", "TENANT_SCOPED"),
-        ("inspector@metro-porto.example.test", "LotewInsp!2026", "inspector", "TENANT_SCOPED"),
+        # Inspector role commented out until client requests it
+        # ("inspector@metro-porto.example.test", "LotewInsp!2026", "inspector", "TENANT_SCOPED"),
         ("claims@metro-insurer.example.test", "LotewIns1!2026", "insurer", "TENANT_SCOPED"),
         ("underwriting@iberian-rail.example.test", "LotewIns2!2026", "insurer", "TENANT_SCOPED"),
         ("audit@eurotransit-risk.example.test", "LotewIns3!2026", "insurer", "TENANT_SCOPED"),
@@ -83,7 +84,7 @@ def test_invite_hierarchy_and_accept_invite_flow(unauth_client, auth_headers_for
         == 403
     )
 
-    # Yard cannot invite admin or insurer
+    # Yard cannot invite admin
     assert (
         unauth_client.post(
             "/api/v1/industrial/auth/invites",
@@ -92,44 +93,72 @@ def test_invite_hierarchy_and_accept_invite_flow(unauth_client, auth_headers_for
         ).status_code
         == 403
     )
+
+    # Yard CAN invite an insurer scoped to their tenant workspace
+    yard_ins_res = unauth_client.post(
+        "/api/v1/industrial/auth/invites",
+        headers=yard_headers,
+        json={
+            "email": "tenant.insurer@metro-porto.example.test",
+            "full_name": "Tenant Scoped Insurer",
+            "role": "insurer",
+            "insurer_org_id": "INS-METRO-01",
+            "insurer_org_name": "Transit Equipment Insurer",
+        },
+    )
+    assert yard_ins_res.status_code == 200, yard_ins_res.text
+    assert yard_ins_res.json()["tenant_id"] == "metro_porto"
+    assert yard_ins_res.json()["role"] == "insurer"
+
+    admin_headers = auth_headers_for()
+
+    # Admin cannot invite operator or disabled inspector
     assert (
         unauth_client.post(
             "/api/v1/industrial/auth/invites",
-            headers=yard_headers,
-            json={"email": "ins@example.com", "full_name": "Bad Insurer", "role": "insurer"},
+            headers=admin_headers,
+            json={"email": "direct.op@metro-porto.example.test", "full_name": "Direct Op", "role": "operator", "tenant_id": "metro_porto"},
         ).status_code
         == 403
     )
+    assert (
+        unauth_client.post(
+            "/api/v1/industrial/auth/invites",
+            headers=admin_headers,
+            json={"email": "field.inspector@metro-porto.example.test", "full_name": "Field QA", "role": "inspector", "tenant_id": "metro_porto"},
+        ).status_code
+        == 400
+    )
 
-    # Yard CAN invite an inspector for metro_porto
+    # Yard CAN invite an operator for metro_porto
     inv_res = unauth_client.post(
         "/api/v1/industrial/auth/invites",
         headers=yard_headers,
         json={
-            "email": "field.inspector@metro-porto.example.test",
-            "full_name": "Field QA Inspector",
-            "role": "inspector",
+            "email": "field.operator@metro-porto.example.test",
+            "full_name": "Shift Operator Two",
+            "role": "operator",
         },
     )
     assert inv_res.status_code == 200, inv_res.text
     inv_data = inv_res.json()
     assert inv_data["tenant_id"] == "metro_porto"
     assert inv_data["delivery_status"] == "SENT"
-    assert "Field QA Inspector" in inv_data["email_preview_html"]
+    assert "Shift Operator Two" in inv_data["email_preview_html"]
     token = inv_data["invite_token"]
 
     # Preview invite works without auth
     prev_res = unauth_client.get(f"/api/v1/industrial/auth/invites/{token}")
     assert prev_res.status_code == 200
-    assert prev_res.json()["role"] == "inspector"
+    assert prev_res.json()["role"] == "operator"
 
     # Accept invite sets password & issues valid Bearer token
     acc_res = unauth_client.post(
         "/api/v1/industrial/auth/accept-invite",
-        json={"token": token, "password": "InspectorStrong!99"},
+        json={"token": token, "password": "OperatorStrong!99"},
     )
     assert acc_res.status_code == 200, acc_res.text
-    assert acc_res.json()["user"]["role"] == "inspector"
+    assert acc_res.json()["user"]["role"] == "operator"
 
     # Reusing the same invite token fails
     reuse_res = unauth_client.post(
@@ -214,6 +243,14 @@ def test_tenant_users_hide_platform_admins_and_insurers_isolated(unauth_client, 
     emails = [u["email"] for u in yard_users.json()]
     assert "admin@lotew.io" not in emails
     assert "claims@metro-insurer.example.test" not in emails
+
+    # Platform admin sees only Tenant Fleet Managers (yard) under scope=tenant (no operators/inspectors)
+    admin_tenant_users = unauth_client.get("/api/v1/industrial/users?scope=tenant", headers=admin_headers)
+    assert admin_tenant_users.status_code == 200
+    admin_tenant_roles = {u["role"] for u in admin_tenant_users.json()}
+    assert "operator" not in admin_tenant_roles
+    assert "inspector" not in admin_tenant_roles
+    assert "yard" in admin_tenant_roles
 
     # Platform admin sees PLATFORM_INTERNAL only under scope=platform
     plat_users = unauth_client.get("/api/v1/industrial/users?scope=platform", headers=admin_headers)
@@ -432,11 +469,11 @@ def test_verify_signoff_maker_checker_and_demo_fixtures_gate(unauth_client, auth
         tenant_id="metro_porto",
         user_scope="TENANT_SCOPED",
     )
-    inspector_headers = auth_headers_for(
-        role="inspector",
-        email="inspector@metro-porto.example.test",
-        tenant_id="metro_porto",
-        user_scope="TENANT_SCOPED",
+    admin_headers = auth_headers_for(
+        role="admin",
+        email="admin@lotew.io",
+        tenant_id="lotew_platform",
+        user_scope="PLATFORM_INTERNAL",
     )
 
     # Yard cannot self-sign-off BL-v2 (403 Maker-Checker)
@@ -447,19 +484,19 @@ def test_verify_signoff_maker_checker_and_demo_fixtures_gate(unauth_client, auth
     )
     assert denied_yard.status_code == 403
 
-    # Inspector succeeds and backend stamps current_user.email over body verifier_id
-    ok_inspector = unauth_client.post(
+    # Admin succeeds and backend stamps current_user.email over body verifier_id
+    ok_admin = unauth_client.post(
         "/api/v1/industrial/assets/APU-TRN-01/baseline/verify-signoff",
         json={"asset_id": "APU-TRN-01", "baseline_id": "BL-APU01-v2", "verifier_id": "spoofed@yard.test"},
-        headers=inspector_headers,
+        headers=admin_headers,
     )
-    assert ok_inspector.status_code == 200
-    assert ok_inspector.json()["signoff_actor"] == "inspector@metro-porto.example.test"
+    assert ok_admin.status_code == 200
+    assert ok_admin.json()["signoff_actor"] == "admin@lotew.io"
 
     # Sandbox fixture endpoint returns 404 when ENABLE_SANDBOX_CONTROLS is False
     from app.core.config import Settings
     monkeypatch.setattr("app.api.v1.replay.get_settings", lambda: Settings(ENABLE_SANDBOX_CONTROLS=False))
-    fixtures_res = unauth_client.get("/api/v1/industrial/replay/demo-fixtures", headers=inspector_headers)
+    fixtures_res = unauth_client.get("/api/v1/industrial/replay/demo-fixtures", headers=admin_headers)
     assert fixtures_res.status_code == 404
 
 
@@ -467,11 +504,11 @@ def test_verify_signoff_reject_via_api_and_cross_tenant_guards(unauth_client, au
     import io
     import zipfile
 
-    inspector_headers = auth_headers_for(
-        role="inspector",
-        email="inspector@metro-porto.example.test",
-        tenant_id="metro_porto",
-        user_scope="TENANT_SCOPED",
+    admin_headers = auth_headers_for(
+        role="admin",
+        email="admin@lotew.io",
+        tenant_id="lotew_platform",
+        user_scope="PLATFORM_INTERNAL",
     )
     other_yard = auth_headers_for(
         role="yard",
@@ -494,11 +531,11 @@ def test_verify_signoff_reject_via_api_and_cross_tenant_guards(unauth_client, au
         insurer_org_id="INS-IBERIA-02",
     )
 
-    # 1. Inspector can mark BL-v2 REVIEW_REQUIRED with approve=False, then approve=True
+    # 1. Admin can mark BL-v2 REVIEW_REQUIRED with approve=False, then approve=True
     rej = unauth_client.post(
         "/api/v1/industrial/assets/APU-TRN-01/baseline/verify-signoff",
         json={"asset_id": "APU-TRN-01", "baseline_id": "BL-APU01-v2", "approve": False, "notes": "Seal check needed"},
-        headers=inspector_headers,
+        headers=admin_headers,
     )
     assert rej.status_code == 200
     assert rej.json()["validity_status"] == "REVIEW_REQUIRED"
@@ -507,7 +544,7 @@ def test_verify_signoff_reject_via_api_and_cross_tenant_guards(unauth_client, au
     unauth_client.post(
         "/api/v1/industrial/assets/APU-TRN-01/baseline/verify-signoff",
         json={"asset_id": "APU-TRN-01", "baseline_id": "BL-APU01-v2", "approve": True, "notes": "Restored"},
-        headers=inspector_headers,
+        headers=admin_headers,
     )
 
     # 2. Cross-tenant yard isolation on users, claims, expiry, alert-action, dossier
@@ -676,11 +713,11 @@ def test_update_user_role_and_scope_guardrails(unauth_client, auth_headers_for):
     )
     assert r_suspend.status_code == 400
 
-    # Yard user cannot delete their own active account
+    # Yard user sees operators (not self or other yard/admin/insurer) and cannot delete own active account
     yard_users = unauth_client.get("/api/v1/industrial/users", headers=yard_hdrs).json()
-    self_row = next(u for u in yard_users if u["email"].lower() == "yard@metro-porto.example.test")
+    assert all(u["role"] == "operator" for u in yard_users)
     r_self_del = unauth_client.delete(
-        f"/api/v1/industrial/users/{self_row['id']}",
+        "/api/v1/industrial/users/2",
         headers=yard_hdrs,
     )
     assert r_self_del.status_code == 400
@@ -758,3 +795,72 @@ def test_linked_outcome_persists_to_canonical_outcomes_without_mutating_digest(
     assert canonical_calls[1]["is_failure"] is True
     assert canonical_calls[1]["ground_truth_score"] == 1.0
     assert canonical_calls[1]["tenant_id"] == target["tenant_id"]
+
+
+def test_create_tenant_with_yard_manager_invite(unauth_client, auth_headers_for, monkeypatch):
+    monkeypatch.setattr(
+        "app.services.auth_service.send_smtp_email",
+        lambda **kwargs: {"delivery_status": "SENT", "delivery_error": None},
+    )
+    admin_hdrs = auth_headers_for(role="admin", email="admin@lotew.io")
+    res = unauth_client.post(
+        "/api/v1/industrial/tenants",
+        headers=admin_hdrs,
+        json={
+            "name": "Nordic Rail Fleet",
+            "industry": "Rail Pneumatic Fleet",
+            "access": "Active",
+            "manager_name": "Soren Lindqvist",
+            "manager_email": "soren@nordic-rail.example.test",
+        },
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["name"] == "Nordic Rail Fleet"
+    assert body["industry"] == "Rail Pneumatic Fleet"
+    assert "manager_invite" in body
+    assert body["manager_invite"]["role"] == "yard"
+    assert body["manager_invite"]["tenant_id"] == body["id"]
+    assert body["manager_invite"]["email"] == "soren@nordic-rail.example.test"
+
+
+def test_admin_crud_restricted_from_operators_and_disabled_inspector(unauth_client, auth_headers_for):
+    admin_hdrs = auth_headers_for(role="admin", email="admin@lotew.io")
+
+    # Admin cannot create operator or disabled inspector directly
+    assert (
+        unauth_client.post(
+            "/api/v1/industrial/users",
+            headers=admin_hdrs,
+            json={"name": "Bad Op", "email": "badop@metro.test", "role": "operator", "scope": "metro_porto"},
+        ).status_code
+        == 403
+    )
+    assert (
+        unauth_client.post(
+            "/api/v1/industrial/users",
+            headers=admin_hdrs,
+            json={"name": "Disabled Insp", "email": "badinsp@metro.test", "role": "inspector", "scope": "metro_porto"},
+        ).status_code
+        == 403
+    )
+
+    # Admin cannot patch or delete existing operator user (id=3)
+    assert (
+        unauth_client.patch(
+            "/api/v1/industrial/users/3",
+            headers=admin_hdrs,
+            json={"status": "SUSPENDED"},
+        ).status_code
+        == 403
+    )
+    assert unauth_client.delete("/api/v1/industrial/users/3", headers=admin_hdrs).status_code == 403
+
+    # Admin CAN edit a Tenant Fleet Manager (yard, id=2)
+    yard_patch = unauth_client.patch(
+        "/api/v1/industrial/users/2",
+        headers=admin_hdrs,
+        json={"status": "ACTIVE"},
+    )
+    assert yard_patch.status_code == 200
+    assert yard_patch.json()["role"] == "yard"

@@ -82,7 +82,7 @@ async def upload_pdf(
     proposed_action: Optional[str] = Form(None, description="Technician proposed maintenance action"),
     notes: Optional[str] = Form(None, description="Engineering commentary"),
     evidence_service: EvidenceService = Depends(get_evidence_service),
-    current_user: AuthUser = Depends(require_roles("admin", "yard", "operator", "inspector")),
+    current_user: AuthUser = Depends(require_roles("admin", "yard", "operator")),  # "inspector" commented out until client requests it
 ):
     """
     Ingests PDF documentary evidence:
@@ -129,7 +129,7 @@ async def upload_csv(
     asset_id: str = Form(..., description="Asset identifier"),
     component_id: Optional[str] = Form(None, description="Optional target component"),
     evidence_service: EvidenceService = Depends(get_evidence_service),
-    current_user: AuthUser = Depends(require_roles("admin", "yard", "operator", "inspector")),
+    current_user: AuthUser = Depends(require_roles("admin", "yard", "operator")),  # "inspector" commented out until client requests it
 ):
     """
     Ingests continuous multi-sensor CSV telemetry:
@@ -162,7 +162,7 @@ async def upload_csv(
 async def ingest_cycle(
     request: IngestCycleRequest,
     evidence_service: EvidenceService = Depends(get_evidence_service),
-    current_user: AuthUser = Depends(require_roles("admin", "yard", "operator", "inspector")),
+    current_user: AuthUser = Depends(require_roles("admin", "yard", "operator")),  # "inspector" commented out until client requests it
 ):
     """
     Processes a single MetroPT-3 5-minute compressor window or Hydraulic 60s cycle.
@@ -193,7 +193,7 @@ async def ingest_cycle(
 async def ingest_range(
     request: IngestRangeRequest,
     evidence_service: EvidenceService = Depends(get_evidence_service),
-    current_user: AuthUser = Depends(require_roles("admin", "yard", "operator", "inspector")),
+    current_user: AuthUser = Depends(require_roles("admin", "yard", "operator")),  # "inspector" commented out until client requests it
 ):
     """
     High-throughput progressive ingestion for a sequence of windows/cycles.
@@ -222,7 +222,7 @@ async def upload_rig_zip(
     tenant_id: str = Form(..., description="Multi-tenant identifier"),
     asset_id: str = Form(..., description="Asset identifier"),
     evidence_service: EvidenceService = Depends(get_evidence_service),
-    current_user: AuthUser = Depends(require_roles("admin", "yard", "operator", "inspector")),
+    current_user: AuthUser = Depends(require_roles("admin", "yard", "operator")),  # "inspector" commented out until client requests it
 ):
     """
     Receives and mounts raw 17-sensor TXT files from a ZIP archive:

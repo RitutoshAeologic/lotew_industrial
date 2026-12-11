@@ -1,6 +1,6 @@
 import React from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ROLE_CONFIG } from '../../core/constants/appConstants';
+import { getRoleMeta } from '../../core/constants/appConstants';
 import { useAuthStore } from '../../core/store/useAuthStore';
 import { usePersonaStore } from '../../core/store/usePersonaStore';
 import { useReplayStore } from '../../core/store/useReplayStore';
@@ -12,7 +12,7 @@ export const SidebarNav: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
 
-  const meta = ROLE_CONFIG[user?.role ?? role] ?? ROLE_CONFIG.operator;
+  const meta = getRoleMeta(user?.role ?? role);
 
   const handleNavigate = (path: string) => {
     if (location.pathname.includes('/replay') && !path.includes('/replay')) {

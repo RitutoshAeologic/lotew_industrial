@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ROLE_CONFIG } from '../../core/constants/appConstants';
+import { getRoleMeta } from '../../core/constants/appConstants';
 import { useAuthStore } from '../../core/store/useAuthStore';
 import { usePersonaStore } from '../../core/store/usePersonaStore';
 import { useReplayStore } from '../../core/store/useReplayStore';
@@ -19,7 +19,7 @@ export const TopBar: React.FC = () => {
   const [confirmSignOutOpen, setConfirmSignOutOpen] = useState(false);
 
   const effectiveRole = user?.role ?? role;
-  const meta = ROLE_CONFIG[effectiveRole] ?? ROLE_CONFIG.operator;
+  const meta = getRoleMeta(effectiveRole);
   const currentNav = meta.nav.find((n) => n.path === location.pathname);
   const crumbTitle = currentNav ? currentNav.label : meta.nav[0].label;
 

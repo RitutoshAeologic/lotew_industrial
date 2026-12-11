@@ -91,7 +91,22 @@ export const ACTION_META: Record<
 export const ACTION_EVAL_ORDER: ActionKey[] = ['continue', 'inspect', 'restart', 'isolate'];
 export const ACTION_ISSUE_ORDER: ActionKey[] = ['inspect', 'continue', 'restart', 'isolate'];
 
-export const ROLE_CONFIG: Record<RoleId, RoleMeta> = {
+const OPERATOR_META: RoleMeta = {
+  id: 'operator',
+  label: 'Control Room Operator · operator@metro-ops.example.test',
+  tenant: 'Metro Operations Control',
+  desc: 'Live rail APU operations',
+  basePath: '/operator',
+  nav: [
+    { key: 'live', path: '/operator/live', icon: '▦', label: 'Live fleet' },
+    { key: 'alarms', path: '/operator/alarms', icon: '⚠', label: 'Active alarms' },
+    { key: 'assets', path: '/operator/assets', icon: '⚙', label: 'Assets & components' },
+    { key: 'decisions', path: '/operator/decisions', icon: '☷', label: 'Operational decisions' },
+    { key: 'history', path: '/operator/history', icon: '◷', label: 'Activity history' },
+  ],
+};
+
+export const ROLE_CONFIG: Partial<Record<RoleId, RoleMeta>> = {
   admin: {
     id: 'admin',
     label: 'Lotew Super Admin · admin@lotew.io',
@@ -122,31 +137,19 @@ export const ROLE_CONFIG: Record<RoleId, RoleMeta> = {
       { key: 'team', path: '/yard/team', icon: '♙', label: 'Team & invites' },
     ],
   },
-  operator: {
-    id: 'operator',
-    label: 'Control Room Operator · operator@metro-ops.example.test',
-    tenant: 'Metro Operations Control',
-    desc: 'Live rail APU operations',
-    basePath: '/operator',
-    nav: [
-      { key: 'live', path: '/operator/live', icon: '▦', label: 'Live fleet' },
-      { key: 'alarms', path: '/operator/alarms', icon: '⚠', label: 'Active alarms' },
-      { key: 'assets', path: '/operator/assets', icon: '⚙', label: 'Assets & components' },
-      { key: 'decisions', path: '/operator/decisions', icon: '☷', label: 'Operational decisions' },
-      { key: 'history', path: '/operator/history', icon: '◷', label: 'Activity history' },
-    ],
-  },
-  inspector: {
-    id: 'inspector',
-    label: 'Fleet Inspector (Independent QA) · inspector@metro-porto.example.test',
-    tenant: 'Metro do Porto — Independent QA',
-    desc: 'Physical inspection & BL-v2 sign-off',
-    basePath: '/inspector',
-    nav: [
-      { key: 'inspections', path: '/inspector/inspections', icon: '✓', label: 'QA Verification & Sign-Off' },
-      { key: 'records', path: '/inspector/records', icon: '◷', label: 'Decision records' },
-    ],
-  },
+  operator: OPERATOR_META,
+  // Inspector role commented out until client requests it
+  // inspector: {
+  //   id: 'inspector',
+  //   label: 'Fleet Inspector (Independent QA) · inspector@metro-porto.example.test',
+  //   tenant: 'Metro do Porto — Independent QA',
+  //   desc: 'Physical inspection & BL-v2 sign-off',
+  //   basePath: '/inspector',
+  //   nav: [
+  //     { key: 'inspections', path: '/inspector/inspections', icon: '✓', label: 'QA Verification & Sign-Off' },
+  //     { key: 'records', path: '/inspector/records', icon: '◷', label: 'Decision records' },
+  //   ],
+  // },
   insurer: {
     id: 'insurer',
     label: 'Equipment Underwriter · claims@metro-insurer.example.test',
@@ -161,6 +164,10 @@ export const ROLE_CONFIG: Record<RoleId, RoleMeta> = {
     ],
   },
 };
+
+export function getRoleMeta(roleId: RoleId): RoleMeta {
+  return ROLE_CONFIG[roleId] ?? OPERATOR_META;
+}
 
 export const SCENARIO_ORDER: ScenarioId[] = ['A', 'A2', 'B', 'C'];
 

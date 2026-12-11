@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import type { TenantItem } from '../../../core/models/workspace';
 import { apiClient } from '../../../core/network/apiClient';
 import { API_ENDPOINTS } from '../../../core/network/apiEndpoints';
 import { getErrorMessage } from '../../../core/network/networkException';
 import { useUiStore } from '../../../core/store/useUiStore';
+import { adminRepository } from '../data/adminRepository';
 
 interface CsvPreviewResult {
   filename: string;
@@ -44,12 +46,33 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
   const [timestampCol, setTimestampCol] = useState('');
   const [windowSeconds, setWindowSeconds] = useState(300);
   const [channelMaps, setChannelMaps] = useState<ChannelMapDraft[]>([]);
+  const [tenants, setTenants] = useState<TenantItem[]>([]);
   const [tenantId, setTenantId] = useState('metro_porto');
   const [assetId, setAssetId] = useState('CUSTOM-ASSET-01');
   const [activateProfile, setActivateProfile] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedProfileId, setSavedProfileId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void adminRepository
+      .getTenants({ customerOnly: true })
+      .then((list) => {
+        if (!active) return;
+        setTenants(list);
+        if (list.length > 0 && !list.some((t) => t.id === tenantId)) {
+          setTenantId(list[0].id);
+        }
+      })
+      .catch(() => {
+        // Keep default fallback tenantId cleanly
+      });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handlePreview = async () => {
     if (!file) {
@@ -184,6 +207,24 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
         {step === 1 ? (
           <div style={{ display: 'grid', gap: 12 }}>
             <div className="field">
+              <label htmlFor="csvTenantStep1Select">Target tenant workspace *</label>
+              <select
+                id="csvTenantStep1Select"
+                value={tenantId}
+                onChange={(e) => setTenantId(e.target.value)}
+              >
+                {tenants.length > 0 ? (
+                  tenants.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name} ({t.id})
+                    </option>
+                  ))
+                ) : (
+                  <option value={tenantId}>{tenantId}</option>
+                )}
+              </select>
+            </div>
+            <div className="field">
               <label htmlFor="csvFileInput">Industrial telemetry CSV file</label>
               <input
                 id="csvFileInput"
@@ -256,11 +297,21 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
               </div>
               <div className="field">
                 <label htmlFor="csvTenantId">Target tenant ID</label>
-                <input
+                <select
                   id="csvTenantId"
                   value={tenantId}
                   onChange={(e) => setTenantId(e.target.value)}
-                />
+                >
+                  {tenants.length > 0 ? (
+                    tenants.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name} ({t.id})
+                      </option>
+                    ))
+                  ) : (
+                    <option value={tenantId}>{tenantId}</option>
+                  )}
+                </select>
               </div>
               <div className="field">
                 <label htmlFor="csvAssetId">Target asset ID (registered automatically)</label>

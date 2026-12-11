@@ -80,7 +80,7 @@ export const LiveEvaluationPanel: React.FC<LiveEvaluationPanelProps> = ({ showHi
   const currentFeed = telemetryByAsset[liveSelectedAsset] || DEMO_TELEMETRY_BY_ASSET[liveSelectedAsset];
 
   const activeTenantId = authUser?.tenant_id || DEMO_IDENTITIES.DEFAULT_TENANT_ID;
-  const canSubmitIndependentQa = authUser?.role === 'inspector' || authUser?.role === 'admin';
+  const canSubmitIndependentQa = authUser?.role === 'admin'; // || authUser?.role === 'inspector' (commented out until client requests it)
 
   React.useEffect(() => {
     if (!currentFeed || !currentFeed.channels?.length) return;

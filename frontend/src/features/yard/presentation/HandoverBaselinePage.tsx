@@ -202,8 +202,8 @@ export const HandoverBaselinePage: React.FC = () => {
           <span>Stage 2 · Independent Sign-Off</span>
           <span>
             {v2Verified
-              ? `Verified by ${baselineV2?.signoff_actor || 'assigned fleet inspector'}`
-              : 'Stage 2 independent verification is completed by an assigned Fleet Inspector.'}
+              ? `Verified by ${baselineV2?.signoff_actor || 'authorized administrator'}`
+              : 'Stage 2 independent verification is completed by an authorized administrator.'}
           </span>
         </div>
         <div style={{ marginTop: '10px' }}>

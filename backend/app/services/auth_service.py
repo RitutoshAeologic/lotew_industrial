@@ -23,8 +23,8 @@ from .supabase_store import get_supabase_workspace_client
 
 logger = logging.getLogger("lotew.industrial.auth_service")
 
-VALID_ROLES = ("admin", "yard", "operator", "inspector", "insurer")
-TENANT_INVITABLE_ROLES = ("operator", "inspector")
+VALID_ROLES = ("admin", "yard", "operator", "insurer")  # "inspector" commented out until client requests it
+TENANT_INVITABLE_ROLES = ("operator", "insurer")  # "inspector" commented out until client requests it
 _bearer_scheme = HTTPBearer(auto_error=False)
 
 
@@ -120,16 +120,17 @@ def get_seed_user_rows() -> List[Dict[str, Any]]:
             "status": "ACTIVE",
             "default_password": "LotewOper!2026",
         },
-        {
-            "email": "inspector@metro-porto.example.test",
-            "full_name": "Henrique Silva (Fleet Inspector)",
-            "role": "inspector",
-            "tenant_id": "metro_porto",
-            "user_scope": "TENANT_SCOPED",
-            "insurer_org_id": None,
-            "status": "ACTIVE",
-            "default_password": "LotewInsp!2026",
-        },
+        # Inspector role commented out until client requests it
+        # {
+        #     "email": "inspector@metro-porto.example.test",
+        #     "full_name": "Henrique Silva (Fleet Inspector)",
+        #     "role": "inspector",
+        #     "tenant_id": "metro_porto",
+        #     "user_scope": "TENANT_SCOPED",
+        #     "insurer_org_id": None,
+        #     "status": "ACTIVE",
+        #     "default_password": "LotewInsp!2026",
+        # },
         {
             "email": "claims@metro-insurer.example.test",
             "full_name": "Beatriz Costa (Transit Equipment Insurer)",
@@ -267,6 +268,11 @@ class AuthService:
         if not verify_password(password, record.get("password_hash")):
             self._record_attempt(self._failed_attempts, norm_key)
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
+        if str(record.get("role", "")).lower() not in VALID_ROLES:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This user role is currently disabled.",
+            )
 
         self._failed_attempts.pop(norm_key, None)
 
@@ -338,13 +344,22 @@ class AuthService:
             if norm_role not in TENANT_INVITABLE_ROLES:
                 raise HTTPException(
                     status_code=403,
-                    detail="Fleet Managers may only invite Operators and Fleet Inspectors within their tenant.",
+                    detail="Fleet Managers may only invite Control Room Operators and Assigned Insurers for their tenant.",
                 )
             resolved_tenant_id = actor.tenant_id
             resolved_scope = "TENANT_SCOPED"
-            resolved_insurer_id = None
-            resolved_insurer_name = None
+            if norm_role == "insurer":
+                resolved_insurer_id = (insurer_org_id or "INS-METRO-01").strip()
+                resolved_insurer_name = (insurer_org_name or resolved_insurer_id).strip()
+            else:
+                resolved_insurer_id = None
+                resolved_insurer_name = None
         elif actor.role == "admin":
+            if norm_role == "operator":
+                raise HTTPException(
+                    status_code=403,
+                    detail="Platform Admins only invite Tenant Fleet Managers and Insurers; Operators are invited by their Tenant Fleet Manager.",
+                )
             if norm_role == "admin":
                 resolved_tenant_id = "lotew_platform"
                 resolved_scope = "PLATFORM_INTERNAL"

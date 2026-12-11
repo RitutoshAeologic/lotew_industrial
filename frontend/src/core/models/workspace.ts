@@ -1,3 +1,5 @@
+import type { InviteCreateResponse } from './authority';
+
 export type TagTone = '' | 'green' | 'amber' | 'redtag' | 'blue';
 
 export interface AdminOverviewResponse {
@@ -17,12 +19,15 @@ export interface TenantItem {
   name: string;
   industry: string;
   access: string;
+  manager_invite?: InviteCreateResponse;
 }
 
 export interface TenantCreateRequest {
   name: string;
   industry?: string;
   access?: string;
+  manager_name?: string;
+  manager_email?: string;
 }
 
 export interface ChannelSpec {

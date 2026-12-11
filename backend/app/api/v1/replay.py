@@ -115,7 +115,7 @@ def get_pipeline_service() -> IndustrialPipelineService:
 async def evaluate_action_authority(
     req: ActionEvaluationRequest,
     pipeline: IndustrialPipelineService = Depends(get_pipeline_service),
-    current_user: AuthUser = Depends(require_roles("admin", "yard", "operator", "inspector")),
+    current_user: AuthUser = Depends(require_roles("admin", "yard", "operator")),  # "inspector" commented out until client requests it
 ):
     """
     Evaluates causal observations (available_time <= cutoff_time) for a specific proposed action:
@@ -171,7 +171,7 @@ class PipelineExecuteRequest(ActionEvaluationRequest):
 async def execute_full_pipeline(
     req: PipelineExecuteRequest,
     pipeline: IndustrialPipelineService = Depends(get_pipeline_service),
-    current_user: AuthUser = Depends(require_roles("admin", "yard", "operator", "inspector")),
+    current_user: AuthUser = Depends(require_roles("admin", "yard", "operator")),  # "inspector" commented out until client requests it
 ):
     """
     Runs Quality Gate -> Cleanup Audit -> Backbone/Transition/Baseline -> Industrial SPIN -> AuthorityEngine.
@@ -192,7 +192,7 @@ async def append_record_outcome(
     record_id: str,
     event: LaterOutcomeEvent,
     pipeline: IndustrialPipelineService = Depends(get_pipeline_service),
-    current_user: AuthUser = Depends(require_roles("admin", "yard", "operator", "inspector")),
+    current_user: AuthUser = Depends(require_roles("admin", "yard", "operator")),  # "inspector" commented out until client requests it
 ):
     existing = pipeline.sealed_records.get(record_id)
     if existing is not None:
@@ -287,7 +287,7 @@ async def determine_claim(
 async def record_operator_action(
     req: AlertActionRequest,
     service: ReplayService = Depends(get_replay_service),
-    current_user: AuthUser = Depends(require_roles("admin", "yard", "operator", "inspector")),
+    current_user: AuthUser = Depends(require_roles("admin", "yard", "operator")),  # "inspector" commented out until client requests it
 ):
     """
     Logs operator decision in the live workspace without mutating issued historical replay scenarios.

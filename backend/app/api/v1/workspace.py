@@ -39,6 +39,8 @@ class TenantCreate(BaseModel):
     name: str
     industry: str = "Rail Pneumatic Fleet"
     access: str = "Active"
+    manager_name: Optional[str] = None
+    manager_email: Optional[str] = None
 
 
 class AssetCreate(BaseModel):
@@ -158,7 +160,8 @@ class WorkspaceStore:
             {"id": 1, "name": "Elena Vance (Platform Admin)", "email": "admin@lotew.io", "role": "admin", "tenant_id": "lotew_platform", "scope": "All Tenants", "user_scope": "PLATFORM_INTERNAL", "status": "ACTIVE", "active": "Active session"},
             {"id": 2, "name": "Carlos Mendes (Fleet Manager)", "email": "yard@metro-porto.example.test", "role": "yard", "tenant_id": "metro_porto", "scope": "metro_porto", "user_scope": "TENANT_SCOPED", "status": "ACTIVE", "active": "Active session"},
             {"id": 3, "name": "Sofia Almeida (Control Room Operator)", "email": "operator@metro-ops.example.test", "role": "operator", "tenant_id": "metro_porto", "scope": "metro_porto", "user_scope": "TENANT_SCOPED", "status": "ACTIVE", "active": "Active session"},
-            {"id": 4, "name": "Henrique Silva (Fleet Inspector)", "email": "inspector@metro-porto.example.test", "role": "inspector", "tenant_id": "metro_porto", "scope": "metro_porto", "user_scope": "TENANT_SCOPED", "status": "ACTIVE", "active": "Active session"},
+            # Inspector role commented out until client requests it
+            # {"id": 4, "name": "Henrique Silva (Fleet Inspector)", "email": "inspector@metro-porto.example.test", "role": "inspector", "tenant_id": "metro_porto", "scope": "metro_porto", "user_scope": "TENANT_SCOPED", "status": "ACTIVE", "active": "Active session"},
             {"id": 5, "name": "Beatriz Costa (Transit Equipment Insurer)", "email": "claims@metro-insurer.example.test", "role": "insurer", "tenant_id": "INS-METRO-01", "scope": "INS-METRO-01", "user_scope": "TENANT_SCOPED", "insurer_org_id": "INS-METRO-01", "status": "ACTIVE", "active": "Active session"},
             {"id": 6, "name": "Mateus Ferreira (Iberian Rail Underwriters)", "email": "underwriting@iberian-rail.example.test", "role": "insurer", "tenant_id": "INS-IBERIA-02", "scope": "INS-IBERIA-02", "user_scope": "TENANT_SCOPED", "insurer_org_id": "INS-IBERIA-02", "status": "ACTIVE", "active": "Active session"},
             {"id": 7, "name": "Claire Moreau (EuroTransit Risk Assurance)", "email": "audit@eurotransit-risk.example.test", "role": "insurer", "tenant_id": "INS-EURO-03", "scope": "INS-EURO-03", "user_scope": "TENANT_SCOPED", "insurer_org_id": "INS-EURO-03", "status": "ACTIVE", "active": "Active session"},
@@ -417,13 +420,26 @@ async def list_tenants(
 async def create_tenant(
     req: TenantCreate,
     store: WorkspaceStore = Depends(get_workspace_store),
-    _user: AuthUser = Depends(require_roles("admin")),
+    current_user: AuthUser = Depends(require_roles("admin")),
 ) -> Dict[str, Any]:
     current = _list_tenants_raw(store)
     new_id = f"TEN-{len(current) + 1:03d}-{uuid4().hex[:4].upper()}"
     t = {"id": new_id, "name": req.name.strip(), "industry": req.industry.strip(), "access": req.access.strip()}
     store.tenants.append(t)
     store.sb.insert_tenant(t["id"], t["name"], t["industry"], t["access"])
+    if req.manager_email and req.manager_email.strip():
+        from ...services.auth_service import get_auth_service
+
+        mgr_email = req.manager_email.strip()
+        mgr_name = (req.manager_name or mgr_email.split("@")[0]).strip()
+        manager_invite = get_auth_service().create_invite(
+            actor=current_user,
+            email=mgr_email,
+            full_name=mgr_name,
+            role="yard",
+            tenant_id=t["id"],
+        )
+        return {**t, "manager_invite": manager_invite}
     return t
 
 
@@ -836,7 +852,7 @@ async def verify_baseline_signoff(
     req: PostRepairSignoffRequest,
     store: WorkspaceStore = Depends(get_workspace_store),
     pipeline: IndustrialPipelineService = Depends(get_pipeline_service),
-    current_user: AuthUser = Depends(require_roles("admin", "inspector")),
+    current_user: AuthUser = Depends(require_roles("admin")),  # "inspector" commented out until client requests it
 ) -> PostRepairSignoffResponse:
     _assert_asset_access(current_user, asset_id, store)
     """
@@ -1106,10 +1122,19 @@ async def list_users(
     for u in all_users:
         u_scope = str(u.get("user_scope") or ("PLATFORM_INTERNAL" if str(u.get("role")).lower() == "admin" else "TENANT_SCOPED"))
         u_role = str(u.get("role") or "").lower()
-        if current_user.role != "admin":
+        # Inspector role commented out until client requests it
+        if u_role == "inspector":
+            continue
+        if current_user.role == "admin":
+            # Admin manages Tenant Fleet Managers (yard) and Insurers, not tenant operators
+            if u_role == "operator" and scope != "platform":
+                continue
+        else:
             if u_scope == "PLATFORM_INTERNAL" or u_role == "admin":
                 continue
             if u_role == "insurer":
+                continue
+            if u_role != "operator":
                 continue
             if u.get("tenant_id") and u.get("tenant_id") != current_user.tenant_id:
                 continue
@@ -1133,8 +1158,15 @@ async def create_user(
     current_user: AuthUser = Depends(require_roles("admin", "yard")),
 ) -> Dict[str, Any]:
     norm_role = req.role.strip().lower()
-    if current_user.role == "yard" and norm_role not in {"operator", "inspector"}:
-        raise HTTPException(status_code=403, detail="Fleet Managers can only add Operator or Inspector accounts.")
+    if norm_role == "inspector":
+        raise HTTPException(status_code=403, detail="Inspector role is currently disabled.")
+    if current_user.role == "admin" and norm_role == "operator":
+        raise HTTPException(
+            status_code=403,
+            detail="Platform Admins only manage Tenant Fleet Managers and Insurer accounts; Operators are managed by their Tenant Fleet Manager.",
+        )
+    if current_user.role == "yard" and norm_role != "operator":
+        raise HTTPException(status_code=403, detail="Fleet Managers can only add Control Room Operator accounts.")
     users = _list_users_raw(store)
     new_id = max((u["id"] for u in users), default=0) + 1
     user_scope = "PLATFORM_INTERNAL" if norm_role == "admin" else "TENANT_SCOPED"
@@ -1165,21 +1197,36 @@ async def update_user(
     all_tenants = _list_tenants_raw(store)
     for u in users:
         if u["id"] == user_id:
+            existing_role = str(u.get("role", "")).lower()
+            if existing_role == "inspector":
+                raise HTTPException(status_code=403, detail="Inspector role is currently disabled.")
+            if current_user.role == "admin" and existing_role == "operator":
+                raise HTTPException(
+                    status_code=403,
+                    detail="Platform Admins cannot modify Operator accounts; Operators are managed by their Tenant Fleet Manager.",
+                )
             if current_user.role != "admin" and (
                 u.get("user_scope") == "PLATFORM_INTERNAL"
-                or str(u.get("role", "")).lower() in {"admin", "insurer"}
+                or existing_role in {"admin", "insurer", "yard"}
                 or (u.get("tenant_id") and u.get("tenant_id") != current_user.tenant_id)
             ):
-                raise HTTPException(status_code=403, detail="Cannot modify platform, insurer, or cross-tenant accounts.")
+                raise HTTPException(status_code=403, detail="Cannot modify platform, manager, insurer, or cross-tenant accounts.")
             if str(u.get("email", "")).lower() == current_user.email.lower():
-                if req.role is not None and req.role.strip().lower() != str(u.get("role", "")).lower():
+                if req.role is not None and req.role.strip().lower() != existing_role:
                     raise HTTPException(status_code=400, detail="Cannot change your own active administrator role.")
                 if req.status is not None and req.status.strip().upper() in {"SUSPENDED", "DISABLED", "INACTIVE"}:
                     raise HTTPException(status_code=400, detail="Cannot suspend your own active account.")
             if req.role is not None:
                 req_role = req.role.strip().lower()
-                if current_user.role != "admin" and req_role not in {"operator", "inspector"}:
-                    raise HTTPException(status_code=403, detail="Fleet Managers cannot promote users to admin or insurer.")
+                if req_role == "inspector":
+                    raise HTTPException(status_code=403, detail="Inspector role is currently disabled.")
+                if current_user.role == "admin" and req_role == "operator":
+                    raise HTTPException(
+                        status_code=403,
+                        detail="Platform Admins cannot assign Operator role; Operators are managed by their Tenant Fleet Manager.",
+                    )
+                if current_user.role != "admin" and req_role != "operator":
+                    raise HTTPException(status_code=403, detail="Fleet Managers cannot promote users beyond Operator.")
                 u["role"] = req_role
             if req.scope is not None:
                 req_scope = req.scope.strip()
@@ -1256,16 +1303,24 @@ async def delete_user(
     users = _list_users_raw(store)
     for u in users:
         if u["id"] == user_id:
-            if current_user.role != "admin" and (
-                u.get("user_scope") == "PLATFORM_INTERNAL"
-                or str(u.get("role", "")).lower() in {"admin", "insurer"}
-                or (u.get("tenant_id") and u.get("tenant_id") != current_user.tenant_id)
-            ):
-                raise HTTPException(status_code=403, detail="Cannot delete platform, insurer, or cross-tenant accounts.")
-            if u["email"] == "admin@lotew.io":
-                raise HTTPException(status_code=400, detail="Cannot delete primary Platform Administrator")
+            existing_role = str(u.get("role", "")).lower()
             if str(u.get("email", "")).lower() == current_user.email.lower():
                 raise HTTPException(status_code=400, detail="Cannot delete your own active account.")
+            if existing_role == "inspector":
+                raise HTTPException(status_code=403, detail="Inspector role is currently disabled.")
+            if current_user.role == "admin" and existing_role == "operator":
+                raise HTTPException(
+                    status_code=403,
+                    detail="Platform Admins cannot delete Operator accounts; Operators are managed by their Tenant Fleet Manager.",
+                )
+            if current_user.role != "admin" and (
+                u.get("user_scope") == "PLATFORM_INTERNAL"
+                or existing_role in {"admin", "insurer", "yard"}
+                or (u.get("tenant_id") and u.get("tenant_id") != current_user.tenant_id)
+            ):
+                raise HTTPException(status_code=403, detail="Cannot delete platform, manager, insurer, or cross-tenant accounts.")
+            if u["email"] == "admin@lotew.io":
+                raise HTTPException(status_code=400, detail="Cannot delete primary Platform Administrator")
             store.sb.delete_user_by_email(u["email"])
             store.users = [x for x in users if x["id"] != user_id]
             return {"status": "DELETED"}

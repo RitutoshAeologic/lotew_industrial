@@ -13,7 +13,8 @@ import { ForgotPasswordPage } from '../features/auth/presentation/ForgotPassword
 import { LoginPage } from '../features/auth/presentation/LoginPage';
 import { ResetPasswordPage } from '../features/auth/presentation/ResetPasswordPage';
 import { UnauthorizedPage } from '../features/auth/presentation/UnauthorizedPage';
-import { InspectorVerificationPage } from '../features/inspector/presentation/InspectorVerificationPage';
+// Inspector role commented out until client requests it
+// import { InspectorVerificationPage } from '../features/inspector/presentation/InspectorVerificationPage';
 import { ClaimPortfolioPage } from '../features/insurer/presentation/ClaimPortfolioPage';
 import { ClaimReplayPage } from '../features/insurer/presentation/ClaimReplayPage';
 import { RecordPacksPage } from '../features/insurer/presentation/RecordPacksPage';
@@ -194,7 +195,7 @@ export const AppRoutes: React.FC = () => {
           }
         />
 
-        {/* Role 4: Fleet Inspector (Independent QA Verifier) */}
+        {/* Role 4: Fleet Inspector commented out until client requests it
         <Route
           path="/inspector/inspections"
           element={
@@ -211,6 +212,7 @@ export const AppRoutes: React.FC = () => {
             </RoleGuard>
           }
         />
+        */}
 
         {/* Role 5: Insurer */}
         <Route
