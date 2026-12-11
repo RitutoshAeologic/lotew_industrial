@@ -166,10 +166,23 @@ def test_password_reset_flow(unauth_client, monkeypatch):
     assert login.status_code == 200
 
     # Restore default dev password for other tests
-    unauth_client.post(
+    restore_req = unauth_client.post(
         "/api/v1/industrial/auth/forgot-password",
         json={"email": "operator@metro-ops.example.test"},
     )
+    assert restore_req.status_code == 200
+    restore_token = restore_req.json()["reset_token_dev_only"]
+    restore_conf = unauth_client.post(
+        "/api/v1/industrial/auth/reset-password",
+        json={"token": restore_token, "new_password": "LotewOper!2026"},
+    )
+    assert restore_conf.status_code == 200
+    assert restore_conf.json()["reset"] is True
+    restore_login = unauth_client.post(
+        "/api/v1/industrial/auth/login",
+        json={"email": "operator@metro-ops.example.test", "password": "LotewOper!2026"},
+    )
+    assert restore_login.status_code == 200
 
 
 def test_tenant_users_hide_platform_admins_and_insurers_isolated(unauth_client, auth_headers_for):
@@ -576,3 +589,172 @@ def test_verify_signoff_reject_via_api_and_cross_tenant_guards(unauth_client, au
         ).status_code
         == 403
     )
+
+
+def test_tenant_directory_filtering_and_overview_count(unauth_client, auth_headers_for):
+    admin_hdrs = auth_headers_for(role="admin", email="admin@lotew.io")
+
+    # 1. Default unfiltered list preserves backwards compatibility (>= 3 rows)
+    raw_res = unauth_client.get("/api/v1/industrial/tenants", headers=admin_hdrs)
+    assert raw_res.status_code == 200
+    raw_ids = {t["id"] for t in raw_res.json()}
+    assert len(raw_ids) >= 3
+    assert "metro_porto" in raw_ids
+
+    # 2. customer_only=true excludes insurers, lotew_platform, legacy aliases, and deferred benchmarks
+    cust_res = unauth_client.get(
+        "/api/v1/industrial/tenants?customer_only=true", headers=admin_hdrs
+    )
+    assert cust_res.status_code == 200
+    cust_ids = {t["id"] for t in cust_res.json()}
+    assert "metro_porto" in cust_ids
+    for excluded in (
+        "INS-METRO-01",
+        "INS-IBERIA-02",
+        "INS-EURO-03",
+        "lotew_platform",
+        "metro_insurer",
+        "metro_ops",
+        "hydraulic_lab",
+        "scania_fleet",
+        "petrobras_3w",
+    ):
+        assert excluded not in cust_ids
+
+    # 3. include_deferred=true restores standby benchmark tenants while keeping INS-* / system excluded
+    def_res = unauth_client.get(
+        "/api/v1/industrial/tenants?customer_only=true&include_deferred=true",
+        headers=admin_hdrs,
+    )
+    assert def_res.status_code == 200
+    def_ids = {t["id"] for t in def_res.json()}
+    assert "hydraulic_lab" in def_ids
+    assert "INS-METRO-01" not in def_ids
+    assert "lotew_platform" not in def_ids
+
+    # 4. admin/overview tenants_count aligns with customer_only count
+    ov_res = unauth_client.get("/api/v1/industrial/admin/overview", headers=admin_hdrs)
+    assert ov_res.status_code == 200
+    assert ov_res.json()["tenants_count"] == len(cust_res.json())
+
+
+def test_update_user_role_and_scope_guardrails(unauth_client, auth_headers_for):
+    admin_hdrs = auth_headers_for(role="admin", email="admin@lotew.io")
+    yard_hdrs = auth_headers_for(
+        role="yard",
+        email="yard@metro-porto.example.test",
+        tenant_id="metro_porto",
+        user_scope="TENANT_SCOPED",
+    )
+
+    # Yard user cannot reassign operator to another tenant or promote to insurer
+    r_cross = unauth_client.patch(
+        "/api/v1/industrial/users/3",
+        json={"role": "operator", "scope": "INS-METRO-01"},
+        headers=yard_hdrs,
+    )
+    assert r_cross.status_code == 403
+
+    r_promote = unauth_client.patch(
+        "/api/v1/industrial/users/3",
+        json={"role": "insurer"},
+        headers=yard_hdrs,
+    )
+    assert r_promote.status_code == 403
+
+    # Admin cannot self-demote or self-suspend
+    r_self = unauth_client.patch(
+        "/api/v1/industrial/users/1",
+        json={"role": "yard"},
+        headers=admin_hdrs,
+    )
+    assert r_self.status_code == 400
+    r_suspend = unauth_client.patch(
+        "/api/v1/industrial/users/1",
+        json={"status": "SUSPENDED"},
+        headers=admin_hdrs,
+    )
+    assert r_suspend.status_code == 400
+
+    # Yard user cannot delete their own active account
+    yard_users = unauth_client.get("/api/v1/industrial/users", headers=yard_hdrs).json()
+    self_row = next(u for u in yard_users if u["email"].lower() == "yard@metro-porto.example.test")
+    r_self_del = unauth_client.delete(
+        f"/api/v1/industrial/users/{self_row['id']}",
+        headers=yard_hdrs,
+    )
+    assert r_self_del.status_code == 400
+
+
+def test_linked_outcome_persists_to_canonical_outcomes_without_mutating_digest(
+    unauth_client, auth_headers_for, monkeypatch
+):
+    from app.services.supabase_store import get_supabase_workspace_client
+
+    sb = get_supabase_workspace_client()
+    canonical_calls = []
+    monkeypatch.setattr(sb, "insert_linked_event", lambda **kwargs: True)
+    monkeypatch.setattr(
+        sb,
+        "insert_canonical_outcome",
+        lambda **kwargs: canonical_calls.append(kwargs) or True,
+    )
+
+    op_hdrs = auth_headers_for(
+        role="operator",
+        email="operator@metro-ops.example.test",
+        tenant_id="metro_porto",
+        user_scope="TENANT_SCOPED",
+    )
+    recs = unauth_client.get("/api/v1/industrial/records", headers=op_hdrs)
+    assert recs.status_code == 200
+    target = recs.json()[0]
+    rec_id = target["record_id"]
+    orig_sha = target["canonical_data_sha256"]
+
+    # 1. EXECUTION_CONFIRMED updates linked_events only (not outcomes.canonical_outcomes)
+    r_exec = unauth_client.post(
+        f"/api/v1/industrial/records/{rec_id}/outcomes",
+        json={
+            "event_type": "EXECUTION_CONFIRMED",
+            "detail": "Service visit confirmed by technician",
+            "recorded_by": "operator@metro-ops.example.test",
+        },
+        headers=op_hdrs,
+    )
+    assert r_exec.status_code == 200
+    assert r_exec.json()["canonical_data_sha256"] == orig_sha
+    assert len(canonical_calls) == 0
+
+    # 2. Ambiguous non-conclusion outcome -> is_failure=False in outcomes.canonical_outcomes
+    r_neutral = unauth_client.post(
+        f"/api/v1/industrial/records/{rec_id}/outcomes",
+        json={
+            "event_type": "OUTCOME_OBSERVED",
+            "detail": "Service visit completed. No conclusion is drawn about whether a failure was prevented.",
+            "recorded_by": "operator@metro-ops.example.test",
+        },
+        headers=op_hdrs,
+    )
+    assert r_neutral.status_code == 200
+    assert r_neutral.json()["canonical_data_sha256"] == orig_sha
+    assert len(canonical_calls) == 1
+    assert canonical_calls[0]["is_failure"] is False
+    assert canonical_calls[0]["ground_truth_score"] == 0.0
+
+    # 3. Confirmed physical failure -> is_failure=True in outcomes.canonical_outcomes
+    r_fail = unauth_client.post(
+        f"/api/v1/industrial/records/{rec_id}/outcomes",
+        json={
+            "event_type": "OUTCOME_OBSERVED",
+            "detail": "Air dryer valve leak confirmed during workshop inspection.",
+            "recorded_by": "operator@metro-ops.example.test",
+        },
+        headers=op_hdrs,
+    )
+    assert r_fail.status_code == 200
+    assert r_fail.json()["canonical_data_sha256"] == orig_sha
+    assert len(canonical_calls) == 2
+    assert canonical_calls[1]["is_failure"] is True
+    assert canonical_calls[1]["ground_truth_score"] == 1.0
+    assert canonical_calls[1]["tenant_id"] == target["tenant_id"]

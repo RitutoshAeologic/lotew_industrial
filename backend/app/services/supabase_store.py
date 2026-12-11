@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 import logging
 import re
 from typing import Any, Dict, List, Optional
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from ..core.config import get_settings
 
@@ -637,6 +637,66 @@ class SupabaseWorkspaceClient:
         except Exception as exc:
             logger.warning(f"insert_linked_event failed: {exc}")
             return False
+
+    def insert_canonical_outcome(
+        self,
+        *,
+        tenant_id: str,
+        asset_id: str,
+        component_id: str,
+        cycle_id: Optional[int],
+        observation_time: str,
+        ground_truth_state: str,
+        ground_truth_score: float,
+        is_failure: bool,
+        source: str,
+        outcome_id: Optional[str] = None,
+    ) -> bool:
+        """Upsert confirmed post-incident outcome into isolated `outcomes.canonical_outcomes`."""
+        if not self._client:
+            return False
+        try:
+            resolved_id = outcome_id or str(
+                uuid5(
+                    NAMESPACE_URL,
+                    f"{tenant_id}:{asset_id}:{observation_time}:{ground_truth_state}:{source}",
+                )
+            )
+            self._table("outcomes", "canonical_outcomes").upsert({
+                "id": resolved_id,
+                "tenant_id": tenant_id[:64],
+                "asset_id": asset_id[:128],
+                "component_id": component_id[:128],
+                "cycle_id": cycle_id,
+                "observation_time": observation_time,
+                "ground_truth_state": ground_truth_state[:64],
+                "ground_truth_score": float(ground_truth_score),
+                "is_failure": bool(is_failure),
+                "source": source[:64],
+            }).execute()
+            return True
+        except Exception as exc:
+            logger.warning(f"insert_canonical_outcome failed: {exc}")
+            return False
+
+    def fetch_canonical_outcomes(
+        self,
+        tenant_id: Optional[str] = None,
+        asset_id: Optional[str] = None,
+    ) -> Optional[List[Dict[str, Any]]]:
+        """Read-only fetch of quarantined post-incident outcomes (never read by AuthorityEngine)."""
+        if not self._client:
+            return None
+        try:
+            q = self._table("outcomes", "canonical_outcomes").select("*")
+            if tenant_id:
+                q = q.eq("tenant_id", tenant_id)
+            if asset_id:
+                q = q.eq("asset_id", asset_id)
+            return q.order("observation_time", desc=False).execute().data or []
+        except Exception as exc:
+            logger.warning(f"fetch_canonical_outcomes failed: {exc}")
+            return None
 
     def fetch_baseline_versions(self, asset_id: Optional[str] = None) -> Optional[List[Dict[str, Any]]]:
         if not self._client:

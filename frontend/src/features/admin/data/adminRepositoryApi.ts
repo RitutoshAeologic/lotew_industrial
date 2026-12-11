@@ -13,15 +13,22 @@ import type {
   UserItem,
   UserUpdateRequest,
 } from '../../../core/models/workspace';
-import type { AdminRepository } from './adminRepository';
+import type { AdminRepository, GetTenantsOptions } from './adminRepository';
 
 export const adminRepositoryApi: AdminRepository = {
   async getOverview(): Promise<AdminOverviewResponse> {
     const res = await apiClient.get<AdminOverviewResponse>(API_ENDPOINTS.adminOverview);
     return res.data;
   },
-  async getTenants(): Promise<TenantItem[]> {
-    const res = await apiClient.get<TenantItem[]>(API_ENDPOINTS.tenants);
+  async getTenants(options?: GetTenantsOptions): Promise<TenantItem[]> {
+    const customerOnly = options?.customerOnly ?? true;
+    const includeDeferred = options?.includeDeferred ?? false;
+    const res = await apiClient.get<TenantItem[]>(API_ENDPOINTS.tenants, {
+      params: {
+        ...(customerOnly ? { customer_only: true } : {}),
+        ...(includeDeferred ? { include_deferred: true } : {}),
+      },
+    });
     return res.data;
   },
   async createTenant(req: TenantCreateRequest): Promise<TenantItem> {

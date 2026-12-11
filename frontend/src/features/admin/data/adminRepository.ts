@@ -15,9 +15,14 @@ import type {
 import { adminRepositoryApi } from './adminRepositoryApi';
 import { adminRepositoryMock } from './adminRepositoryMock';
 
+export interface GetTenantsOptions {
+  customerOnly?: boolean;
+  includeDeferred?: boolean;
+}
+
 export interface AdminRepository {
   getOverview(): Promise<AdminOverviewResponse>;
-  getTenants(): Promise<TenantItem[]>;
+  getTenants(options?: GetTenantsOptions): Promise<TenantItem[]>;
   createTenant(req: TenantCreateRequest): Promise<TenantItem>;
   getDatasets(): Promise<DatasetsResponse>;
   activateProfile?(profileId: string): Promise<{ status: string; active_profile_id: string }>;

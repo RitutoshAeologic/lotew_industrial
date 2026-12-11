@@ -878,13 +878,42 @@ class IndustrialPipelineService:
         self.isolated_outcomes.setdefault(record_id, []).append(event)
         rec.linked_events.append(event)
         rec.later_outcome = f"{event.event_type}: {event.detail}"
-        get_supabase_workspace_client().insert_linked_event(
+        sb = get_supabase_workspace_client()
+        sb.insert_linked_event(
             event_id=event.event_id,
             record_id=record_id,
             event_type=event.event_type,
             detail=event.detail,
             recorded_by=event.recorded_by,
         )
+        etype_upper = str(event.event_type or "OUTCOME_OBSERVED").strip().upper()
+        if etype_upper != "EXECUTION_CONFIRMED":
+            detail_lower = str(event.detail or "").lower()
+            has_failure_kw = any(
+                kw in detail_lower or kw in etype_upper.lower()
+                for kw in ("fail", "leak", "breakdown", "seizure", "degrad", "fault")
+            )
+            has_negation = any(
+                neg in detail_lower
+                for neg in ("no conclusion", "not a failure", "healthy", "prevented", "no failure")
+            )
+            is_failure = ("FAILURE_CONFIRMED" in etype_upper) or (has_failure_kw and not has_negation)
+            obs_ts = (
+                event.recorded_at.isoformat()
+                if hasattr(event.recorded_at, "isoformat")
+                else str(event.recorded_at)
+            )
+            sb.insert_canonical_outcome(
+                tenant_id=rec.tenant_id,
+                asset_id=rec.asset_id,
+                component_id="air_compressor",
+                cycle_id=rec.cutoff_cycle,
+                observation_time=obs_ts,
+                ground_truth_state=etype_upper[:64],
+                ground_truth_score=1.0 if is_failure else 0.0,
+                is_failure=is_failure,
+                source=f"LINKED_OUTCOME:{event.recorded_by}"[:64],
+            )
         return rec
 
     def process_canonical_observation(

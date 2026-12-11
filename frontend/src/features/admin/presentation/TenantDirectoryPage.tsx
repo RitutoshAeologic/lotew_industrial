@@ -16,6 +16,8 @@ export const TenantDirectoryPage: React.FC = () => {
   const [tenants, setTenants] = useState<TenantItem[]>([]);
   const [assets, setAssets] = useState<AssetItem[]>([]);
   const [users, setUsers] = useState<UserItem[]>([]);
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'Active' | 'Read-only'>('ALL');
+  const [includeStandby, setIncludeStandby] = useState(false);
 
   const [isModalOpen, setModalOpen] = useState(false);
   const [name, setName] = useState('');
@@ -26,7 +28,7 @@ export const TenantDirectoryPage: React.FC = () => {
 
   const load = useCallback(() => {
     void Promise.all([
-      adminRepository.getTenants(),
+      adminRepository.getTenants({ customerOnly: true, includeDeferred: includeStandby }),
       adminRepository.getAssets(),
       adminRepository.getUsers(),
     ])
@@ -38,7 +40,7 @@ export const TenantDirectoryPage: React.FC = () => {
       .catch((err) => {
         showToast(err instanceof Error ? err.message : 'Unable to load tenants.', 'alert');
       });
-  }, [showToast]);
+  }, [includeStandby, showToast]);
 
   useEffect(() => {
     load();
@@ -77,14 +79,21 @@ export const TenantDirectoryPage: React.FC = () => {
   };
 
   const accessTone = (lvl: string) =>
-    lvl === 'Active' || lvl === 'ACTIVE' ? 'green' : lvl === 'Read-only' ? 'blue' : 'amber';
+    lvl === 'Active' || lvl === 'ACTIVE' ? 'green' : lvl === 'Read-only' || lvl === 'READ_ONLY' ? 'blue' : 'amber';
+
+  const filteredTenants = tenants.filter((t) => {
+    if (statusFilter === 'ALL') return true;
+    const acc = String(t.access || '').toUpperCase();
+    if (statusFilter === 'Active') return acc === 'ACTIVE';
+    return acc === 'READ-ONLY' || acc === 'READ_ONLY';
+  });
 
   return (
     <>
       <PageHeader
         eyebrow="PLATFORM ADMIN"
         title="Tenant directory"
-        subtitle="Create and supervise isolated customer workspaces."
+        subtitle="Create and supervise isolated customer fleet workspaces. Insurer organizations are managed under User & Insurer management."
         action={
           <button type="button" className="btn primary" onClick={openModal}>
             ＋ Create tenant
@@ -92,19 +101,57 @@ export const TenantDirectoryPage: React.FC = () => {
         }
       />
 
-      <SectionCard title="All tenants">
+      <SectionCard
+        title={`Customer Fleet Tenants (${filteredTenants.length})`}
+        extra={
+          <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
+            <label
+              htmlFor="tenantStatusFilter"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 500 }}
+            >
+              <span>Status</span>
+              <select
+                id="tenantStatusFilter"
+                className="modal-select"
+                style={{ width: 'auto', minWidth: '120px', padding: '5px 10px', fontSize: '12px' }}
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value as 'ALL' | 'Active' | 'Read-only')}
+              >
+                <option value="ALL">All statuses</option>
+                <option value="Active">Active</option>
+                <option value="Read-only">Read-only</option>
+              </select>
+            </label>
+            <label
+              htmlFor="includeStandbyToggle"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', cursor: 'pointer' }}
+            >
+              <input
+                id="includeStandbyToggle"
+                type="checkbox"
+                checked={includeStandby}
+                onChange={(e) => setIncludeStandby(e.target.checked)}
+              />
+              <span>Show standby dataset workspaces</span>
+            </label>
+          </div>
+        }
+      >
         <DataTable
           headers={['Tenant', 'Tenant ID', 'Industry', 'Users', 'Assets', 'Access']}
-          rows={tenants.map((t) => [
+          rows={filteredTenants.map((t) => [
             <b key={`${t.id}-n`}>{t.name}</b>,
             <span key={`${t.id}-id`} className="hash-cell">
               {t.id}
             </span>,
             t.industry,
-            users.filter((u) => u.scope === t.name || u.scope === t.id).length,
-            t.industry === 'Insurance'
-              ? '—'
-              : assets.filter((a) => a.tenant === t.name || a.tenant === t.id).length,
+            users.filter(
+              (u) =>
+                (u.tenant_id === t.id || u.scope === t.id || u.scope === t.name) &&
+                u.role !== 'admin' &&
+                u.role !== 'insurer'
+            ).length,
+            assets.filter((a) => a.tenant_id === t.id || a.tenant === t.name || a.tenant === t.id).length,
             <StatusTag key={t.id} label={t.access} tone={accessTone(t.access)} />,
           ])}
         />
@@ -168,8 +215,7 @@ export const TenantDirectoryPage: React.FC = () => {
               <option value="Rail Pneumatic Fleet">Rail Pneumatic Fleet</option>
               <option value="Equipment rental">Equipment rental</option>
               <option value="Fleet operator">Fleet operator</option>
-              <option value="Insurance">Insurance</option>
-              <option value="Dataset sandbox">Dataset sandbox</option>
+              <option value="Industrial Manufacturing">Industrial Manufacturing</option>
             </select>
           </div>
 
@@ -185,8 +231,11 @@ export const TenantDirectoryPage: React.FC = () => {
             >
               <option value="Active">Active</option>
               <option value="Read-only">Read-only</option>
-              <option value="Sandbox">Sandbox</option>
             </select>
+          </div>
+
+          <div style={{ fontSize: '12px', color: 'var(--text-muted, #64748b)' }}>
+            To onboard an insurance reviewer organisation, use <b>User management → ＋ Add insurer org</b>.
           </div>
         </div>
       </ModalDialog>

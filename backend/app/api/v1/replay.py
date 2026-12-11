@@ -394,8 +394,8 @@ async def get_demo_fixtures() -> Dict[str, Any]:
                 "name": "Metro Control Room Operator",
                 "email": "operator@metro-ops.example.test",
                 "role": "FLEET_OPERATOR",
-                "tenant_id": "metro_ops",
-                "scope": "Metro Operations Control",
+                "tenant_id": "metro_porto",
+                "scope": "Metro do Porto — Fleet Engineering",
             },
             {
                 "id": "demo_insurer",

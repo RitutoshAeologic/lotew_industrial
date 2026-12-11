@@ -40,12 +40,12 @@ export const TrendChartSvg: React.FC<TrendChartSvgProps> = ({
     );
   }
 
-  const width = 620;
-  const height = 115;
-  const padLeft = 40;
+  const width = 920;
+  const height = 205;
+  const padLeft = 58;
   const padRight = 24;
-  const padTop = 14;
-  const padBottom = 24;
+  const padTop = 16;
+  const padBottom = 26;
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
 
@@ -123,43 +123,82 @@ export const TrendChartSvg: React.FC<TrendChartSvgProps> = ({
   });
   if (secPath) secSegments.push(secPath);
 
+  const nomY = yPrim(refNominal);
+  const rawLowY = yPrim(lowThresh);
+  const lowLabelY = Math.abs(rawLowY - nomY) < 13 ? nomY + 13 : rawLowY;
+
   return (
     <div className="stream-preview">
+      <div
+        style={{
+          display: 'flex',
+          gap: '14px',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          fontSize: '11px',
+          color: APP_COLORS.muted,
+          marginBottom: '6px',
+        }}
+      >
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontWeight: 600, color: '#1e293b' }}>
+          <span style={{ width: 10, height: 3, borderRadius: 2, background: APP_COLORS.blue, display: 'inline-block' }} />
+          {effectivePrimary}
+          {unitSuffix ? ` (${unitSuffix})` : ''}
+        </span>
+        {secValues.length > 0 && effectiveSecondary !== effectivePrimary ? (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontWeight: 600, color: '#1e293b' }}>
+            <span style={{ width: 10, height: 3, borderRadius: 2, background: APP_COLORS.green, display: 'inline-block' }} />
+            {effectiveSecondary}
+          </span>
+        ) : null}
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+          <span style={{ width: 12, borderTop: '1.5px dashed #94a3b8', display: 'inline-block' }} />
+          Nominal {refNominal.toFixed(1)}
+          {unitSuffix ? ` ${unitSuffix}` : ''}
+        </span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: APP_COLORS.red }}>
+          <span style={{ width: 12, borderTop: `1.5px dashed ${APP_COLORS.red}`, display: 'inline-block' }} />
+          Low thresh {lowThresh.toFixed(1)}
+          {unitSuffix ? ` ${unitSuffix}` : ''}
+        </span>
+      </div>
       <svg
         viewBox={`0 0 ${width} ${height}`}
-        preserveAspectRatio="none"
+        preserveAspectRatio="xMidYMid meet"
         aria-label={`Historical telemetry trend for ${assetId}`}
       >
         <line
           x1={padLeft}
-          y1={yPrim(refNominal)}
+          y1={nomY}
           x2={width - padRight}
-          y2={yPrim(refNominal)}
-          stroke="#dce5f2"
+          y2={nomY}
+          stroke="#cbd5e1"
           strokeWidth="1"
           strokeDasharray="4 4"
         />
         <line
           x1={padLeft}
-          y1={yPrim(lowThresh)}
+          y1={rawLowY}
           x2={width - padRight}
-          y2={yPrim(lowThresh)}
+          y2={rawLowY}
           stroke="#f5c6c6"
           strokeWidth="1"
           strokeDasharray="3 3"
         />
-        <text x="4" y={yPrim(refNominal) + 3} fontSize="8.5" fill={APP_COLORS.muted}>
-          {refNominal.toFixed(1)}{unitSuffix}
+        <text x="4" y={nomY + 3} fontSize="10" fill={APP_COLORS.muted}>
+          {refNominal.toFixed(1)}
+          {unitSuffix ? ` ${unitSuffix}` : ''}
         </text>
-        <text x="4" y={yPrim(lowThresh) + 3} fontSize="8.5" fill={APP_COLORS.red}>
-          {lowThresh.toFixed(1)}{unitSuffix}
+        <text x="4" y={lowLabelY + 3} fontSize="10" fill={APP_COLORS.red}>
+          {lowThresh.toFixed(1)}
+          {unitSuffix ? ` ${unitSuffix}` : ''}
         </text>
 
         {secSegments.map((d, i) => (
-          <path key={`sec-${i}`} d={d} fill="none" stroke={APP_COLORS.green} strokeWidth="1.7" opacity="0.7" />
+          <path key={`sec-${i}`} d={d} fill="none" stroke={APP_COLORS.green} strokeWidth="2" opacity="0.75" />
         ))}
         {primSegments.map((d, i) => (
-          <path key={`prim-${i}`} d={d} fill="none" stroke={APP_COLORS.blue} strokeWidth="2.3" />
+          <path key={`prim-${i}`} d={d} fill="none" stroke={APP_COLORS.blue} strokeWidth="2.5" />
         ))}
 
         {history.map((pt, idx) => {
@@ -173,11 +212,13 @@ export const TrendChartSvg: React.FC<TrendChartSvgProps> = ({
                 <circle
                   cx={cx}
                   cy={yPrim(v)}
-                  r="4"
+                  r="4.2"
                   fill={isUnloaded ? APP_COLORS.muted : v < lowThresh ? APP_COLORS.red : APP_COLORS.blue}
                   stroke={APP_COLORS.white}
                   strokeWidth="1.5"
-                />
+                >
+                  <title>{`W.${pt.cycle} · ${effectivePrimary}: ${v.toFixed(2)}${unitSuffix ? ` ${unitSuffix}` : ''} (${pt.operating_context || 'LOADED'})`}</title>
+                </circle>
               ) : (
                 <g>
                   <line
@@ -190,9 +231,9 @@ export const TrendChartSvg: React.FC<TrendChartSvgProps> = ({
                   />
                   <text
                     x={cx}
-                    y={padTop + 10}
+                    y={padTop + 12}
                     textAnchor="middle"
-                    fontSize="8.5"
+                    fontSize="9.5"
                     fontWeight="700"
                     fill={APP_COLORS.amber}
                   >
@@ -204,7 +245,7 @@ export const TrendChartSvg: React.FC<TrendChartSvgProps> = ({
                 x={cx}
                 y={height - 6}
                 textAnchor="middle"
-                fontSize="8.5"
+                fontSize="10"
                 fill={APP_COLORS.muted}
               >
                 W.{pt.cycle}

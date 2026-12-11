@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { DatasetItem, TenantItem } from '../../core/models/workspace';
+import { useAuthStore } from '../../core/store/useAuthStore';
 import { useUiStore } from '../../core/store/useUiStore';
 import { adminRepository } from '../../features/admin/data/adminRepository';
 import { ModalDialog } from './ModalDialog';
@@ -12,6 +13,8 @@ const ASSET_TYPES = [
 ];
 
 export const AddAssetModal: React.FC = () => {
+  const currentUser = useAuthStore((s) => s.user);
+  const isPlatformAdmin = currentUser?.role === 'admin';
   const isOpen = useUiStore((s) => s.isAddAssetModalOpen);
   const defaultTenant = useUiStore((s) => s.addAssetDefaultTenant);
   const setOpen = useUiStore((s) => s.setAddAssetModalOpen);
@@ -130,18 +133,28 @@ export const AddAssetModal: React.FC = () => {
           <label className="plabel" htmlFor="modalTenantName">
             1. Tenant Organisation *
           </label>
-          <select
-            id="modalTenantName"
-            className="modal-select"
-            value={tenantName}
-            onChange={(e) => setTenantName(e.target.value)}
-          >
-            {tenants.map((t) => (
-              <option key={t.id} value={t.name}>
-                {t.name} ({t.industry})
-              </option>
-            ))}
-          </select>
+          {isPlatformAdmin ? (
+            <select
+              id="modalTenantName"
+              className="modal-select"
+              value={tenantName}
+              onChange={(e) => setTenantName(e.target.value)}
+            >
+              {tenants.map((t) => (
+                <option key={t.id} value={t.name}>
+                  {t.name} ({t.industry})
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input
+              id="modalTenantName"
+              type="text"
+              className="modal-input"
+              readOnly
+              value={tenantName}
+            />
+          )}
         </div>
 
         <div>

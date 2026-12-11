@@ -14,14 +14,28 @@ import type {
 } from '../../../core/models/workspace';
 import { NetworkException } from '../../../core/network/networkException';
 import { useLedgerStore } from '../../../core/store/useLedgerStore';
-import type { AdminRepository } from './adminRepository';
+import type { AdminRepository, GetTenantsOptions } from './adminRepository';
 
 const mockTenants: TenantItem[] = [
   { id: 'metro_porto', name: 'Metro do Porto — Fleet Engineering', industry: 'Rail Pneumatic Fleet', access: 'Active' },
-  { id: 'metro_ops', name: 'Metro Operations Control', industry: 'Transit Operations', access: 'Active' },
-  { id: 'metro_insurer', name: 'Transit Equipment Insurer (Read-Only)', industry: 'Insurance', access: 'Read-only' },
   { id: 'hydraulic_lab', name: 'UCI Hydraulic Systems Test Rig', industry: 'Dataset benchmark (Deferred)', access: 'DEFERRED' },
 ];
+
+const NON_CUSTOMER_TENANT_IDS = new Set(['lotew_platform', 'metro_insurer', 'metro_ops']);
+const STANDBY_DATASET_TENANT_IDS = new Set(['hydraulic_lab', 'scania_fleet', 'petrobras_3w']);
+
+function isCustomerTenantMock(t: TenantItem, includeDeferred: boolean): boolean {
+  const tid = (t.id || '').trim();
+  const ind = (t.industry || '').trim().toLowerCase();
+  const acc = (t.access || '').trim().toUpperCase();
+  if (NON_CUSTOMER_TENANT_IDS.has(tid) || tid.toUpperCase().startsWith('INS-') || ind === 'insurance' || ind === 'platform governance') {
+    return false;
+  }
+  if (!includeDeferred && (STANDBY_DATASET_TENANT_IDS.has(tid) || acc === 'DEFERRED')) {
+    return false;
+  }
+  return true;
+}
 
 let mockUsers: UserItem[] = [
   { id: 1, name: 'Lotew Super Admin', email: 'admin@lotew.io', role: 'Platform admin', scope: 'All tenants', status: 'Active', active: 'Active' },
@@ -47,7 +61,7 @@ export const adminRepositoryMock: AdminRepository = {
       0
     );
     return {
-      tenants_count: mockTenants.length,
+      tenants_count: mockTenants.filter((t) => isCustomerTenantMock(t, false)).length,
       assets_count: mockAssets.length,
       users_count: mockUsers.length,
       sealed_records_count: sealedCount,
@@ -55,8 +69,13 @@ export const adminRepositoryMock: AdminRepository = {
     };
   },
 
-  async getTenants(): Promise<TenantItem[]> {
-    return [...mockTenants];
+  async getTenants(options?: GetTenantsOptions): Promise<TenantItem[]> {
+    const customerOnly = options?.customerOnly ?? true;
+    const includeDeferred = options?.includeDeferred ?? false;
+    if (!customerOnly) {
+      return [...mockTenants];
+    }
+    return mockTenants.filter((t) => isCustomerTenantMock(t, includeDeferred));
   },
 
   async createTenant(req: TenantCreateRequest): Promise<TenantItem> {

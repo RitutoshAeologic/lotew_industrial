@@ -35,7 +35,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(me
 logger = logging.getLogger("lotew.reset_to_metropt3")
 
 LEGACY_SHOWCASE_ASSETS = ["EX-204", "BOB-018", "EX-117", "LD-032", "APU-01", "APU-02", "APU-03", "APU-04"]
-LEGACY_SHOWCASE_TENANTS = ["TEN-001", "TEN-002", "TEN-003", "TEN-004"]
+LEGACY_SHOWCASE_TENANTS = ["TEN-001", "TEN-002", "TEN-003", "TEN-004", "metro_ops", "metro_insurer"]
 LEGACY_SHOWCASE_CLAIMS = ["DEMO-CLM-204", "DEMO-CLM-188", "CLM-APU01-2020-04", "CLM-APU01-2020-05", "CLM-APU01-2020-06"]
 LEGACY_HYDRAULIC_STANDARDS = ["STD-INSP-v1", "STD-REPL-v1", "STD-CONT-v1"]
 LEGACY_BASELINES_ASSETS = ["EX-204", "BOB-018", "EX-117", "LD-032", "hydraulic_rig_01", "APU-01"]
@@ -60,20 +60,6 @@ METROPT3_TENANTS = [
             "industry": "Rail Pneumatic APU",
             "role": "yard",
         },
-    },
-    {
-        "tenant_id": "metro_ops",
-        "name": "Metro Operations Control",
-        "domain": "RAIL_OPERATIONS",
-        "status": "ACTIVE",
-        "metadata": {"active_profile_id": "metropt3_air_compressor", "industry": "Rail Operations", "role": "operator"},
-    },
-    {
-        "tenant_id": "metro_insurer",
-        "name": "Transit Equipment Insurer (Legacy Alias)",
-        "domain": "EQUIPMENT_UNDERWRITING",
-        "status": "READ_ONLY",
-        "metadata": {"active_profile_id": "metropt3_air_compressor", "industry": "Equipment Underwriting", "role": "insurer"},
     },
     {
         "tenant_id": "INS-METRO-01",
@@ -333,6 +319,57 @@ METROPT3_CLAIMS = [
     },
 ]
 
+METROPT3_CANONICAL_OUTCOMES = [
+    {
+        "outcome_id": "11111111-2020-4001-8000-000000000001",
+        "tenant_id": "metro_porto",
+        "asset_id": "APU-TRN-01",
+        "component_id": "air_compressor",
+        "cycle_id": 1,
+        "observation_time": "2020-02-01T12:00:00+00:00",
+        "ground_truth_state": "HEALTHY_COMMISSIONING_BASELINE",
+        "ground_truth_score": 0.0,
+        "is_failure": False,
+        "source": "UCI_METROPT3_MAINTENANCE_LOG",
+    },
+    {
+        "outcome_id": "11111111-2020-4002-8000-000000000002",
+        "tenant_id": "metro_porto",
+        "asset_id": "APU-TRN-01",
+        "component_id": "air_dryer_dv",
+        "cycle_id": 4,
+        "observation_time": "2020-04-18T23:59:00+00:00",
+        "ground_truth_state": "AIR_LEAK_CONFIRMED",
+        "ground_truth_score": 1.0,
+        "is_failure": True,
+        "source": "UCI_METROPT3_MAINTENANCE_LOG",
+    },
+    {
+        "outcome_id": "11111111-2020-4003-8000-000000000003",
+        "tenant_id": "metro_porto",
+        "asset_id": "APU-TRN-01",
+        "component_id": "oil_circuit",
+        "cycle_id": 6,
+        "observation_time": "2020-05-30T06:00:00+00:00",
+        "ground_truth_state": "OIL_TEMP_AND_AIR_LEAK_CONFIRMED",
+        "ground_truth_score": 1.0,
+        "is_failure": True,
+        "source": "UCI_METROPT3_MAINTENANCE_LOG",
+    },
+    {
+        "outcome_id": "11111111-2020-4004-8000-000000000004",
+        "tenant_id": "metro_porto",
+        "asset_id": "APU-TRN-01",
+        "component_id": "air_dryer_dv",
+        "cycle_id": 8,
+        "observation_time": "2020-06-07T16:00:00+00:00",
+        "ground_truth_state": "POST_REPAIR_RESTART_VERIFIED",
+        "ground_truth_score": 0.0,
+        "is_failure": False,
+        "source": "UCI_METROPT3_MAINTENANCE_LOG",
+    },
+]
+
 
 def _safe_upsert(sb: Any, schema: str, table: str, rows: List[Dict[str, Any]], conflict_col: str, dry_run: bool) -> None:
     if dry_run:
@@ -429,7 +466,11 @@ def run_reset(dry_run: bool = True) -> Dict[str, Any]:
     _safe_upsert(sb, "industrial", "baseline_versions", METROPT3_BASELINES, "baseline_id", dry_run)
     _safe_upsert(sb, "industrial", "claims", METROPT3_CLAIMS, "claim_id", dry_run)
 
-    if not dry_run:
+    if dry_run:
+        summary["operations"].append(
+            f"outcomes.canonical_outcomes: would upsert {len(METROPT3_CANONICAL_OUTCOMES)} documented MetroPT-3 outcomes"
+        )
+    else:
         from app.services.auth_service import get_seed_user_rows, hash_password
         from app.services.supabase_store import get_supabase_workspace_client
 
@@ -446,6 +487,9 @@ def run_reset(dry_run: bool = True) -> Dict[str, Any]:
                 user_scope=u["user_scope"],
                 insurer_org_id=u.get("insurer_org_id"),
             )
+        for oc in METROPT3_CANONICAL_OUTCOMES:
+            sb_store.insert_canonical_outcome(**oc)
+        logger.info("Upserted %d MetroPT-3 rows into outcomes.canonical_outcomes", len(METROPT3_CANONICAL_OUTCOMES))
 
     return summary
 

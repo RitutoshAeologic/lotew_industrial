@@ -114,13 +114,36 @@ class ActionStandardCreate(BaseModel):
     rule_source: str = "CLIENT_AGREED_STANDARD"
 
 
+_SYSTEM_OR_LEGACY_TENANT_IDS = {"lotew_platform", "metro_insurer", "metro_ops"}
+_STANDBY_DATASET_TENANT_IDS = {"hydraulic_lab", "scania_fleet", "petrobras_3w"}
+_NON_CUSTOMER_INDUSTRIES = {
+    "equipment insurance",
+    "equipment underwriting",
+    "rail & fleet underwriting",
+    "transit risk assurance",
+    "platform governance",
+    "insurance",
+}
+
+
+def _is_customer_tenant(row: Dict[str, Any], *, include_deferred: bool = False) -> bool:
+    tid = str(row.get("id") or "").strip()
+    tid_upper = tid.upper()
+    industry = str(row.get("industry") or "").strip().lower()
+    access = str(row.get("access") or "").strip().upper()
+    if tid in _SYSTEM_OR_LEGACY_TENANT_IDS or tid_upper.startswith("INS-") or industry in _NON_CUSTOMER_INDUSTRIES:
+        return False
+    if not include_deferred and (tid in _STANDBY_DATASET_TENANT_IDS or access == "DEFERRED"):
+        return False
+    return True
+
+
 class WorkspaceStore:
     def __init__(self):
         self.sb = get_supabase_workspace_client()
         self.tenants: List[Dict[str, Any]] = [
             {"id": "lotew_platform", "name": "Lotew Platform Administration", "industry": "Platform Governance", "access": "Active"},
             {"id": "metro_porto", "name": "Metro do Porto — Fleet Engineering", "industry": "Rail Pneumatic Fleet", "access": "Active"},
-            {"id": "metro_ops", "name": "Metro Operations Control", "industry": "Transit Operations", "access": "Active"},
             {"id": "INS-METRO-01", "name": "Transit Equipment Insurer", "industry": "Equipment Insurance", "access": "Active"},
             {"id": "INS-IBERIA-02", "name": "Iberian Rail Underwriters", "industry": "Rail & Fleet Underwriting", "access": "Active"},
             {"id": "INS-EURO-03", "name": "EuroTransit Risk Assurance", "industry": "Transit Risk Assurance", "access": "Active"},
@@ -357,12 +380,13 @@ async def admin_overview(
     _user: AuthUser = Depends(require_roles("admin")),
 ) -> Dict[str, Any]:
     tenants = _list_tenants_raw(store)
+    customer_tenants = [t for t in tenants if _is_customer_tenant(t, include_deferred=False)]
     assets = _list_assets_raw(store, tenant_name=None, include_deferred=False)
     users = _list_users_raw(store)
     ev_stats = store.sb.count_evidence_streams() if store.sb.connected else None
     active_prof = get_dataset_profile_service().get_active_profile()
     return {
-        "tenants_count": len(tenants),
+        "tenants_count": len(customer_tenants),
         "assets_count": len([a for a in assets if str(a.get("status", "")).upper() != "DEFERRED"]),
         "users_count": len(users),
         "sealed_records_count": len(pipeline.sealed_records),
@@ -376,13 +400,17 @@ async def admin_overview(
 
 @router.get("/tenants")
 async def list_tenants(
+    customer_only: bool = Query(False, description="Exclude internal platform, insurer org, legacy, and optional standby tenants"),
+    include_deferred: bool = Query(False, description="Include standby dataset benchmark tenants when customer_only=true"),
     store: WorkspaceStore = Depends(get_workspace_store),
     current_user: AuthUser = Depends(get_current_user),
 ) -> List[Dict[str, Any]]:
     rows = _list_tenants_raw(store)
-    if current_user.role == "admin":
-        return rows
-    return [t for t in rows if t.get("id") == current_user.tenant_id]
+    if current_user.role != "admin":
+        rows = [t for t in rows if t.get("id") == current_user.tenant_id]
+    if customer_only:
+        rows = [t for t in rows if _is_customer_tenant(t, include_deferred=include_deferred)]
+    return rows
 
 
 @router.post("/tenants")
@@ -1134,6 +1162,7 @@ async def update_user(
     current_user: AuthUser = Depends(require_roles("admin", "yard")),
 ) -> Dict[str, Any]:
     users = _list_users_raw(store)
+    all_tenants = _list_tenants_raw(store)
     for u in users:
         if u["id"] == user_id:
             if current_user.role != "admin" and (
@@ -1142,15 +1171,78 @@ async def update_user(
                 or (u.get("tenant_id") and u.get("tenant_id") != current_user.tenant_id)
             ):
                 raise HTTPException(status_code=403, detail="Cannot modify platform, insurer, or cross-tenant accounts.")
+            if str(u.get("email", "")).lower() == current_user.email.lower():
+                if req.role is not None and req.role.strip().lower() != str(u.get("role", "")).lower():
+                    raise HTTPException(status_code=400, detail="Cannot change your own active administrator role.")
+                if req.status is not None and req.status.strip().upper() in {"SUSPENDED", "DISABLED", "INACTIVE"}:
+                    raise HTTPException(status_code=400, detail="Cannot suspend your own active account.")
             if req.role is not None:
-                if current_user.role != "admin" and req.role.strip().lower() not in {"operator", "inspector"}:
+                req_role = req.role.strip().lower()
+                if current_user.role != "admin" and req_role not in {"operator", "inspector"}:
                     raise HTTPException(status_code=403, detail="Fleet Managers cannot promote users to admin or insurer.")
-                u["role"] = req.role.strip()
+                u["role"] = req_role
             if req.scope is not None:
-                u["scope"] = req.scope.strip()
+                req_scope = req.scope.strip()
+                if current_user.role != "admin" and req_scope != current_user.tenant_id:
+                    raise HTTPException(status_code=403, detail="Fleet Managers cannot reassign users across tenants.")
+                u["scope"] = req_scope
             if req.status is not None:
                 u["status"] = req.status.strip()
-            store.sb.upsert_user(u["id"], u["name"], u["email"], u["role"], u["scope"], u["status"])
+
+            role_clean = str(u.get("role", "")).strip().lower()
+            scope_clean = str(u.get("scope", "")).strip()
+            insurer_org_id: Optional[str] = None
+            if role_clean == "admin":
+                user_scope = "PLATFORM_INTERNAL"
+                u["scope"] = "All Tenants"
+                u["tenant_id"] = "lotew_platform"
+            elif role_clean == "insurer":
+                user_scope = "TENANT_SCOPED"
+                insurer_org_id = scope_clean if scope_clean.upper().startswith("INS-") else (u.get("insurer_org_id") or "INS-METRO-01")
+                u["scope"] = insurer_org_id
+                u["tenant_id"] = insurer_org_id
+            else:
+                user_scope = "TENANT_SCOPED"
+                matched_tenant = next(
+                    (
+                        t
+                        for t in all_tenants
+                        if (t.get("id") == scope_clean or t.get("name") == scope_clean)
+                        and _is_customer_tenant(t, include_deferred=True)
+                    ),
+                    None,
+                )
+                if matched_tenant:
+                    resolved_tid = str(matched_tenant["id"])
+                elif (
+                    scope_clean.lower() == "all tenants"
+                    or scope_clean == "lotew_platform"
+                    or scope_clean.upper().startswith("INS-")
+                    or not scope_clean
+                ):
+                    cur_tid = str(u.get("tenant_id") or "")
+                    resolved_tid = (
+                        cur_tid
+                        if cur_tid and cur_tid != "lotew_platform" and not cur_tid.upper().startswith("INS-")
+                        else "metro_porto"
+                    )
+                else:
+                    resolved_tid = scope_clean
+                u["scope"] = resolved_tid
+                u["tenant_id"] = resolved_tid
+            u["user_scope"] = user_scope
+            u["insurer_org_id"] = insurer_org_id
+
+            store.sb.upsert_user(
+                u["id"],
+                u["name"],
+                u["email"],
+                u["role"],
+                u["scope"],
+                u["status"],
+                user_scope=user_scope,
+                insurer_org_id=insurer_org_id,
+            )
             return u
     raise HTTPException(status_code=404, detail="User not found")
 
@@ -1172,6 +1264,8 @@ async def delete_user(
                 raise HTTPException(status_code=403, detail="Cannot delete platform, insurer, or cross-tenant accounts.")
             if u["email"] == "admin@lotew.io":
                 raise HTTPException(status_code=400, detail="Cannot delete primary Platform Administrator")
+            if str(u.get("email", "")).lower() == current_user.email.lower():
+                raise HTTPException(status_code=400, detail="Cannot delete your own active account.")
             store.sb.delete_user_by_email(u["email"])
             store.users = [x for x in users if x["id"] != user_id]
             return {"status": "DELETED"}
