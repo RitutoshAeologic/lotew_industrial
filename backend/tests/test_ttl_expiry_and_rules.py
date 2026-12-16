@@ -200,18 +200,33 @@ def test_baseline_v2_persistence_schema_and_rejection_state():
     written_rows = []
     pipe._sb_write = lambda table, payload, upsert=False: written_rows.append((table, payload, upsert))
 
+    # Pending review when intervention/inspection requirements are not satisfied despite 6 windows + signoff
+    if "BL-APU01-v2" in pipe.baselines:
+        pipe.baselines["BL-APU01-v2"].clean_active_windows = 6
+    incomplete = pipe.verify_baseline_v2_signoff(
+        asset_id="APU-TRN-01",
+        baseline_id="BL-APU01-v2",
+        verifier_id="admin@lotew.io",
+        approve=True,
+        is_simulated=True,
+        intervention_documented=False,
+        inspection_requirements_satisfied=True,
+    )
+    assert incomplete.validity_status.value == "REVIEW_REQUIRED"
+    assert incomplete.signoff_is_simulated is True
+
     rejected = pipe.verify_baseline_v2_signoff(
         asset_id="APU-TRN-01",
         baseline_id="BL-APU01-v2",
-        verifier_id="inspector@metro-porto.example.test",
+        verifier_id="admin@lotew.io",
         approve=False,
     )
     assert rejected.validity_status.value == "REVIEW_REQUIRED"
     assert rejected.maturation_stage == "STAGE_2_REVIEW_REQUIRED"
-    assert len(written_rows) == 1
-    table, payload, upsert = written_rows[0]
+    assert len(written_rows) == 2
+    table, payload, upsert = written_rows[-1]
     assert table == "baseline_versions"
     assert upsert is True
     assert "signoff_actor" not in payload
-    assert payload["representation"]["signoff_actor"] == "inspector@metro-porto.example.test"
+    assert payload["representation"]["signoff_actor"] == "admin@lotew.io"
     assert payload["representation"]["maturation_stage"] == "STAGE_2_REVIEW_REQUIRED"

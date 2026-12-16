@@ -41,6 +41,11 @@ def test_metropt_real_csv_extraction_and_polarities():
     assert canonical.timestamps.causal_replay_time is not None
     assert canonical.timestamps.availability_basis == "DECLARED_HISTORICAL_ASSUMPTION_5S"
 
+    if adapter.resolve_csv_path("JUL_15_16") is not None:
+        df_jul = adapter.load_episode_dataframe("JUL_15_16", limit_rows=120)
+        assert df_jul.height > 0
+        assert "TP2" in df_jul.columns
+
 
 def test_metropt_simulation_distortions_and_packet_loss():
     adapter = MetroPTAdapter(get_settings().get_metropt_data_path())

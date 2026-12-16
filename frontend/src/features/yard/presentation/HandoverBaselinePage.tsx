@@ -184,30 +184,48 @@ export const HandoverBaselinePage: React.FC = () => {
       </div>
 
       <SectionCard
-        title={`Post-Repair Re-Baselining · ${baselineV2?.baseline_id || 'BL-APU01-v2'} (Two-Stage Rule)`}
+        title={`Post-Intervention Baseline Review · ${baselineV2?.baseline_id || 'BL-APU01-v2'} (Baseline v1 Preserved)`}
         extra={
           <StatusTag
-            label={v2Verified ? 'STAGE 2 VERIFIED' : baselineV2?.maturation_stage || 'STAGE_1_COLLECTING_WINDOWS'}
+            label={v2Verified ? 'BASELINE V2 VERIFIED' : baselineV2?.maturation_stage || 'STAGE_1_COLLECTING_WINDOWS'}
             tone={v2Verified ? 'green' : 'amber'}
           />
         }
       >
         <div className="kv">
-          <span>Stage 1 · Steady Active Windows</span>
+          <span>1. Intervention Documented</span>
           <span>
-            <b>{v2Clean} / {v2Req}</b> consecutive clean active LOADED 5-min windows observed (Jun 8 recovery)
+            {baselineV2?.intervention_documented !== false
+              ? `Yes · ${baselineV2?.intervention_reference || 'Jun 8, 2020 16:00 UTC maintenance intervention'}`
+              : 'Pending documented intervention record'}
           </span>
         </div>
         <div className="kv">
-          <span>Stage 2 · Independent Sign-Off</span>
+          <span>2. Post-Intervention Telemetry (30 min)</span>
+          <span>
+            <b>{v2Clean} / {v2Req}</b> clean active LOADED 5-min windows under representative conditions
+          </span>
+        </div>
+        <div className="kv">
+          <span>3. Inspection / Verification Satisfied</span>
+          <span>
+            {baselineV2?.inspection_requirements_satisfied !== false
+              ? 'Satisfied'
+              : 'Pending physical inspection / verification'}
+          </span>
+        </div>
+        <div className="kv">
+          <span>4. Authorized Technical Sign-Off</span>
           <span>
             {v2Verified
-              ? `Verified by ${baselineV2?.signoff_actor || 'authorized administrator'}`
-              : 'Stage 2 independent verification is completed by an authorized administrator.'}
+              ? `Verified by ${baselineV2?.signoff_actor || 'authorized administrator'}${baselineV2?.signoff_is_simulated ? ' [SIMULATED]' : ''}`
+              : 'Pending review — authorized technical sign-off required'}
           </span>
         </div>
         <div style={{ marginTop: '10px' }}>
-          <span className="small muted">Provisional Illustrative Rule: 6 clean LOADED windows + independent human verification</span>
+          <span className="small muted">
+            Baseline v1 stays preserved. Stable telemetry supports a candidate Baseline v2 pending review; Baseline validation and Return to Service remain separate evaluations.
+          </span>
         </div>
       </SectionCard>
 

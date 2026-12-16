@@ -287,26 +287,26 @@ export const REPLAY_SCENARIOS: Record<ReplayScenarioDefinition['id'], ReplayScen
   B: {
     id: 'B',
     chain: 'B',
-    label: 'Episode B · May 29 15-Minute TTL Expiry (APU-TRN-01)',
+    label: 'Episode B · Jul 15–16 15m TTL Expiry & Maintenance Hold (APU-TRN-01)',
     asset: 'APU-TRN-01',
-    banner: 'Episode B (Provisional) · May 29–30 Real CSV gap (2020-05-30 07:45 -> 08:09Z) showing automatic 900s (15m) TTL expiry.',
+    banner: 'Episode B · Jul 15 14:30–19:00 Air Leak (Maint. Jul 16 00:00) demonstrating 900s Continue Operation TTL expiry and documented active maintenance hold [SIMULATED].',
     steps: [
       {
         cycle: 1,
-        title: 'Fresh LOADED window (May 30 07:44:58Z · may_29.csv)',
+        title: 'Fresh LOADED window (Jul 15 13:45:05Z · jul_15_16.csv)',
         evidence: [
           {
             id: 'EB1',
             kind: 'obs',
-            text: 'TP2=8.442 bar, TP3=8.374 bar, Oil_temperature=71.28 °C, LPS=0, Oil_level=1 (within 900s TTL)',
+            text: 'TP2=8.786 bar, TP3=8.362 bar, Oil_temperature=74.98 °C, LPS=0, Oil_level=1 (within 900s Continue Operation TTL)',
           },
         ],
         evals: {
           continue: ev(
             'ACT',
-            'Fresh LOADED readings and verified baseline satisfy STD-COMP-CONT-v1 (expires after 900s).',
+            'Fresh LOADED readings and verified baseline satisfy STD-COMP-CONT-v1 (configurable 900s illustrative limit).',
             [],
-            '900s TTL silence expiry or LOADED anomaly.',
+            '900s TTL expiry, maintenance hold, or LOADED anomaly.',
             3,
             ['EB1']
           ),
@@ -314,20 +314,20 @@ export const REPLAY_SCENARIOS: Record<ReplayScenarioDefinition['id'], ReplayScen
       },
       {
         cycle: 2,
-        title: 'Within 15m TTL freshness cap',
+        title: 'Within 15m Continue Operation TTL cap',
         evidence: [
           {
             id: 'EB2',
             kind: 'obs',
-            text: 'Subsequent check inside 900s TTL window — authority remains valid for current scope.',
+            text: 'Subsequent check inside 900s illustrative Continue Operation TTL window — authority remains valid.',
           },
         ],
         evals: {
           continue: ev(
             'ACT',
-            'Fresh window remains within 900s provisional TTL cap.',
+            'Fresh window remains within 900s illustrative Continue Operation TTL cap.',
             [],
-            '900s elapsed without new telemetry.',
+            '900s elapsed without replacement telemetry or new hold.',
             3,
             ['EB2']
           ),
@@ -335,20 +335,20 @@ export const REPLAY_SCENARIOS: Record<ReplayScenarioDefinition['id'], ReplayScen
       },
       {
         cycle: 4,
-        title: '18 minutes without telemetry -> Auto Expiry',
+        title: '18 minutes without replacement telemetry -> Auto Expiry',
         evidence: [
           {
             id: 'EB3',
             kind: 'obs',
-            text: '1,080s (> 900s TTL) elapsed with zero fresh telemetry rows. Append-only GET_MORE_EVIDENCE issued.',
+            text: '1,080s (> 900s Continue Operation TTL) elapsed without replacement telemetry. Original ACT unchanged; linked GET MORE EVIDENCE issued.',
           },
         ],
         evals: {
           continue: ev(
             'GET MORE EVIDENCE',
-            'Automatic 900s (15 min) TTL expiry triggered; prior ACT never carries over after silence gap.',
+            'Illustrative 900s (15 min) Continue Operation freshness limit expired; prior ACT no longer current.',
             ['FRESH_OBSERVATION (exceeds 900s TTL)'],
-            'Ingest fresh LOADED telemetry window with LPS=0 and Oil_level=1.',
+            'Ingest fresh LOADED telemetry window unless an active restriction supports WAIT.',
             null,
             ['EB3']
           ),
@@ -356,20 +356,20 @@ export const REPLAY_SCENARIOS: Record<ReplayScenarioDefinition['id'], ReplayScen
       },
       {
         cycle: 6,
-        title: 'May 30 08:09:59Z post-gap telemetry resumption',
+        title: 'Jul 15 18:25:18Z Air Leak + Active Maintenance Hold [SIMULATED]',
         evidence: [
           {
             id: 'EB4',
-            kind: 'obs',
-            text: 'Telemetry resumes at 2020-05-30T08:09:59Z after 1,035s CSV gap (TP2=8.628 bar, TP3=8.524 bar, Oil_temperature=71.40 °C).',
+            kind: 'state',
+            text: 'Jul 15 18:25:18Z air leak (TP2=6.998 bar, Oil_temp=79.78 °C, LPS=1 operational evidence) + Documented active maintenance hold [SIMULATED] -> WAIT.',
           },
         ],
         evals: {
           continue: ev(
             'WAIT',
-            'Active May 29–30 pressure/thermal anomaly blocks CONTINUE_OPERATION under STD-COMP-CONT-v1.',
+            'Documented active maintenance hold [SIMULATED] independently supports WAIT under STD-COMP-CONT-v1 (WAIT does not authorize Perform Repair).',
             [],
-            'Repair and Baseline v2 two-stage maturation.',
+            'Clear active maintenance hold, complete Jul 16 00:00 maintenance, and satisfy Baseline v2 review.',
             null,
             ['EB4']
           ),
@@ -382,9 +382,9 @@ export const REPLAY_SCENARIOS: Record<ReplayScenarioDefinition['id'], ReplayScen
   C: {
     id: 'C',
     chain: 'C',
-    label: 'Episode C · Jun 5–8 LPS=1 Fault & BL-v2 Restart',
+    label: 'Episode C · Jun 5–8 Air Leak & BL-v2 Return to Service',
     asset: 'APU-TRN-01',
-    banner: 'Episode C (Provisional) · Jun 6 LPS=1 WAIT lock followed by Jun 8 recovery & Two-Stage BL-APU01-v2 verification.',
+    banner: 'Episode C · Jun 5 10:00–Jun 7 14:30 Air Leak, Maint. Jun 8 16:00 & 4-Condition Baseline v2 Review (Return to Service evaluated separately).',
     steps: [
       {
         cycle: 1,
@@ -607,19 +607,19 @@ export const STATIC_LIVE_EVALS: Record<string, { cycle: number; evals: Record<Ac
   'APU-TRN-03': {
     cycle: 6,
     evals: {
-      inspect: ev('ACT', 'May 29–30 LOADED TP2=8.44 bar / high thermal window triggers inspection.', [], 'Repair completion.', 7, []),
-      continue: ev('WAIT', 'Active May 29–30 compressor fault blocks continued operation.', [], 'Repair + BL-v2 verification.', 7, []),
-      restart: ev('GET MORE EVIDENCE', 'Stage 1 BL-v2 windows incomplete.', ['BASELINE_V2_STAGE_1_WINDOWS'], '6/6 clean windows + sign-off.', null, []),
-      isolate: ev('GET MORE EVIDENCE', 'Independent QA inspection required for isolation.', ['INDEPENDENT_PHYSICAL_INSPECTION'], 'Inspector confirmation.', null, []),
+      inspect: ev('ACT', 'Jul 15 18:25Z LOADED air leak window (TP2=6.998 bar, LPS=1 operational evidence) triggers inspection.', [], 'Maintenance completion.', 7, []),
+      continue: ev('WAIT', 'Documented active maintenance hold [SIMULATED] blocks Continue Operation.', [], 'Clear hold + Jul 16 maintenance + BL-v2 review.', 7, []),
+      restart: ev('GET MORE EVIDENCE', 'Baseline v2 review conditions incomplete (pending windows & sign-off).', ['BASELINE_V2_STAGE_1_WINDOWS'], '6/6 clean windows (30m) + inspection + sign-off.', null, []),
+      isolate: ev('GET MORE EVIDENCE', 'Independent QA inspection [SIMULATED] required for Perform Repair.', ['INDEPENDENT_PHYSICAL_INSCTION'], 'Inspection confirmation.', null, []),
     },
   },
   'APU-TRN-04': {
     cycle: 2,
     evals: {
       inspect: ev('GET MORE EVIDENCE', 'Telemetry currently in SENSOR_GAP state (>60s gap).', ['COMPLETE_CONTINUOUS_WINDOW'], 'Fresh telemetry window.', null, []),
-      continue: ev('GET MORE EVIDENCE', 'SENSOR_GAP prevents authorizing operation.', ['COMPLETE_CONTINUOUS_WINDOW'], 'Fresh telemetry window.', null, []),
-      restart: ev('GET MORE EVIDENCE', 'Post-repair restart blocked during gap.', ['COMPLETE_CONTINUOUS_WINDOW'], '6/6 clean windows + sign-off.', null, []),
-      isolate: ev('GET MORE EVIDENCE', 'Cannot isolate on stale gap without inspection.', ['COMPLETE_CONTINUOUS_WINDOW'], 'Complete window + inspection.', null, []),
+      continue: ev('GET MORE EVIDENCE', 'SENSOR_GAP prevents authorizing Continue Operation.', ['COMPLETE_CONTINUOUS_WINDOW'], 'Fresh telemetry window.', null, []),
+      restart: ev('GET MORE EVIDENCE', 'Return to Service blocked during gap.', ['COMPLETE_CONTINUOUS_WINDOW'], '6/6 clean windows (30m) + sign-off.', null, []),
+      isolate: ev('GET MORE EVIDENCE', 'Cannot Perform Repair on stale gap without inspection.', ['COMPLETE_CONTINUOUS_WINDOW'], 'Complete window + inspection.', null, []),
     },
   },
 };
@@ -708,14 +708,14 @@ export const INITIAL_OPERATOR_DECISIONS: OperatorDecisionLogItem[] = [
     outcome: 'Unknown',
   },
   {
-    time: 'May 29–30 · Window #6',
+    time: 'Jul 15–16 · Window #6',
     asset: 'APU-TRN-03',
-    observed: 'LOADED TP2=8.442 bar, Oil_temp=71.28 °C -> >15m gap',
-    verdict: 'Continue Operation: GET MORE EVIDENCE (TTL expired)',
-    decision: 'Line engineer inspection requested',
+    observed: 'LOADED TP2=6.998 bar, Oil_temp=79.78 °C, LPS=1 (operational evidence) -> Active hold [SIMULATED]',
+    verdict: 'Continue Operation: WAIT (Documented maintenance hold [SIMULATED])',
+    decision: 'Pending Jul 16 00:00 maintenance',
     owner: 'OP-METRO-2',
-    exec: 'Confirmed',
-    outcome: 'Post-gap telemetry resumed at 08:09:59Z',
+    exec: 'Not confirmed',
+    outcome: 'Maint. recorded Jul 16 00:00 UTC',
   },
 ];
 

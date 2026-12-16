@@ -330,9 +330,9 @@ export const LiveFleetPage: React.FC = () => {
                     onChange={(e) => setSelectedEpisode(e.target.value)}
                   >
                     <option value="APR_18">Apr 18 Episode (Air Leak)</option>
-                    <option value="MAY_29">May 29–30 Episode (High Oil Temp)</option>
-                    <option value="JUN_05_08">Jun 5–8 Episode (LPS Fault &amp; Recovery)</option>
-                    <option value="FEB_HEALTHY">Feb 1 Baseline (Healthy)</option>
+                    <option value="JUN_05_08">Jun 5–8 Episode (Air Leak &amp; Maint. Jun 8 16:00)</option>
+                    <option value="JUL_15_16">Jul 15–16 Episode (Air Leak &amp; Maint. Jul 16 00:00)</option>
+                    <option value="FEB_HEALTHY">Feb 1 Normal Operating Period</option>
                   </select>
                 </div>
               ) : null}

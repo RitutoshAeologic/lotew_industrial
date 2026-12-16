@@ -385,12 +385,12 @@ def test_workspace_crud_and_scenarios_b_c(client: TestClient):
     assert len(client.get("/api/v1/industrial/claims").json()) >= 3
     assert client.get("/api/v1/industrial/operations/expiry-status?asset_id=APU-TRN-01").status_code == 200
 
-    # Scenario B (May 29): >900s silence gap at cutoff window 4 expires -> GET_MORE_EVIDENCE
+    # Scenario B (Jul 15-16): >900s silence gap at cutoff window 4 expires -> GET_MORE_EVIDENCE
     sb = client.post("/api/v1/industrial/replay/evaluate", json={"scenario_id": "SCENARIO_B", "cutoff_cycle": 4})
     assert sb.status_code == 200
     assert sb.json()["verdict"] == "GET_MORE_EVIDENCE"
 
-    # Scenario C (Jun 5-8): cutoff window 6 post-repair verified BL-v2 -> ACT for POST_REPAIR_RESTART
+    # Scenario C (Jun 5-8): cutoff window 6 post-repair verified BL-v2 -> ACT for Return to Service
     sc = client.post("/api/v1/industrial/replay/evaluate", json={"scenario_id": "SCENARIO_C", "cutoff_cycle": 6})
     assert sc.status_code == 200
     assert sc.json()["verdict"] == "ACT"

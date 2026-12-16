@@ -54,7 +54,7 @@ export const ActivityHistoryPage: React.FC = () => {
   if (apiHistory.length === 0) {
     items.push({
       title: 'Lotew evaluation issued',
-      detail: 'Evaluated Inspect Compressor, Continue Operation, Post-Repair Restart, Isolate / Repair at Window #4.',
+      detail: 'Evaluated Inspect Compressor, Continue Operation, Perform Repair, Return to Service at Window #4.',
     });
     items.push({
       title: 'Apr 18 compressor deviation delivered',

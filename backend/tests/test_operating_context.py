@@ -95,8 +95,14 @@ def test_offline_and_sensor_gap_classification():
     assert gap.operating_context == "SENSOR_GAP"
 
 
-def test_lps_1_and_oil_level_0_block_continue_with_wait():
-    """LPS == 1 or Oil_level == 0 (Verified UCI polarities) must yield WAIT restriction."""
+def test_lps_operational_evidence_vs_oil_level_and_maintenance_hold_wait():
+    """
+    Client rules (#3):
+    - LPS == 1 is relevant operational evidence (does NOT auto-force WAIT unless configured in ActionStandard).
+    - Oil_level == 0 triggers WAIT restriction.
+    - A documented active maintenance hold independently produces WAIT even when telemetry has expired,
+      and carries [SIMULATED] when maintenance_hold_is_simulated=True.
+    """
     engine = AuthorityEngine()
     t0 = datetime(2020, 6, 6, 19, 42, 0, tzinfo=timezone.utc)
     baseline = BaselineRecord(
@@ -108,30 +114,84 @@ def test_lps_1_and_oil_level_0_block_continue_with_wait():
         validity_status=BaselineValidityStatus.VERIFIED,
         independently_verified=True,
     )
-    for kw in ({"lps": 1.0, "oil_level": 1.0}, {"lps": 0.0, "oil_level": 0.0}):
-        obs = CausalObservationInput(
+    # 1. LPS == 1 inside otherwise nominal LOADED window -> ACT, with LPS=1 logged in evidence_available
+    obs_lps = CausalObservationInput(
+        tenant_id="metro_porto",
+        asset_id="APU-01",
+        profile_id="metropt3_air_compressor",
+        cycle_id=2,
+        event_time=t0,
+        ingestion_time=t0,
+        available_time=t0,
+        channels=_metro_channels(lps=1.0, oil_level=1.0),
+    )
+    res_lps = engine.evaluate(
+        ActionEvaluationRequest(
             tenant_id="metro_porto",
             asset_id="APU-01",
-            profile_id="metropt3_air_compressor",
-            cycle_id=2,
-            event_time=t0,
-            ingestion_time=t0,
-            available_time=t0,
-            channels=_metro_channels(**kw),
+            proposed_action=ProposedActionType.CONTINUE_OPERATION,
+            cutoff_time=t0 + timedelta(seconds=10),
+            cutoff_cycle=2,
+            observations=[obs_lps],
+            baseline=baseline,
         )
-        res = engine.evaluate(
-            ActionEvaluationRequest(
-                tenant_id="metro_porto",
-                asset_id="APU-01",
-                proposed_action=ProposedActionType.CONTINUE_OPERATION,
-                cutoff_time=t0 + timedelta(seconds=10),
-                cutoff_cycle=2,
-                observations=[obs],
-                baseline=baseline,
-            )
+    )
+    assert res_lps.verdict == AuthorityVerdict.ACT
+    assert any("LPS=1" in item for item in res_lps.evidence_available)
+
+    # 2. Oil_level == 0 -> WAIT
+    obs_oil = CausalObservationInput(
+        tenant_id="metro_porto",
+        asset_id="APU-01",
+        profile_id="metropt3_air_compressor",
+        cycle_id=2,
+        event_time=t0,
+        ingestion_time=t0,
+        available_time=t0,
+        channels=_metro_channels(lps=0.0, oil_level=0.0),
+    )
+    res_oil = engine.evaluate(
+        ActionEvaluationRequest(
+            tenant_id="metro_porto",
+            asset_id="APU-01",
+            proposed_action=ProposedActionType.CONTINUE_OPERATION,
+            cutoff_time=t0 + timedelta(seconds=10),
+            cutoff_cycle=2,
+            observations=[obs_oil],
+            baseline=baseline,
         )
-        assert res.verdict == AuthorityVerdict.WAIT
-        assert res.does_not_authorize_operation is True
+    )
+    assert res_oil.verdict == AuthorityVerdict.WAIT
+    assert res_oil.does_not_authorize_operation is True
+
+    # 3. Documented active maintenance hold [SIMULATED] independently yields WAIT even after 900s expiry
+    obs_fresh = CausalObservationInput(
+        tenant_id="metro_porto",
+        asset_id="APU-01",
+        profile_id="metropt3_air_compressor",
+        cycle_id=2,
+        event_time=t0,
+        ingestion_time=t0,
+        available_time=t0,
+        channels=_metro_channels(lps=0.0, oil_level=1.0),
+    )
+    res_hold = engine.evaluate(
+        ActionEvaluationRequest(
+            tenant_id="metro_porto",
+            asset_id="APU-01",
+            proposed_action=ProposedActionType.CONTINUE_OPERATION,
+            cutoff_time=t0 + timedelta(minutes=25),  # > 900s TTL
+            cutoff_cycle=4,
+            observations=[obs_fresh],
+            baseline=baseline,
+            active_maintenance_hold=True,
+            maintenance_hold_reason="Workshop valve inspection hold",
+            maintenance_hold_is_simulated=True,
+        )
+    )
+    assert res_hold.verdict == AuthorityVerdict.WAIT
+    assert res_hold.does_not_authorize_operation is True
+    assert "[SIMULATED]" in res_hold.rationale
 
 
 def test_startup_conflicting_and_inspect_without_baseline():

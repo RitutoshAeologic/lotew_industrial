@@ -601,13 +601,13 @@ def test_verify_signoff_reject_via_api_and_cross_tenant_guards(unauth_client, au
         == 403
     )
     assert (
-        unauth_client.get("/api/v1/industrial/claims/CLM-APUTRN01-2020-05/dossier", headers=ins_metro).status_code
+        unauth_client.get("/api/v1/industrial/claims/CLM-APUTRN01-2020-07/dossier", headers=ins_metro).status_code
         == 403
     )
 
     # 4. Assigned insurer downloads accurate scenario ZIP without DEMO/SIMULATED text
     dossier_res = unauth_client.get(
-        "/api/v1/industrial/claims/CLM-APUTRN01-2020-05/dossier",
+        "/api/v1/industrial/claims/CLM-APUTRN01-2020-07/dossier",
         headers=ins_iberia,
     )
     assert dossier_res.status_code == 200

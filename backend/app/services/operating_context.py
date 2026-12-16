@@ -8,8 +8,8 @@ Classifies air compressor telemetry windows into:
 - SENSOR_GAP (time gap > gap_threshold_seconds, missing/corrupt primary sensors)
 
 Verified UCI MetroPT-3 signal polarities:
-- LPS == 1       -> Low Pressure Switch Alert (WAIT safety restriction)
-- Oil_level == 0 -> Low Oil Level Alert (WAIT safety restriction; 1 = Normal Oil)
+- LPS == 1       -> Low Pressure Switch signal (operational evidence; WAIT only if configured in ActionStandard)
+- Oil_level == 0 -> Low Oil Level Alert (WAIT operational safety restriction; 1 = Normal Oil)
 """
 
 from __future__ import annotations
@@ -36,6 +36,7 @@ class ContextClassificationResult(BaseModel):
     is_active_loaded: bool = False
     is_healthy_for_maturation: bool = False
     wait_restrictions: List[str] = Field(default_factory=list)
+    operational_signals: List[str] = Field(default_factory=list)
     missing_or_faulty_channels: List[str] = Field(default_factory=list)
     gap_seconds: Optional[float] = None
     rationale: str = ""
@@ -108,12 +109,15 @@ def classify_operating_context(
         if _is_fault(channel_values, req) or _extract_value(channel_values, req) is None:
             faulty.append(req)
 
-    # Check safety WAIT switches even before mode split
+    # Track operational signals vs explicit WAIT restrictions
     wait_flags: List[str] = []
+    ops_signals: List[str] = []
     lps_val = _extract_value(channel_values, "LPS")
     oil_lvl = _extract_value(channel_values, "Oil_level")
     if lps_val is not None and lps_val >= 0.5:
-        wait_flags.append("LPS=1 (Low Pressure Switch alert active)")
+        # Client clarification #3: active LPS is treated as relevant operational evidence,
+        # not an automatic universal WAIT unless configured in the applicable ActionStandard.
+        ops_signals.append("LPS=1 (Low Pressure Switch active — operational evidence)")
     if oil_lvl is not None and oil_lvl < 0.5:
         wait_flags.append("Oil_level=0 (Low oil level alert active)")
 
@@ -129,6 +133,7 @@ def classify_operating_context(
             is_active_loaded=False,
             is_healthy_for_maturation=False,
             wait_restrictions=wait_flags,
+            operational_signals=ops_signals,
             missing_or_faulty_channels=faulty,
             gap_seconds=computed_gap,
             rationale=f"SENSOR_GAP ({'; '.join(reasons)}).",
@@ -157,6 +162,7 @@ def classify_operating_context(
             is_active_loaded=is_loaded,
             is_healthy_for_maturation=in_healthy_loaded,
             wait_restrictions=wait_flags,
+            operational_signals=ops_signals,
             gap_seconds=computed_gap,
             rationale=f"{supplied_context} (Directly Supplied; TP2={tp2:.2f} bar, Motor_current={motor_current:.2f} A).",
         )
@@ -171,6 +177,7 @@ def classify_operating_context(
             is_active_loaded=False,
             is_healthy_for_maturation=False,
             wait_restrictions=wait_flags,
+            operational_signals=ops_signals,
             gap_seconds=computed_gap,
             rationale=(
                 f"CONFLICTING signals (COMP={comp_valve}, Motor_current={motor_current:.2f} A, TP2={tp2:.2f} bar)."
@@ -185,6 +192,7 @@ def classify_operating_context(
             is_active_loaded=False,
             is_healthy_for_maturation=False,
             wait_restrictions=wait_flags,
+            operational_signals=ops_signals,
             gap_seconds=computed_gap,
             rationale=f"OFFLINE (Motor_current={motor_current:.2f} A < 1.0 A).",
         )
@@ -197,6 +205,7 @@ def classify_operating_context(
             is_active_loaded=False,
             is_healthy_for_maturation=False,
             wait_restrictions=wait_flags,
+            operational_signals=ops_signals,
             gap_seconds=computed_gap,
             rationale=(
                 f"STARTUP inrush transient (Motor_current={motor_current:.2f} A >= 8.4 A). "
@@ -212,6 +221,7 @@ def classify_operating_context(
             is_active_loaded=False,
             is_healthy_for_maturation=False,
             wait_restrictions=wait_flags,
+            operational_signals=ops_signals,
             gap_seconds=computed_gap,
             rationale=(
                 f"UNLOADED idling (COMP=1, TP2={tp2:.2f} bar, Motor_current={motor_current:.2f} A). "
@@ -233,6 +243,7 @@ def classify_operating_context(
         is_active_loaded=True,
         is_healthy_for_maturation=in_healthy_loaded,
         wait_restrictions=wait_flags,
+        operational_signals=ops_signals,
         gap_seconds=computed_gap,
         rationale=(
             f"LOADED compression (COMP=0, TP2={tp2:.2f} bar, Oil_temp={oil_temp:.1f} degC, "

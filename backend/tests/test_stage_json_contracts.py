@@ -110,7 +110,7 @@ def test_authority_evaluate_three_verdicts_contract() -> None:
     assert act_body["verdict"] == "ACT"
     assert len(act_body["canonical_data_sha256"]) == 64
 
-    # 2. WAIT (LPS=1 with verified baseline)
+    # 2. WAIT (documented active maintenance hold + LOADED anomaly with verified baseline)
     r_wait = client.post(
         "/api/v1/industrial/authority/evaluate",
         headers=hdr,

@@ -199,7 +199,7 @@ class WorkspaceStore:
                 "operating_context": "LOADED",
                 "components": ["Air Compressor", "Dryer Valve DV", "LPS Switch"],
                 "status": "In operation",
-                "last": "May 29 Episode · Window #6",
+                "last": "Jul 15–16 Episode · Window #6",
             },
             {
                 "asset_id": "APU-TRN-04",
@@ -255,15 +255,15 @@ class WorkspaceStore:
                 "replay_scope": "CLAIM_WINDOW_ONLY",
             },
             {
-                "claim_id": "CLM-APUTRN01-2020-05",
+                "claim_id": "CLM-APUTRN01-2020-07",
                 "tenant_id": "metro_porto",
                 "asset_id": "APU-TRN-01",
                 "rental_party": "Metro do Porto — Line 3 Fleet",
-                "component": "High Oil Temp & LPS Fault Progression (May 29–30, 2020)",
+                "component": "Air Leak & Jul 16 Maintenance (Jul 15 14:30–19:00; Maint. Jul 16 00:00)",
                 "amount_demo_usd": 22800.0,
-                "status": "Evidence Audit · May 29–30 Episode",
-                "incident_start_time": "2020-05-29T18:00:00Z",
-                "incident_end_time": "2020-05-30T12:00:00Z",
+                "status": "Evidence Audit · Jul 15–16 Episode",
+                "incident_start_time": "2020-07-15T14:30:00Z",
+                "incident_end_time": "2020-07-16T04:00:00Z",
                 "lead_in_hours": 24,
                 "assigned_insurer_id": "INS-IBERIA-02",
                 "assigned_insurer_name": "Iberian Rail Underwriters",
@@ -275,10 +275,10 @@ class WorkspaceStore:
                 "tenant_id": "metro_porto",
                 "asset_id": "APU-TRN-01",
                 "rental_party": "Metro do Porto — Line 3 Fleet",
-                "component": "Air Leak Repair & Post-Repair Restart (Jun 5–8, 2020)",
+                "component": "Air Leak (Jun 5 10:00–Jun 7 14:30) & Maint. Jun 8 16:00 — Return to Service",
                 "amount_demo_usd": 9600.0,
-                "status": "Post-Repair Baseline v2 Verification",
-                "incident_start_time": "2020-06-05T08:00:00Z",
+                "status": "Post-Intervention Baseline v2 Review",
+                "incident_start_time": "2020-06-05T10:00:00Z",
                 "incident_end_time": "2020-06-08T23:59:59Z",
                 "lead_in_hours": 24,
                 "assigned_insurer_id": "INS-EURO-03",
@@ -823,9 +823,13 @@ async def get_asset_baseline(
             "maturation_stage": bl.maturation_stage,
             "clean_active_windows": bl.clean_active_windows,
             "required_active_windows": bl.required_active_windows,
+            "intervention_documented": bl.intervention_documented,
+            "intervention_reference": bl.intervention_reference,
+            "inspection_requirements_satisfied": bl.inspection_requirements_satisfied,
             "independently_verified": bl.independently_verified,
             "signoff_actor": bl.signoff_actor,
             "signoff_at": bl.signoff_at.isoformat() if bl.signoff_at else None,
+            "signoff_is_simulated": bl.signoff_is_simulated,
             "note": bl.baseline_origin,
             "channels": store.baselines.get("APU-TRN-01", {}).get("channels", []),
         }
@@ -897,13 +901,17 @@ async def verify_baseline_signoff(
         baseline_id=req.baseline_id,
         verifier_id=current_user.email,
         approve=req.approve,
+        is_simulated=req.is_simulated,
+        intervention_documented=req.intervention_documented,
+        intervention_reference=req.intervention_reference,
+        inspection_requirements_satisfied=req.inspection_requirements_satisfied,
     )
     event_type = "BASELINE_V2_SIGNOFF" if req.approve else "BASELINE_V2_REVIEW_REQUIRED"
     get_supabase_workspace_client().insert_linked_event(
         event_id=f"signoff_{uuid4().hex[:10]}",
         record_id=checked.baseline_id,
         event_type=event_type,
-        detail=f"{req.notes or 'Post-repair inspection recorded'} ({checked.clean_active_windows}/{checked.required_active_windows} clean windows)",
+        detail=f"{req.notes or 'Post-repair inspection recorded'} ({checked.clean_active_windows}/{checked.required_active_windows} clean windows){' [SIMULATED]' if req.is_simulated else ''}",
         recorded_by=current_user.email,
     )
     is_promoted = checked.validity_status.value == "VERIFIED"
@@ -912,7 +920,7 @@ async def verify_baseline_signoff(
     elif is_promoted:
         msg = f"{checked.baseline_id} verified and promoted ({checked.clean_active_windows}/{checked.required_active_windows} LOADED windows)."
     else:
-        msg = f"Stage-2 sign-off recorded for {checked.baseline_id}; awaiting Stage-1 completion ({checked.clean_active_windows}/{checked.required_active_windows} clean LOADED windows)."
+        msg = f"Technical sign-off recorded for {checked.baseline_id}; pending review until all 4 Baseline v2 conditions are satisfied."
     return PostRepairSignoffResponse(
         baseline_id=checked.baseline_id,
         asset_id=checked.asset_id,
@@ -920,9 +928,13 @@ async def verify_baseline_signoff(
         maturation_stage=checked.maturation_stage,
         clean_active_windows=checked.clean_active_windows,
         required_active_windows=checked.required_active_windows,
+        intervention_documented=checked.intervention_documented,
+        intervention_reference=checked.intervention_reference,
+        inspection_requirements_satisfied=checked.inspection_requirements_satisfied,
         independently_verified=checked.independently_verified,
         signoff_actor=checked.signoff_actor,
         signoff_at=checked.signoff_at,
+        signoff_is_simulated=checked.signoff_is_simulated,
         message=msg,
     )
 
@@ -936,14 +948,15 @@ def _metropt_episode_telemetry(asset_id: str, episode: str = "APR_18") -> Dict[s
     ep_map = {
         "APU-TRN-01": episode or "APR_18",
         "APU-TRN-02": "FEB_HEALTHY",
-        "APU-TRN-03": "MAY_29",
+        "APU-TRN-03": "JUL_15_16",
         "APU-TRN-04": "JUN_05_08",
         "APU-01": episode or "APR_18",
         "APU-02": "FEB_HEALTHY",
-        "APU-03": "MAY_29",
+        "APU-03": "JUL_15_16",
         "APU-04": "JUN_05_08",
     }
-    ep_key = ep_map.get(asset_id, episode or "APR_18")
+    raw_ep = ep_map.get(asset_id, episode or "APR_18")
+    ep_key = "JUL_15_16" if raw_ep == "MAY_29" else raw_ep
     try:
         df = adapter.load_episode_dataframe(episode_id=ep_key)
     except Exception:
@@ -952,9 +965,9 @@ def _metropt_episode_telemetry(asset_id: str, episode: str = "APR_18") -> Dict[s
     if df is not None and df.height > 0:
         # Build chronological ~5-minute window summary points up to 12 points for crisp SVG chart
         windows = adapter.build_window_slices(df, window_seconds=300)
-        # Pick representative slice around active fault / deviation if APR_18/MAY_29/JUN_05_08
+        # Pick representative slice around active fault / deviation if APR_18/JUL_15_16/JUN_05_08
         if len(windows) > 12:
-            if ep_key in ("APR_18", "MAY_29"):
+            if ep_key in ("APR_18", "JUL_15_16"):
                 start = min(max(0, len(windows) // 4), len(windows) - 12)
                 sample_windows = windows[start : start + 12]
             else:
@@ -1514,8 +1527,8 @@ def _parse_iso_dt(val: Optional[str]) -> Optional[datetime]:
 def _claim_episode_key(claim: Dict[str, Any]) -> str:
     start_s = str(claim.get("incident_start_time") or "")
     cid = str(claim.get("claim_id") or "")
-    if "2020-05" in start_s or "2020-05" in cid:
-        return "MAY_29"
+    if "2020-07" in start_s or "2020-07" in cid or "2020-05" in start_s or "2020-05" in cid:
+        return "JUL_15_16"
     if "2020-06" in start_s or "2020-06" in cid:
         return "JUN_05_08"
     return "APR_18"

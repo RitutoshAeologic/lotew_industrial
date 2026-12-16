@@ -54,9 +54,13 @@ class BaselineRecord(BaseModel):
     stable_cycles_observed: int = 0
     clean_active_windows: int = 0
     required_active_windows: int = 6
+    intervention_documented: bool = False
+    intervention_reference: Optional[str] = None
+    inspection_requirements_satisfied: bool = False
     independently_verified: bool = False
     signoff_actor: Optional[str] = None
     signoff_at: Optional[datetime] = None
+    signoff_is_simulated: bool = False
     maturation_stage: str = "NOT_STARTED"
     recorded_at: datetime = Field(default_factory=utc_now)
 
@@ -118,6 +122,9 @@ class ActionEvaluationRequest(BaseModel):
     observations: List[CausalObservationInput]
     baseline: Optional[BaselineRecord] = None
     state_confidence: Optional[float] = None  # Descriptive only; cannot override missing requirements
+    active_maintenance_hold: bool = False
+    maintenance_hold_reason: Optional[str] = None
+    maintenance_hold_is_simulated: bool = False
     simulate_engine_failure: bool = False
 
 

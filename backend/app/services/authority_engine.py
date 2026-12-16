@@ -42,8 +42,9 @@ FROZEN_ACTION_STANDARDS: Dict[ProposedActionType, ActionStandardRule] = {
             "tp2_min_bar": 7.5,
             "oil_temp_max_c": 75.0,
             "dv_pressure_max_bar": 1.0,
+            "restrict_on_lps": False,
         },
-        rule_source="PROVISIONAL_ILLUSTRATIVE (MetroPT-3 Compressor Inspection Standard)",
+        rule_source="PROVISIONAL_ILLUSTRATIVE (MetroPT-3 Inspect Compressor Standard)",
     ),
     ProposedActionType.CONTINUE_OPERATION: ActionStandardRule(
         action=ProposedActionType.CONTINUE_OPERATION,
@@ -61,8 +62,9 @@ FROZEN_ACTION_STANDARDS: Dict[ProposedActionType, ActionStandardRule] = {
             "tp2_min_bar": 7.5,
             "oil_temp_max_c": 75.0,
             "dv_pressure_max_bar": 1.0,
+            "restrict_on_lps": False,
         },
-        rule_source="PROVISIONAL_ILLUSTRATIVE (MetroPT-3 Compressor Continue Operation / 900s TTL)",
+        rule_source="PROVISIONAL_ILLUSTRATIVE (Continue Operation · configurable 900s illustrative telemetry freshness limit)",
     ),
     ProposedActionType.POST_REPAIR_RESTART: ActionStandardRule(
         action=ProposedActionType.POST_REPAIR_RESTART,
@@ -80,8 +82,9 @@ FROZEN_ACTION_STANDARDS: Dict[ProposedActionType, ActionStandardRule] = {
             "tp2_min_bar": 7.5,
             "oil_temp_max_c": 75.0,
             "dv_pressure_max_bar": 1.0,
+            "restrict_on_lps": False,
         },
-        rule_source="PROVISIONAL_ILLUSTRATIVE (Two-Stage BL-v2 Maturation: 6 Clean Windows + Sign-Off)",
+        rule_source="PROVISIONAL_ILLUSTRATIVE (Return to Service · separate from Baseline v2 validation)",
     ),
     ProposedActionType.ISOLATE_OR_REPAIR: ActionStandardRule(
         action=ProposedActionType.ISOLATE_OR_REPAIR,
@@ -99,8 +102,9 @@ FROZEN_ACTION_STANDARDS: Dict[ProposedActionType, ActionStandardRule] = {
             "tp2_critical_min_bar": 7.0,
             "oil_temp_max_c": 75.0,
             "dv_pressure_max_bar": 1.0,
+            "restrict_on_lps": False,
         },
-        rule_source="PROVISIONAL_ILLUSTRATIVE (Corroborated Critical Fault Isolation Standard)",
+        rule_source="PROVISIONAL_ILLUSTRATIVE (Perform Repair · Corroborated Critical Fault Standard)",
     ),
     # Legacy Hydraulic ActionStandards preserved for backwards compatibility & A01-A10 compliance suite
     ProposedActionType.INSPECT_PUMP: ActionStandardRule(
@@ -216,11 +220,18 @@ def evaluate_baseline_validity(
         updated.maturation_stage = "STAGE_1_COLLECTING_WINDOWS"
         updated.drift_status = "UNKNOWN_POST_REPAIR"
     elif is_post_repair_v2:
-        # Two-Stage Baseline v2 Maturation (PROVISIONAL_ILLUSTRATIVE: 6 clean LOADED windows + human sign-off)
+        # Candidate Baseline v2 stays pending review until all 4 conditions are met:
+        # 1) intervention documented, 2) sufficient comparable post-intervention telemetry (6 windows / 30m),
+        # 3) applicable inspection/verification requirements satisfied, 4) authorized technical sign-off.
         if updated.clean_active_windows < updated.required_active_windows:
             updated.validity_status = BaselineValidityStatus.UNVERIFIED_STABILITY
             updated.maturation_stage = "STAGE_1_COLLECTING_WINDOWS"
-        elif not updated.independently_verified or not updated.signoff_actor:
+        elif (
+            not updated.intervention_documented
+            or not updated.inspection_requirements_satisfied
+            or not updated.independently_verified
+            or not updated.signoff_actor
+        ):
             updated.validity_status = BaselineValidityStatus.REVIEW_REQUIRED
             updated.maturation_stage = "STAGE_2_AWAITING_SIGNOFF"
         else:
@@ -386,14 +397,22 @@ class AuthorityEngine:
         else:
             missing_evidence_cross = []
 
+        sim_suffix = " [SIMULATED]" if latest.is_simulated else ""
         evidence_available = [
-            f"{k}={v.value} {v.unit} [group={v.provenance_group}, {v.corroboration_status}]"
+            f"{k}={v.value} {v.unit} [group={v.provenance_group}, {v.corroboration_status}]{sim_suffix}"
             for k, v in usable_channels.items()
         ]
         evidence_available.append(f"OperatingContext={effective_context} [{ctx.provenance}] ({ctx.rationale})")
+        for op_sig in ctx.operational_signals:
+            evidence_available.append(f"{op_sig}{sim_suffix}")
+        if req.active_maintenance_hold:
+            hold_tag = " [SIMULATED]" if req.maintenance_hold_is_simulated else ""
+            evidence_available.append(
+                f"ActiveMaintenanceHold=TRUE ({req.maintenance_hold_reason or 'Documented active maintenance hold'}){hold_tag}"
+            )
         if latest.independent_inspection_present:
             evidence_available.append(
-                f"Independent physical inspection [group={latest.inspection_provenance_group}]"
+                f"Independent physical inspection [group={latest.inspection_provenance_group}]{sim_suffix}"
             )
         if req.state_confidence is not None:
             evidence_available.append(f"Descriptive state_confidence={req.state_confidence:.2f} (non-authoritative)")
@@ -422,12 +441,17 @@ class AuthorityEngine:
             is_v2_baseline = ("v2" in baseline_checked.baseline_version.lower()) or (
                 "post-repair" in baseline_checked.baseline_origin.lower()
             )
-            if is_v2_baseline and baseline_checked.clean_active_windows < baseline_checked.required_active_windows:
-                missing_evidence.append(
-                    f"BASELINE_V2_STAGE_1_WINDOWS ({baseline_checked.clean_active_windows}/{baseline_checked.required_active_windows} clean active LOADED windows)"
-                )
-            elif is_v2_baseline and not baseline_checked.independently_verified:
-                missing_evidence.append("BASELINE_V2_STAGE_2_SIGNOFF (independent human sign-off required)")
+            if is_v2_baseline:
+                if not baseline_checked.intervention_documented:
+                    missing_evidence.append("BASELINE_V2_INTERVENTION_DOCUMENTED")
+                if baseline_checked.clean_active_windows < baseline_checked.required_active_windows:
+                    missing_evidence.append(
+                        f"BASELINE_V2_STAGE_1_WINDOWS ({baseline_checked.clean_active_windows}/{baseline_checked.required_active_windows} clean active LOADED windows)"
+                    )
+                if not baseline_checked.inspection_requirements_satisfied:
+                    missing_evidence.append("BASELINE_V2_INSPECTION_REQUIREMENTS")
+                if not baseline_checked.independently_verified or not baseline_checked.signoff_actor:
+                    missing_evidence.append("BASELINE_V2_STAGE_2_SIGNOFF (authorized technical sign-off required)")
             else:
                 missing_evidence.append(f"VERIFIED_BASELINE (current={baseline_checked.validity_status.value})")
 
@@ -438,14 +462,33 @@ class AuthorityEngine:
         tp2_crit = float(rules.get("tp2_critical_min_bar", 7.0))
         oil_max = float(rules.get("oil_temp_max_c", 75.0))
         dv_max = float(rules.get("dv_pressure_max_bar", 1.0))
+        restrict_on_lps = bool(rules.get("restrict_on_lps", False))
         ps1_insp = float(rules.get("ps1_inspect_min_bar", 150.0))
         fs1_insp = float(rules.get("fs1_inspect_min_lmin", 18.5))
         ps1_repl = float(rules.get("ps1_replace_min_bar", 146.0))
         fs1_repl = float(rules.get("fs1_replace_min_lmin", 18.0))
         req_cycles = int(rules.get("consecutive_cycles", 4))
 
-        # Determine verdict (A06: state_confidence cannot compensate for missing mandatory evidence)
-        if missing_evidence:
+        effective_wait_restrictions = list(ctx.wait_restrictions)
+        if restrict_on_lps and ctx.operational_signals:
+            effective_wait_restrictions.extend(ctx.operational_signals)
+
+        # Client rule #3: A documented active maintenance hold independently supports WAIT
+        # for operational authorization even when telemetry has expired.
+        if req.active_maintenance_hold and req.proposed_action in (
+            ProposedActionType.CONTINUE_OPERATION,
+            ProposedActionType.POST_REPAIR_RESTART,
+        ):
+            hold_tag = " [SIMULATED]" if req.maintenance_hold_is_simulated else ""
+            hold_reason = req.maintenance_hold_reason or "Documented active maintenance hold"
+            verdict = AuthorityVerdict.WAIT
+            rationale = (
+                f"Documented active maintenance hold ({hold_reason}){hold_tag} independently blocks "
+                f"{req.proposed_action.value} under {std.standard_id}. WAIT does NOT authorize operation."
+            )
+            what_would_change = "Clear active maintenance hold and re-verify required telemetry/baseline."
+            does_not_authorize = True
+        elif missing_evidence:
             verdict = AuthorityVerdict.GET_MORE_EVIDENCE
             rationale = (
                 f"Cannot establish {req.proposed_action.value} under {std.standard_id} v{std.version}: "
@@ -511,11 +554,11 @@ class AuthorityEngine:
                 )
                 what_would_change = f"Compressor enters LOADED state (COMP=0) with TP2 < {tp2_min} bar, Oil_temperature > {oil_max} degC, or DV_pressure > {dv_max} bar."
                 does_not_authorize = True
-            elif tp2 < tp2_min or oil_temp > oil_max or dv_p > dv_max or ctx.wait_restrictions:
+            elif tp2 < tp2_min or oil_temp > oil_max or dv_p > dv_max or effective_wait_restrictions or ctx.operational_signals:
                 verdict = AuthorityVerdict.ACT
                 rationale = (
                     f"Fresh LOADED compressor deviation (TP2={tp2:.2f} bar, Oil_temperature={oil_temp:.1f} degC, "
-                    f"DV_pressure={dv_p:.2f} bar) satisfies {std.standard_id} for technical inspection."
+                    f"DV_pressure={dv_p:.2f} bar) satisfies {std.standard_id} for Inspect Compressor."
                 )
                 what_would_change = "Deviation clearing inside LOADED reference band or window expiry."
                 does_not_authorize = False
@@ -531,22 +574,22 @@ class AuthorityEngine:
         elif req.proposed_action == ProposedActionType.POST_REPAIR_RESTART:
             tp2 = usable_channels["TP2"].value or 0.0
             oil_temp = usable_channels["Oil_temperature"].value or 0.0
-            if ctx.wait_restrictions:
+            if effective_wait_restrictions:
                 verdict = AuthorityVerdict.WAIT
                 rationale = (
-                    f"Active safety switch restriction ({'; '.join(ctx.wait_restrictions)}) blocks restart "
+                    f"Active restriction ({'; '.join(effective_wait_restrictions)}) blocks Return to Service "
                     "even after BL-v2 verification. WAIT does NOT authorize restart."
                 )
-                what_would_change = "Clear LPS=0 and restore Oil_level=1 before re-evaluating."
+                what_would_change = "Clear operational/safety restriction (e.g. Oil_level=1, maintenance hold cleared) before re-evaluating."
                 does_not_authorize = True
             elif effective_context == "LOADED" and tp2 >= tp2_min and oil_temp <= oil_max:
                 verdict = AuthorityVerdict.ACT
                 rationale = (
-                    f"Two-stage Baseline v2 verified ({baseline_checked.clean_active_windows}/{baseline_checked.required_active_windows} "
-                    f"clean windows + independent sign-off by {baseline_checked.signoff_actor}), LPS=0, Oil_level=1, "
-                    f"and nominal LOADED telemetry satisfy {std.standard_id} for post-repair restart (TTL {ttl_seconds}s)."
+                    f"Baseline v2 validated ({baseline_checked.clean_active_windows}/{baseline_checked.required_active_windows} "
+                    f"clean windows, intervention={baseline_checked.intervention_reference or 'documented'}, sign-off={baseline_checked.signoff_actor}), "
+                    f"Oil_level=1, and nominal LOADED telemetry satisfy {std.standard_id} for Return to Service (illustrative TTL {ttl_seconds}s)."
                 )
-                what_would_change = f"TTL expiry (> {ttl_seconds}s without fresh data), LPS=1, Oil_level=0, or pressure/temp deviation."
+                what_would_change = f"TTL expiry (> {ttl_seconds}s without fresh data), Oil_level=0, maintenance hold, or pressure/temp deviation."
                 does_not_authorize = False
                 expires_at = latest.available_time + timedelta(seconds=ttl_seconds)
             else:
@@ -561,20 +604,20 @@ class AuthorityEngine:
             tp2 = usable_channels["TP2"].value or 0.0
             oil_temp = usable_channels["Oil_temperature"].value or 0.0
             dv_p = usable_channels["DV_pressure"].value or 0.0
-            if (effective_context == "LOADED" and (tp2 < tp2_crit or oil_temp > oil_max or dv_p > dv_max)) or ctx.wait_restrictions:
+            if (effective_context == "LOADED" and (tp2 < tp2_crit or oil_temp > oil_max or dv_p > dv_max)) or effective_wait_restrictions:
                 verdict = AuthorityVerdict.ACT
                 rationale = (
-                    f"Independent inspection corroborates severe LOADED fault or safety lock "
-                    f"(TP2={tp2:.2f} bar, Oil_temperature={oil_temp:.1f} degC, flags={ctx.wait_restrictions}). "
-                    f"Authorized to isolate/repair under {std.standard_id}."
+                    f"Independent inspection corroborates severe LOADED fault or restriction "
+                    f"(TP2={tp2:.2f} bar, Oil_temperature={oil_temp:.1f} degC, restrictions={effective_wait_restrictions}). "
+                    f"Authorized to Perform Repair under {std.standard_id}."
                 )
                 what_would_change = "Post-repair re-baselining completion."
                 does_not_authorize = False
             else:
                 verdict = AuthorityVerdict.WAIT
                 rationale = (
-                    "Independent inspection present, but sustained critical compressor isolation thresholds "
-                    f"(LOADED TP2 < {tp2_crit} bar, Oil_temperature > {oil_max} degC, or active safety lock) are not met."
+                    "Independent inspection present, but sustained critical compressor repair thresholds "
+                    f"(LOADED TP2 < {tp2_crit} bar, Oil_temperature > {oil_max} degC, or active restriction) are not met."
                 )
                 what_would_change = "Escalating LOADED fault corroborated across channels and inspection."
                 does_not_authorize = True
@@ -600,13 +643,13 @@ class AuthorityEngine:
             tp2 = usable_channels["TP2"].value or 0.0
             oil_temp = usable_channels["Oil_temperature"].value or 0.0
             dv_p = usable_channels["DV_pressure"].value if "DV_pressure" in usable_channels and usable_channels["DV_pressure"].value is not None else 0.0
-            if ctx.wait_restrictions:
+            if effective_wait_restrictions:
                 verdict = AuthorityVerdict.WAIT
                 rationale = (
-                    f"Active compressor safety restriction ({'; '.join(ctx.wait_restrictions)}) prohibits continued operation "
+                    f"Active compressor restriction ({'; '.join(effective_wait_restrictions)}) prohibits continued operation "
                     f"under {std.standard_id}. WAIT does NOT authorize continued operation."
                 )
-                what_would_change = "Clear LPS=0, restore Oil_level=1, and ingest fresh qualified LOADED window."
+                what_would_change = "Restore Oil_level=1, clear any restriction/hold, and ingest fresh qualified LOADED window."
                 does_not_authorize = True
             elif effective_context == "LOADED" and (tp2 < tp2_min or oil_temp > oil_max or dv_p > dv_max):
                 verdict = AuthorityVerdict.WAIT
@@ -619,10 +662,10 @@ class AuthorityEngine:
             else:
                 verdict = AuthorityVerdict.ACT
                 rationale = (
-                    f"Verified baseline, fresh {effective_context} compressor channels, LPS=0, and Oil_level=1 satisfy "
-                    f"{std.standard_id} (provisional TTL {ttl_seconds}s)."
+                    f"Verified baseline, fresh {effective_context} compressor channels, Oil_level=1, and no active hold satisfy "
+                    f"{std.standard_id} (illustrative Continue Operation TTL {ttl_seconds}s)."
                 )
-                what_would_change = f"TTL expiry (> {ttl_seconds}s without fresh data), LPS=1, Oil_level=0, or LOADED deviation."
+                what_would_change = f"TTL expiry (> {ttl_seconds}s without fresh data), active maintenance hold, Oil_level=0, or LOADED deviation."
                 does_not_authorize = False
                 expires_at = latest.available_time + timedelta(seconds=ttl_seconds)
 

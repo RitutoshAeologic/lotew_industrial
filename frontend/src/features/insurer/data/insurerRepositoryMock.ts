@@ -19,8 +19,8 @@ export const insurerRepositoryMock: InsurerRepository = {
   async getClaims(): Promise<ClaimItem[]> {
     return [
       { claim_id: 'CLM-APU01-2020-04', asset_id: 'APU-TRN-01', rental_party: 'Metro do Porto — Line 3 Fleet', component: 'Air Leak / Pneumatic Pressure Loss (Apr 18, 2020)', amount_demo_usd: 14200, status: 'Under Claim Replay Review · Apr 18 Episode' },
-      { claim_id: 'CLM-APU01-2020-05', asset_id: 'APU-TRN-01', rental_party: 'Metro do Porto — Line 3 Fleet', component: 'High Oil Temp & Air Leak Progression (May 29–30, 2020)', amount_demo_usd: 22800, status: 'Evidence Audit · May 29–30 Episode' },
-      { claim_id: 'CLM-APU01-2020-06', asset_id: 'APU-TRN-01', rental_party: 'Metro do Porto — Line 3 Fleet', component: 'Air Leak Repair & Post-Repair Restart (Jun 5–8, 2020)', amount_demo_usd: 9600, status: 'Post-Repair Baseline v2 Verification' },
+      { claim_id: 'CLM-APU01-2020-07', asset_id: 'APU-TRN-01', rental_party: 'Metro do Porto — Line 3 Fleet', component: 'Air Leak & Jul 16 Maintenance (Jul 15 14:30–19:00; Maint. Jul 16 00:00)', amount_demo_usd: 22800, status: 'Evidence Audit · Jul 15–16 Episode' },
+      { claim_id: 'CLM-APU01-2020-06', asset_id: 'APU-TRN-01', rental_party: 'Metro do Porto — Line 3 Fleet', component: 'Air Leak (Jun 5 10:00–Jun 7 14:30) & Maint. Jun 8 16:00 — Return to Service', amount_demo_usd: 9600, status: 'Post-Intervention Baseline v2 Review' },
     ];
   },
 

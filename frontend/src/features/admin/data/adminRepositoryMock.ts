@@ -47,7 +47,7 @@ let mockUsers: UserItem[] = [
 const mockAssets: AssetItem[] = [
   { asset_id: 'APU-TRN-01', tenant: 'Metro do Porto — Fleet Engineering', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'LOADED', components: ['Air Compressor', 'Dryer Towers', 'Oil Cooling Circuit'], last: 'Apr 18 · W.4', status: 'Active' },
   { asset_id: 'APU-TRN-02', tenant: 'Metro do Porto — Fleet Engineering', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'UNLOADED', components: ['Air Compressor', 'Dryer Towers'], last: 'Feb 1 · W.1', status: 'Active' },
-  { asset_id: 'APU-TRN-03', tenant: 'Metro Operations Control', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'LOADED', components: ['Air Compressor', 'Dryer Valve DV'], last: 'May 29 · W.6', status: 'In operation' },
+  { asset_id: 'APU-TRN-03', tenant: 'Metro Operations Control', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'LOADED', components: ['Air Compressor', 'Dryer Valve DV'], last: 'Jul 15–16 · W.6', status: 'In operation' },
   { asset_id: 'APU-TRN-04', tenant: 'Metro Operations Control', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'SENSOR_GAP', components: ['Air Compressor', 'Oil Level Sensor'], last: 'Jun 5–8 · W.2', status: 'Inspection due' },
 ];
 

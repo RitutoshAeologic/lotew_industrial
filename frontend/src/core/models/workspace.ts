@@ -155,9 +155,13 @@ export interface AssetBaselineResponse {
   maturation_stage?: string;
   clean_active_windows?: number;
   required_active_windows?: number;
+  intervention_documented?: boolean;
+  intervention_reference?: string | null;
+  inspection_requirements_satisfied?: boolean;
   independently_verified?: boolean;
   signoff_actor?: string | null;
   signoff_at?: string | null;
+  signoff_is_simulated?: boolean;
   note: string;
   channels: Array<{
     channel: string;

@@ -25,7 +25,7 @@ router = APIRouter(
 
 _FALLBACK_EVIDENCE_CLAIMS = [
     {"claim_id": "CLM-APUTRN01-2020-04", "tenant_id": "metro_porto", "asset_id": "APU-TRN-01", "assigned_insurer_id": "INS-METRO-01"},
-    {"claim_id": "CLM-APUTRN01-2020-05", "tenant_id": "metro_porto", "asset_id": "APU-TRN-01", "assigned_insurer_id": "INS-IBERIA-02"},
+    {"claim_id": "CLM-APUTRN01-2020-07", "tenant_id": "metro_porto", "asset_id": "APU-TRN-01", "assigned_insurer_id": "INS-IBERIA-02"},
     {"claim_id": "CLM-APUTRN01-2020-06", "tenant_id": "metro_porto", "asset_id": "APU-TRN-01", "assigned_insurer_id": "INS-EURO-03"},
 ]
 

@@ -94,7 +94,7 @@ export const ClaimReplayPage: React.FC = () => {
         setClaimTimeline(data);
         setClaimScopeError(null);
         const ep = String(data?.episode_key || 'APR_18');
-        if (ep === 'MAY_29') setScenarioId('B');
+        if (ep === 'JUL_15_16' || ep === 'MAY_29') setScenarioId('B');
         else if (ep === 'JUN_05_08') setScenarioId('C');
         else setScenarioId('A');
       })

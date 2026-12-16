@@ -243,7 +243,7 @@ export const LiveEvaluationPanel: React.FC<LiveEvaluationPanelProps> = ({ showHi
       extra={<StatusTag label="PROVISIONAL_ILLUSTRATIVE" tone="amber" />}
     >
       <p className="small muted" style={{ marginTop: 0 }}>
-        Same evidence yields different verdicts across Inspect, Continue, Post-Repair Restart, and Isolate / Repair.
+        Same evidence yields different verdicts across Inspect Compressor, Continue Operation, Perform Repair, and Return to Service.
       </p>
 
       {canSubmitIndependentQa || ENABLE_SANDBOX_CONTROLS ? (

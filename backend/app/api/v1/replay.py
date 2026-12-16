@@ -44,13 +44,14 @@ router = APIRouter(
 _FALLBACK_CLAIM_INSURER: Dict[str, str] = {
     "CLM-APUTRN01-2020-04": "INS-METRO-01",
     "CLM-APUTRN01-2020-05": "INS-IBERIA-02",
+    "CLM-APUTRN01-2020-07": "INS-IBERIA-02",
     "CLM-APUTRN01-2020-06": "INS-EURO-03",
 }
 
 _SCENARIO_MONTH_TOKEN: Dict[str, str] = {
     "SCENARIO_A": "2020-04",
     "SCENARIO_A2": "2020-04",
-    "SCENARIO_B": "2020-05",
+    "SCENARIO_B": "2020-07",
     "SCENARIO_C": "2020-06",
 }
 
@@ -65,11 +66,11 @@ _FALLBACK_CLAIMS: list[Dict[str, Any]] = [
         "replay_scope": "CLAIM_WINDOW_ONLY",
     },
     {
-        "claim_id": "CLM-APUTRN01-2020-05",
+        "claim_id": "CLM-APUTRN01-2020-07",
         "tenant_id": "metro_porto",
         "asset_id": "APU-TRN-01",
         "assigned_insurer_id": "INS-IBERIA-02",
-        "incident_start_time": "2020-05-29T00:00:00Z",
+        "incident_start_time": "2020-07-15T14:30:00Z",
         "replay_scope": "CLAIM_WINDOW_ONLY",
     },
     {
@@ -77,7 +78,7 @@ _FALLBACK_CLAIMS: list[Dict[str, Any]] = [
         "tenant_id": "metro_porto",
         "asset_id": "APU-TRN-01",
         "assigned_insurer_id": "INS-EURO-03",
-        "incident_start_time": "2020-06-05T00:00:00Z",
+        "incident_start_time": "2020-06-05T10:00:00Z",
         "replay_scope": "CLAIM_WINDOW_ONLY",
     },
 ]
@@ -239,8 +240,9 @@ async def evaluate_replay(
             raise HTTPException(status_code=403, detail=f"Access denied for asset '{req.asset_id}'.")
         month_tok = _SCENARIO_MONTH_TOKEN.get(req.scenario_id)
         if month_tok and all(c.get("replay_scope", "CLAIM_WINDOW_ONLY") != "FULL_ASSET_HISTORY" for c in assigned):
+            accepted_tokens = ("2020-07", "2020-05") if month_tok == "2020-07" else (month_tok,)
             matches_window = any(
-                str(c.get("incident_start_time") or c.get("claim_id") or "").find(month_tok) != -1
+                any(str(c.get("incident_start_time") or c.get("claim_id") or "").find(tok) != -1 for tok in accepted_tokens)
                 for c in assigned
             )
             if not matches_window:
@@ -352,7 +354,7 @@ async def download_dossier(
     resolved_asset = str((matched or {}).get("asset_id") or "APU-TRN-01")
     inc_str = f"{(matched or {}).get('incident_start_time') or ''} {claim_id}"
     resolved_scenario = (
-        "SCENARIO_B" if "2020-05" in inc_str else "SCENARIO_C" if "2020-06" in inc_str else "SCENARIO_A"
+        "SCENARIO_B" if ("2020-07" in inc_str or "2020-05" in inc_str) else "SCENARIO_C" if "2020-06" in inc_str else "SCENARIO_A"
     )
     try:
         zip_buf = service.generate_dossier_zip(

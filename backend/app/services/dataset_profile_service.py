@@ -71,9 +71,10 @@ def build_default_profiles() -> Dict[str, DatasetProfile]:
         status="ACTIVE",
         provisional_status="PROVISIONAL_ILLUSTRATIVE",
         provisional_notes=(
-            "PROVISIONAL_ILLUSTRATIVE: Selected episodes (Apr 18, May 29, Jun 5-8 2020), "
-            "900s (15 min) TTL expiry, STD-COMP-* rules, LPS/Oil_level WAIT flags, and "
-            "6-window Stage-1 + sign-off Stage-2 BL-v2 maturation await final client confirmation."
+            "CLIENT-CONFIRMED EPISODES (Apr 18, Jun 5–8 maint. Jun 8 16:00, Jul 15–16 maint. Jul 16 00:00, "
+            "plus Feb 1 normal period) & ILLUSTRATIVE MVP RULES: 900s (15 min) configurable Continue Operation TTL, "
+            "documented active maintenance hold -> WAIT, LPS treated as operational evidence unless restricted by "
+            "ActionStandard, and 4-condition Baseline v2 review (6 windows / 30 min + intervention + inspection + sign-off)."
         ),
         operating_modes=["LOADED", "UNLOADED", "OFFLINE", "SENSOR_GAP"],
         chart_primary_channels=["TP2", "TP3", "Oil_temperature", "Motor_current"],

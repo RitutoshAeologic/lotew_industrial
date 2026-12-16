@@ -32,7 +32,7 @@ class ReplayEvaluationRequest(BaseModel):
     tenant_id: str = "metro_porto"
     asset_id: str = "APU-TRN-01"
     cutoff_cycle: int = 4
-    scenario_id: str = "SCENARIO_A"  # SCENARIO_A (Apr 18) | SCENARIO_A2 (Apr 18 Mitigated) | SCENARIO_B (May 29) | SCENARIO_C (Jun 5-8 Post-Repair)
+    scenario_id: str = "SCENARIO_A"  # SCENARIO_A (Apr 18) | SCENARIO_A2 (Apr 18 Inspection) | SCENARIO_B (Jul 15-16 TTL/Hold) | SCENARIO_C (Jun 5-8 Maint & BL-v2)
     user_role: str = "INSURER_REVIEWER"
     insurer_id: Optional[str] = "INS-DEMO-01"
 
@@ -128,9 +128,13 @@ class PostRepairSignoffRequest(BaseModel):
     """Stage 2 independent sign-off for post-repair Baseline v2 promotion."""
     asset_id: str = "APU-TRN-01"
     baseline_id: str = "BL-APU01-v2"
-    verifier_id: str = "inspector@metro-porto.example.test"
+    verifier_id: str = "admin@lotew.io"
     verifier_provenance_group: str = "INDEPENDENT_QA_SIGN_OFF"
     approve: bool = True
+    is_simulated: bool = False
+    intervention_documented: Optional[bool] = None
+    intervention_reference: Optional[str] = None
+    inspection_requirements_satisfied: Optional[bool] = None
     notes: Optional[str] = "Post-repair steady-state telemetry verified."
 
 
@@ -141,9 +145,13 @@ class PostRepairSignoffResponse(BaseModel):
     maturation_stage: str
     clean_active_windows: int
     required_active_windows: int
+    intervention_documented: bool = False
+    intervention_reference: Optional[str] = None
+    inspection_requirements_satisfied: bool = False
     independently_verified: bool
     signoff_actor: Optional[str] = None
     signoff_at: Optional[datetime] = None
+    signoff_is_simulated: bool = False
     message: str
 
 

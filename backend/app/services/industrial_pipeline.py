@@ -27,6 +27,7 @@ from ..models.authority import (
     DecisionRecord8Field,
     LaterOutcomeEvent,
     ProposedActionType,
+    AuthorityVerdict,
 )
 from .authority_engine import AuthorityEngine, evaluate_baseline_validity
 from .supabase_store import get_supabase_workspace_client
@@ -129,17 +130,21 @@ class IndustrialPipelineService:
                 asset_id="APU-TRN-01",
                 tenant_id="metro_porto",
                 profile_id="metropt3_air_compressor",
-                baseline_origin="Post-Repair Re-Baselining (Jun 2020 Maintenance Candidate)",
-                operating_regime="Two-Stage Maturation: 6 Clean Active LOADED Windows + Sign-Off",
+                baseline_origin="Post-Repair Re-Baselining (Jun 8, 2020 Maintenance Candidate)",
+                operating_regime="Pending Review: Intervention Documented + 6 Clean Windows (30 min) + Inspection + Sign-Off",
                 baseline_version="BL-v2",
                 validity_status=BaselineValidityStatus.UNVERIFIED_STABILITY,
                 drift_status="RECOVERED",
                 stable_cycles_observed=3,
                 clean_active_windows=3,
                 required_active_windows=6,
+                intervention_documented=True,
+                intervention_reference="Jun 8, 2020 16:00 UTC maintenance intervention",
+                inspection_requirements_satisfied=True,
                 independently_verified=False,
                 signoff_actor=None,
                 signoff_at=None,
+                signoff_is_simulated=False,
                 maturation_stage="STAGE_1_COLLECTING_WINDOWS",
             ),
         }
@@ -164,7 +169,8 @@ class IndustrialPipelineService:
                 scm = row.get("spin_cost_matrix") if isinstance(row.get("spin_cost_matrix"), dict) else {}
                 esj = row.get("evidence_state_json") if isinstance(row.get("evidence_state_json"), dict) else {}
                 try:
-                    verdict_enum = VerdictType(str(row.get("verdict") or "GET MORE EVIDENCE"))
+                    raw_verdict = str(row.get("verdict") or "GET_MORE_EVIDENCE").strip().upper().replace(" ", "_")
+                    verdict_enum = AuthorityVerdict(raw_verdict)
                     rec = DecisionRecord8Field(
                         record_id=rid,
                         tenant_id=str(row.get("tenant_id") or "metro_porto"),
@@ -227,9 +233,13 @@ class IndustrialPipelineService:
                         stable_cycles_observed=clean_windows,
                         clean_active_windows=clean_windows,
                         required_active_windows=req_windows,
+                        intervention_documented=bool(rep.get("intervention_documented", bid.endswith("-v2") or bid.endswith("-v1"))),
+                        intervention_reference=rep.get("intervention_reference"),
+                        inspection_requirements_satisfied=bool(rep.get("inspection_requirements_satisfied", bid.endswith("-v2") or bid.endswith("-v1"))),
                         independently_verified=bool(row.get("independently_verified", False)),
                         signoff_actor=rep.get("signoff_actor"),
                         signoff_at=signoff_dt,
+                        signoff_is_simulated=bool(rep.get("signoff_is_simulated", False)),
                         maturation_stage=str(rep.get("maturation_stage") or row.get("maturity_status") or "STAGE_1_COLLECTING_WINDOWS"),
                     )
                 except Exception:
@@ -404,8 +414,12 @@ class IndustrialPipelineService:
                     "profile_id": bl.profile_id,
                     "clean_active_windows": bl.clean_active_windows,
                     "required_active_windows": bl.required_active_windows,
+                    "intervention_documented": bl.intervention_documented,
+                    "intervention_reference": bl.intervention_reference,
+                    "inspection_requirements_satisfied": bl.inspection_requirements_satisfied,
                     "signoff_actor": bl.signoff_actor,
                     "signoff_at": bl.signoff_at.isoformat() if bl.signoff_at else None,
+                    "signoff_is_simulated": bl.signoff_is_simulated,
                     "maturation_stage": bl.maturation_stage,
                 },
             },
@@ -416,13 +430,17 @@ class IndustrialPipelineService:
         self,
         asset_id: str,
         baseline_id: str = "BL-APU01-v2",
-        verifier_id: str = "inspector@metro-porto.example.test",
+        verifier_id: str = "admin@lotew.io",
         approve: bool = True,
+        is_simulated: bool = False,
+        intervention_documented: Optional[bool] = None,
+        intervention_reference: Optional[str] = None,
+        inspection_requirements_satisfied: Optional[bool] = None,
     ) -> BaselineRecord:
         """
-        Executes Stage 2 human sign-off for post-repair Baseline v2.
-        Requires Stage 1 (>= required_active_windows clean LOADED windows) to pass first
-        unless clean windows are accumulated via telemetry/progression.
+        Executes authorized technical sign-off for post-repair Baseline v2.
+        Requires all 4 client conditions (intervention documented, >=6 clean active LOADED
+        windows / 30 min, inspection requirements satisfied, authorized technical sign-off) before VERIFIED.
         """
         bl = self.baselines.get(baseline_id)
         if bl is None:
@@ -431,15 +449,26 @@ class IndustrialPipelineService:
                 asset_id=asset_id,
                 tenant_id="metro_porto",
                 profile_id="metropt3_air_compressor",
-                baseline_origin="Post-Repair Re-Baselining (Jun 2020 Maintenance Candidate)",
-                operating_regime="Two-Stage Maturation: 6 Clean Active LOADED Windows + Sign-Off",
+                baseline_origin="Post-Repair Re-Baselining (Jun 8, 2020 Maintenance Candidate)",
+                operating_regime="Pending Review: Intervention Documented + 6 Clean Windows (30 min) + Inspection + Sign-Off",
                 baseline_version="BL-v2",
                 clean_active_windows=3,
                 required_active_windows=6,
+                intervention_documented=True,
+                intervention_reference="Jun 8, 2020 16:00 UTC maintenance intervention",
+                inspection_requirements_satisfied=True,
                 independently_verified=False,
+                signoff_is_simulated=False,
                 maturation_stage="STAGE_1_COLLECTING_WINDOWS",
             )
         updated = bl.model_copy(deep=True)
+        if intervention_documented is not None:
+            updated.intervention_documented = intervention_documented
+        if intervention_reference is not None:
+            updated.intervention_reference = intervention_reference
+        if inspection_requirements_satisfied is not None:
+            updated.inspection_requirements_satisfied = inspection_requirements_satisfied
+        updated.signoff_is_simulated = is_simulated
         if approve:
             updated.independently_verified = True
             updated.signoff_actor = verifier_id

@@ -64,11 +64,11 @@ METROPT_PLAUSIBILITY_LIMITS: Dict[str, Tuple[float, float]] = {
     "Caudal_impulses": (0.0, 5.0),
 }
 
-# Provisional Selected MVP Episodes (Feb - Jun 2020) documented in UCI MetroPT-3 literature
+# Client-Confirmed MetroPT-3 Episodes (Feb - Jul 2020) documented in UCI MetroPT-3 literature
 METROPT_EPISODES: Dict[str, Dict[str, Any]] = {
     "FEB_HEALTHY": {
         "episode_id": "FEB_HEALTHY",
-        "title": "Healthy Handover Baseline (Feb 2020)",
+        "title": "Normal Operating Period (Feb 1, 2020)",
         "start_utc": "2020-02-01T00:00:00+00:00",
         "end_utc": "2020-02-01T23:59:59+00:00",
         "baseline_id": "BL-APU01-v1",
@@ -76,27 +76,27 @@ METROPT_EPISODES: Dict[str, Dict[str, Any]] = {
     },
     "APR_18": {
         "episode_id": "APR_18",
-        "title": "Failure Episode 1: Air Leak (Apr 18, 2020)",
+        "title": "Episode 1: Air Leak (Apr 18, 2020, 00:00–23:59)",
         "start_utc": "2020-04-18T00:00:00+00:00",
         "end_utc": "2020-04-18T23:59:59+00:00",
         "baseline_id": "BL-APU01-v1",
-        "provisional_status": "PROVISIONAL_ILLUSTRATIVE",
-    },
-    "MAY_29": {
-        "episode_id": "MAY_29",
-        "title": "Failure Episode 2: High Oil Temp & Air Leak (May 29–30, 2020)",
-        "start_utc": "2020-05-29T18:00:00+00:00",
-        "end_utc": "2020-05-30T12:00:00+00:00",
-        "baseline_id": "BL-APU01-v1",
-        "provisional_status": "PROVISIONAL_ILLUSTRATIVE",
+        "provisional_status": "CLIENT_CONFIRMED",
     },
     "JUN_05_08": {
         "episode_id": "JUN_05_08",
-        "title": "Episode 3: Air Leak Progression & Post-Repair Restart (Jun 5–8, 2020)",
-        "start_utc": "2020-06-05T08:00:00+00:00",
+        "title": "Episode 2: Air Leak & Maintenance (Jun 5 10:00 – Jun 7 14:30; Maint. Jun 8 16:00)",
+        "start_utc": "2020-06-05T10:00:00+00:00",
         "end_utc": "2020-06-08T23:59:59+00:00",
         "baseline_id": "BL-APU01-v2",
-        "provisional_status": "PROVISIONAL_ILLUSTRATIVE",
+        "provisional_status": "CLIENT_CONFIRMED",
+    },
+    "JUL_15_16": {
+        "episode_id": "JUL_15_16",
+        "title": "Episode 3: Air Leak & Maintenance (Jul 15 14:30–19:00; Maint. Jul 16 00:00)",
+        "start_utc": "2020-07-15T12:00:00+00:00",
+        "end_utc": "2020-07-16T04:00:00+00:00",
+        "baseline_id": "BL-APU01-v2",
+        "provisional_status": "CLIENT_CONFIRMED",
     },
 }
 
@@ -121,8 +121,9 @@ class MetroPTAdapter(BaseIndustryAdapter):
 
     def resolve_csv_path(self, episode_id: Optional[str] = None) -> Optional[Path]:
         """Finds episode slice CSV first for speed, otherwise full MetroPT3 CSV."""
-        if episode_id:
-            slice_path = self.data_dir / "episodes" / f"{episode_id.lower()}.csv"
+        resolved_ep = "JUL_15_16" if episode_id == "MAY_29" else episode_id
+        if resolved_ep:
+            slice_path = self.data_dir / "episodes" / f"{resolved_ep.lower()}.csv"
             if slice_path.exists():
                 return slice_path
         for candidate_name in (
@@ -144,8 +145,9 @@ class MetroPTAdapter(BaseIndustryAdapter):
         Loads real rows from MetroPT-3 CSV for the requested episode window.
         Raises FileNotFoundError with actionable download guidance if raw data is missing.
         """
-        ep = METROPT_EPISODES.get(episode_id, METROPT_EPISODES["FEB_HEALTHY"])
-        csv_path = self.resolve_csv_path(episode_id=episode_id)
+        resolved_ep = "JUL_15_16" if episode_id == "MAY_29" else episode_id
+        ep = METROPT_EPISODES.get(resolved_ep, METROPT_EPISODES["FEB_HEALTHY"])
+        csv_path = self.resolve_csv_path(episode_id=resolved_ep)
         if csv_path is None:
             raise FileNotFoundError(
                 f"MetroPT-3 raw CSV not found in '{self.data_dir}'. "
