@@ -1,20 +1,22 @@
 import { DEMO_BASELINES } from '../../../core/data/demoFixtures';
 import type {
+  AssetAssignmentsResponse,
   AssetBaselineResponse,
   AssetItem,
   BaselineCreateRequest,
   ClaimCreateRequest,
   ClaimItem,
+  InsurerAccountItem,
   PostRepairSignoffRequest,
   PostRepairSignoffResponse,
 } from '../../../core/models/workspace';
 import type { YardRepository } from './yardRepository';
 
 const mockYardAssets: AssetItem[] = [
-  { asset_id: 'APU-TRN-01', tenant: 'Metro do Porto — Fleet Engineering', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'LOADED', components: ['Air Compressor', 'Dryer Towers', 'Oil Cooling Circuit'], status: 'Claim under insurer review' },
-  { asset_id: 'APU-TRN-02', tenant: 'Metro do Porto — Fleet Engineering', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'UNLOADED', components: ['Air Compressor', 'Dryer Towers'], status: 'Active' },
-  { asset_id: 'APU-TRN-03', tenant: 'Metro Operations Control', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'LOADED', components: ['Air Compressor', 'Dryer Valve DV'], status: 'In operation' },
-  { asset_id: 'APU-TRN-04', tenant: 'Metro Operations Control', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'SENSOR_GAP', components: ['Air Compressor', 'Oil Level Sensor'], status: 'Inspection due' },
+  { asset_id: 'APU-TRN-01', tenant: 'Metro do Porto — Fleet Engineering', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'LOADED', components: ['Air Compressor', 'Dryer Towers', 'Oil Cooling Circuit'], status: 'Claim under insurer review', assigned_operators: ['operator@metro-ops.example.test'] },
+  { asset_id: 'APU-TRN-02', tenant: 'Metro do Porto — Fleet Engineering', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'UNLOADED', components: ['Air Compressor', 'Dryer Towers'], status: 'Active', assigned_operators: ['operator@metro-ops.example.test'] },
+  { asset_id: 'APU-TRN-03', tenant: 'Metro Operations Control', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'LOADED', components: ['Air Compressor', 'Dryer Valve DV'], status: 'In operation', assigned_operators: [] },
+  { asset_id: 'APU-TRN-04', tenant: 'Metro Operations Control', type: 'Rotary Screw Air Compressor (APU)', profile_id: 'metropt3_air_compressor', operating_context: 'SENSOR_GAP', components: ['Air Compressor', 'Oil Level Sensor'], status: 'Inspection due', assigned_operators: [] },
 ];
 
 const mockClaims: ClaimItem[] = [
@@ -26,6 +28,32 @@ const mockClaims: ClaimItem[] = [
 export const yardRepositoryMock: YardRepository = {
   async getYardAssets(): Promise<AssetItem[]> {
     return [...mockYardAssets];
+  },
+  async getAssetAssignments(assetId: string): Promise<AssetAssignmentsResponse> {
+    const matched = mockYardAssets.find((a) => a.asset_id === assetId);
+    return {
+      asset_id: assetId,
+      tenant_id: 'metro_porto',
+      operator_emails: [...(matched?.assigned_operators || [])],
+    };
+  },
+  async updateAssetAssignments(assetId: string, operatorEmails: string[]): Promise<AssetAssignmentsResponse> {
+    const matched = mockYardAssets.find((a) => a.asset_id === assetId);
+    if (matched) {
+      matched.assigned_operators = [...operatorEmails];
+    }
+    return {
+      asset_id: assetId,
+      tenant_id: 'metro_porto',
+      operator_emails: [...operatorEmails],
+    };
+  },
+  async getInsurerAccounts(): Promise<InsurerAccountItem[]> {
+    return [
+      { email: 'claims@metro-insurer.example.test', name: 'Beatriz Costa (Transit Equipment Insurer)', insurer_org_id: 'INS-METRO-01', status: 'ACTIVE' },
+      { email: 'underwriting@iberian-rail.example.test', name: 'Mateus Ferreira (Iberian Rail Underwriters)', insurer_org_id: 'INS-IBERIA-02', status: 'ACTIVE' },
+      { email: 'audit@eurotransit-risk.example.test', name: 'Claire Moreau (EuroTransit Risk Assurance)', insurer_org_id: 'INS-EURO-03', status: 'ACTIVE' },
+    ];
   },
   async getBaseline(assetId: string, version?: string): Promise<AssetBaselineResponse> {
     if (version && version.toLowerCase().includes('v2')) {

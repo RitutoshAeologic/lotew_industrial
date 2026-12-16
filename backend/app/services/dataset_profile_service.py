@@ -9,6 +9,8 @@ UCI Hydraulic as DEFERRED for backwards test & FK compatibility).
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from typing import Any, Dict, List, Optional, Tuple
 from pydantic import BaseModel, Field
 
@@ -278,6 +280,9 @@ class DatasetProfileService:
 
     def __init__(self):
         self._profiles: Dict[str, DatasetProfile] = build_default_profiles()
+        self._sync_lock = threading.Lock()
+        self._last_synced_at: float = 0.0
+        self._sync_ttl_seconds: float = 60.0
         self._supabase = None
         settings = get_settings()
         if settings.clean_supabase_url and settings.active_supabase_key:
@@ -287,7 +292,19 @@ class DatasetProfileService:
             except Exception as exc:
                 logger.debug("Supabase client unavailable in DatasetProfileService: %s", exc)
 
-    def _sync_from_supabase(self) -> None:
+    def _sync_from_supabase(self, force: bool = False) -> None:
+        if not self._supabase:
+            return
+        now = time.monotonic()
+        if not force and (now - self._last_synced_at) < self._sync_ttl_seconds:
+            return
+        with self._sync_lock:
+            if not force and (time.monotonic() - self._last_synced_at) < self._sync_ttl_seconds:
+                return
+            self._sync_from_supabase_unlocked()
+            self._last_synced_at = time.monotonic()
+
+    def _sync_from_supabase_unlocked(self) -> None:
         if not self._supabase:
             return
         try:
@@ -418,6 +435,7 @@ class DatasetProfileService:
                 })
             except Exception as exc:
                 logger.warning("Failed persisting custom profile %s: %s", profile.profile_id, exc)
+        self._last_synced_at = time.monotonic()
         return profile
 
     def activate_profile(self, profile_id: str) -> DatasetProfile:
@@ -435,6 +453,7 @@ class DatasetProfileService:
                     ).eq("profile_id", pid).execute()
             except Exception as exc:
                 logger.debug("Supabase dataset_profiles activation skipped: %s", exc)
+        self._last_synced_at = time.monotonic()
         return self._profiles[profile_id]
 
 

@@ -26,12 +26,16 @@ def _slug_id(prefix: str, text: str) -> str:
 class SupabaseWorkspaceClient:
     """Thread-safe Supabase client wrapper with schema helpers and graceful offline fallback."""
 
+    _MISSING = object()
+
     def __init__(self) -> None:
         self.settings = get_settings()
         self._client = None
         self._cache_lock = threading.Lock()
+        self._key_locks_guard = threading.Lock()
+        self._key_locks: Dict[str, threading.Lock] = {}
         self._read_cache: Dict[str, Tuple[float, Any]] = {}
-        self._cache_ttl_seconds: float = 20.0
+        self._cache_ttl_seconds: float = 60.0
         url = self.settings.clean_supabase_url
         key = self.settings.active_supabase_key
         if url and key:
@@ -43,27 +47,62 @@ class SupabaseWorkspaceClient:
             except Exception as exc:
                 logger.warning(f"SupabaseWorkspaceClient offline fallback: {exc}")
 
-    def _cache_get(self, key: str) -> Any:
+    def _get_key_lock(self, key: str) -> threading.Lock:
+        with self._key_locks_guard:
+            lock = self._key_locks.get(key)
+            if lock is None:
+                lock = threading.Lock()
+                self._key_locks[key] = lock
+            return lock
+
+    def _cache_get(self, key: str, default: Any = None) -> Any:
         now = time.monotonic()
         with self._cache_lock:
             entry = self._read_cache.get(key)
             if not entry:
-                return None
+                return default
             expires_at, payload = entry
             if now >= expires_at:
                 self._read_cache.pop(key, None)
-                return None
+                return default
+            if payload is self._MISSING:
+                return self._MISSING
             return copy.deepcopy(payload)
 
-    def _cache_set(self, key: str, payload: Any) -> Any:
+    def _cache_set(self, key: str, payload: Any, ttl_seconds: Optional[float] = None, cache_none: bool = False) -> Any:
+        ttl = self._cache_ttl_seconds if ttl_seconds is None else ttl_seconds
         if payload is None:
+            if cache_none:
+                with self._cache_lock:
+                    self._read_cache[key] = (time.monotonic() + ttl, self._MISSING)
             return None
         with self._cache_lock:
             self._read_cache[key] = (
-                time.monotonic() + self._cache_ttl_seconds,
+                time.monotonic() + ttl,
                 copy.deepcopy(payload),
             )
         return payload
+
+    def _cached_call(
+        self,
+        key: str,
+        loader: Any,
+        ttl_seconds: Optional[float] = None,
+        cache_none: bool = False,
+    ) -> Any:
+        cached = self._cache_get(key, default=None)
+        if cached is self._MISSING:
+            return None
+        if cached is not None:
+            return cached
+        with self._get_key_lock(key):
+            cached = self._cache_get(key, default=None)
+            if cached is self._MISSING:
+                return None
+            if cached is not None:
+                return cached
+            result = loader()
+            return self._cache_set(key, result, ttl_seconds=ttl_seconds, cache_none=cache_none)
 
     def invalidate_cache(self, *keys: str) -> None:
         with self._cache_lock:
@@ -71,7 +110,11 @@ class SupabaseWorkspaceClient:
                 self._read_cache.clear()
                 return
             for key in keys:
-                self._read_cache.pop(key, None)
+                if key.endswith(":"):
+                    for k in [k for k in self._read_cache if k.startswith(key)]:
+                        self._read_cache.pop(k, None)
+                else:
+                    self._read_cache.pop(key, None)
 
     @property
     def connected(self) -> bool:
@@ -89,24 +132,25 @@ class SupabaseWorkspaceClient:
     def fetch_tenants(self) -> Optional[List[Dict[str, Any]]]:
         if not self._client:
             return None
-        cached = self._cache_get("tenants")
-        if cached is not None:
-            return cached
-        try:
-            rows = self._table("platform", "tenants").select("*").order("created_at").execute().data or []
-            out: List[Dict[str, Any]] = []
-            for r in rows:
-                meta = r.get("metadata") or {}
-                out.append({
-                    "id": r["tenant_id"],
-                    "name": r["name"],
-                    "industry": meta.get("industry") or r.get("domain") or "Equipment rental",
-                    "access": meta.get("access") or ("Active" if r.get("status") == "ACTIVE" else r.get("status", "Active")),
-                })
-            return self._cache_set("tenants", out)
-        except Exception as exc:
-            logger.warning(f"fetch_tenants failed: {exc}")
-            return None
+
+        def _load() -> Optional[List[Dict[str, Any]]]:
+            try:
+                rows = self._table("platform", "tenants").select("*").order("created_at").execute().data or []
+                out: List[Dict[str, Any]] = []
+                for r in rows:
+                    meta = r.get("metadata") or {}
+                    out.append({
+                        "id": r["tenant_id"],
+                        "name": r["name"],
+                        "industry": meta.get("industry") or r.get("domain") or "Equipment rental",
+                        "access": meta.get("access") or ("Active" if r.get("status") == "ACTIVE" else r.get("status", "Active")),
+                    })
+                return out
+            except Exception as exc:
+                logger.warning(f"fetch_tenants failed: {exc}")
+                return None
+
+        return self._cached_call("tenants", _load)
 
     def insert_tenant(self, tenant_id: str, name: str, industry: str, access: str) -> bool:
         if not self._client:
@@ -142,81 +186,82 @@ class SupabaseWorkspaceClient:
     def fetch_users(self) -> Optional[List[Dict[str, Any]]]:
         if not self._client:
             return None
-        cached = self._cache_get("users")
-        if cached is not None:
-            return cached
-        try:
-            rows = (
-                self._table("platform", "users_roles")
-                .select("id,tenant_id,user_id,email,full_name,role,user_scope,insurer_org_id,status,last_login_at,permissions")
-                .order("created_at")
-                .execute()
-                .data
-                or []
-            )
-            out: List[Dict[str, Any]] = []
-            for idx, r in enumerate(rows, start=1):
-                perms = r.get("permissions")
-                meta = perms if isinstance(perms, dict) else {}
-                role = str(r.get("role") or "operator")
-                scope_val = r.get("user_scope") or ("PLATFORM_INTERNAL" if role == "admin" else "TENANT_SCOPED")
-                email_val = r.get("email") or meta.get("email") or r["user_id"]
-                name_val = r.get("full_name") or meta.get("name") or str(email_val).split("@")[0]
-                out.append({
-                    "id": int(meta.get("numeric_id") or idx),
-                    "uuid": r["id"],
-                    "name": name_val,
-                    "email": email_val,
-                    "role": role,
-                    "tenant_id": r["tenant_id"],
-                    "scope": meta.get("scope") or ("All Tenants" if scope_val == "PLATFORM_INTERNAL" else r["tenant_id"]),
-                    "user_scope": scope_val,
-                    "insurer_org_id": r.get("insurer_org_id") or meta.get("insurer_org_id"),
-                    "status": str(r.get("status") or meta.get("status") or "ACTIVE"),
-                    "active": meta.get("active") or "Supabase synced",
-                    "last_login_at": r.get("last_login_at"),
-                })
-            seen_emails = {str(u.get("email") or "").strip().lower() for u in out}
+
+        def _load() -> Optional[List[Dict[str, Any]]]:
             try:
-                inv_rows = (
-                    self._table("platform", "user_invites")
-                    .select("invite_id,email,full_name,role,tenant_id,user_scope,insurer_org_id,status,created_at")
-                    .eq("status", "PENDING")
-                    .order("created_at", desc=True)
+                rows = (
+                    self._table("platform", "users_roles")
+                    .select("id,tenant_id,user_id,email,full_name,role,user_scope,insurer_org_id,status,last_login_at,permissions")
+                    .order("created_at")
                     .execute()
                     .data
                     or []
                 )
-                next_id = max((int(u.get("id") or 0) for u in out), default=0) + 1
-                for inv in inv_rows:
-                    inv_email = str(inv.get("email") or "").strip().lower()
-                    if not inv_email or inv_email in seen_emails:
-                        continue
-                    seen_emails.add(inv_email)
-                    inv_role = str(inv.get("role") or "yard")
-                    inv_scope = str(inv.get("user_scope") or ("PLATFORM_INTERNAL" if inv_role == "admin" else "TENANT_SCOPED"))
-                    inv_tid = str(inv.get("tenant_id") or "metro_porto")
+                out: List[Dict[str, Any]] = []
+                for idx, r in enumerate(rows, start=1):
+                    perms = r.get("permissions")
+                    meta = perms if isinstance(perms, dict) else {}
+                    role = str(r.get("role") or "operator")
+                    scope_val = r.get("user_scope") or ("PLATFORM_INTERNAL" if role == "admin" else "TENANT_SCOPED")
+                    email_val = r.get("email") or meta.get("email") or r["user_id"]
+                    name_val = r.get("full_name") or meta.get("name") or str(email_val).split("@")[0]
                     out.append({
-                        "id": next_id,
-                        "uuid": inv.get("invite_id") or inv.get("id"),
-                        "name": inv.get("full_name") or inv_email.split("@")[0],
-                        "email": inv_email,
-                        "role": inv_role,
-                        "tenant_id": inv_tid,
-                        "scope": "All Tenants" if inv_scope == "PLATFORM_INTERNAL" else inv_tid,
-                        "user_scope": inv_scope,
-                        "insurer_org_id": inv.get("insurer_org_id"),
-                        "status": "PENDING",
-                        "active": "Pending invite",
-                        "last_login_at": None,
+                        "id": int(meta.get("numeric_id") or idx),
+                        "uuid": r["id"],
+                        "name": name_val,
+                        "email": email_val,
+                        "role": role,
+                        "tenant_id": r["tenant_id"],
+                        "scope": meta.get("scope") or ("All Tenants" if scope_val == "PLATFORM_INTERNAL" else r["tenant_id"]),
+                        "user_scope": scope_val,
+                        "insurer_org_id": r.get("insurer_org_id") or meta.get("insurer_org_id"),
+                        "status": str(r.get("status") or meta.get("status") or "ACTIVE"),
+                        "active": meta.get("active") or "Supabase synced",
+                        "last_login_at": r.get("last_login_at"),
                     })
-                    next_id += 1
-            except Exception as inv_exc:
-                logger.warning(f"fetch_users pending invites merge failed: {inv_exc}")
-            return self._cache_set("users", out)
-        except Exception as exc:
-            logger.warning(f"fetch_users failed: {exc}")
-            return None
+                seen_emails = {str(u.get("email") or "").strip().lower() for u in out}
+                try:
+                    inv_rows = (
+                        self._table("platform", "user_invites")
+                        .select("invite_id,email,full_name,role,tenant_id,user_scope,insurer_org_id,status,created_at")
+                        .eq("status", "PENDING")
+                        .order("created_at", desc=True)
+                        .execute()
+                        .data
+                        or []
+                    )
+                    next_id = max((int(u.get("id") or 0) for u in out), default=0) + 1
+                    for inv in inv_rows:
+                        inv_email = str(inv.get("email") or "").strip().lower()
+                        if not inv_email or inv_email in seen_emails:
+                            continue
+                        seen_emails.add(inv_email)
+                        inv_role = str(inv.get("role") or "yard")
+                        inv_scope = str(inv.get("user_scope") or ("PLATFORM_INTERNAL" if inv_role == "admin" else "TENANT_SCOPED"))
+                        inv_tid = str(inv.get("tenant_id") or "metro_porto")
+                        out.append({
+                            "id": next_id,
+                            "uuid": inv.get("invite_id") or inv.get("id"),
+                            "name": inv.get("full_name") or inv_email.split("@")[0],
+                            "email": inv_email,
+                            "role": inv_role,
+                            "tenant_id": inv_tid,
+                            "scope": "All Tenants" if inv_scope == "PLATFORM_INTERNAL" else inv_tid,
+                            "user_scope": inv_scope,
+                            "insurer_org_id": inv.get("insurer_org_id"),
+                            "status": "PENDING",
+                            "active": "Pending invite",
+                            "last_login_at": None,
+                        })
+                        next_id += 1
+                except Exception as inv_exc:
+                    logger.warning(f"fetch_users pending invites merge failed: {inv_exc}")
+                return out
+            except Exception as exc:
+                logger.warning(f"fetch_users failed: {exc}")
+                return None
+
+        return self._cached_call("users", _load)
 
     def upsert_user(
         self,
@@ -302,42 +347,91 @@ class SupabaseWorkspaceClient:
             logger.warning(f"delete_user_by_email failed: {exc}")
             return False
 
+    # ── Operator Asset Assignments ────────────────────────────────────────────
+
+    def fetch_operator_asset_assignments(self, tenant_id: Optional[str] = None) -> Optional[List[Dict[str, Any]]]:
+        if not self._client:
+            return None
+        cache_key = f"operator_asset_assignments:{tenant_id or 'all'}"
+
+        def _load() -> Optional[List[Dict[str, Any]]]:
+            try:
+                q = self._table("industrial", "operator_asset_assignments").select("tenant_id, asset_id, operator_email, assigned_by, assigned_at")
+                if tenant_id:
+                    q = q.eq("tenant_id", tenant_id)
+                return q.execute().data or []
+            except Exception as exc:
+                logger.warning(f"fetch_operator_asset_assignments failed: {exc}")
+                return None
+
+        return self._cached_call(cache_key, _load)
+
+    def replace_asset_operator_assignments(
+        self,
+        tenant_id: str,
+        asset_id: str,
+        operator_emails: List[str],
+        assigned_by: str,
+    ) -> bool:
+        if not self._client:
+            return False
+        try:
+            self._table("industrial", "operator_asset_assignments").delete().eq("asset_id", asset_id).execute()
+            normalized = sorted({e.strip().lower() for e in operator_emails if e and e.strip()})
+            if normalized:
+                rows = [
+                    {
+                        "tenant_id": tenant_id,
+                        "asset_id": asset_id,
+                        "operator_email": email,
+                        "assigned_by": assigned_by.strip().lower(),
+                    }
+                    for email in normalized
+                ]
+                self._table("industrial", "operator_asset_assignments").insert(rows).execute()
+            self.invalidate_cache("operator_asset_assignments:", "assets")
+            return True
+        except Exception as exc:
+            logger.warning(f"replace_asset_operator_assignments failed: {exc}")
+            return False
+
     # ── Assets & Components ───────────────────────────────────────────────────
 
     def fetch_assets(self) -> Optional[List[Dict[str, Any]]]:
         if not self._client:
             return None
-        cached = self._cache_get("assets")
-        if cached is not None:
-            return cached
-        try:
-            tenants = {t["id"]: t["name"] for t in (self.fetch_tenants() or [])}
-            asset_rows = self._table("industrial", "assets").select("*").order("created_at", desc=True).execute().data or []
-            comp_rows = self._table("industrial", "components").select("*").execute().data or []
-            comps_by_asset: Dict[str, List[str]] = {}
-            for c in comp_rows:
-                comps_by_asset.setdefault(c["asset_id"], []).append(c["name"])
-            out: List[Dict[str, Any]] = []
-            for a in asset_rows:
-                meta = a.get("metadata") or {}
-                aid = a["asset_id"]
-                status_raw = a.get("status") or "ACTIVE"
-                status = meta.get("display_status") or ("Active" if status_raw in ("ACTIVE", "OPERATIONAL") else status_raw.replace("_", " ").title())
-                out.append({
-                    "asset_id": aid,
-                    "tenant_id": a["tenant_id"],
-                    "tenant": meta.get("tenant_display") or tenants.get(a["tenant_id"], a["tenant_id"]),
-                    "type": meta.get("display_type") or a.get("asset_type", "Rotary Screw Air Compressor (APU)"),
-                    "profile_id": a.get("profile_id") or meta.get("profile_id") or ("uci_hydraulic_test_bench" if aid == "hydraulic_rig_01" else "metropt3_air_compressor"),
-                    "operating_context": a.get("operating_context") or meta.get("operating_context") or "LOADED",
-                    "components": comps_by_asset.get(aid) or meta.get("components") or ["Air Compressor", "Dryer Towers", "Oil Cooling Circuit"],
-                    "status": status,
-                    "last": meta.get("last") or str(a.get("created_at") or "Synced")[:19].replace("T", " "),
-                })
-            return self._cache_set("assets", out)
-        except Exception as exc:
-            logger.warning(f"fetch_assets failed: {exc}")
-            return None
+
+        def _load() -> Optional[List[Dict[str, Any]]]:
+            try:
+                tenants = {t["id"]: t["name"] for t in (self.fetch_tenants() or [])}
+                asset_rows = self._table("industrial", "assets").select("*").order("created_at", desc=True).execute().data or []
+                comp_rows = self._table("industrial", "components").select("*").execute().data or []
+                comps_by_asset: Dict[str, List[str]] = {}
+                for c in comp_rows:
+                    comps_by_asset.setdefault(c["asset_id"], []).append(c["name"])
+                out: List[Dict[str, Any]] = []
+                for a in asset_rows:
+                    meta = a.get("metadata") or {}
+                    aid = a["asset_id"]
+                    status_raw = a.get("status") or "ACTIVE"
+                    status = meta.get("display_status") or ("Active" if status_raw in ("ACTIVE", "OPERATIONAL") else status_raw.replace("_", " ").title())
+                    out.append({
+                        "asset_id": aid,
+                        "tenant_id": a["tenant_id"],
+                        "tenant": meta.get("tenant_display") or tenants.get(a["tenant_id"], a["tenant_id"]),
+                        "type": meta.get("display_type") or a.get("asset_type", "Rotary Screw Air Compressor (APU)"),
+                        "profile_id": a.get("profile_id") or meta.get("profile_id") or ("uci_hydraulic_test_bench" if aid == "hydraulic_rig_01" else "metropt3_air_compressor"),
+                        "operating_context": a.get("operating_context") or meta.get("operating_context") or "LOADED",
+                        "components": comps_by_asset.get(aid) or meta.get("components") or ["Air Compressor", "Dryer Towers", "Oil Cooling Circuit"],
+                        "status": status,
+                        "last": meta.get("last") or str(a.get("created_at") or "Synced")[:19].replace("T", " "),
+                    })
+                return out
+            except Exception as exc:
+                logger.warning(f"fetch_assets failed: {exc}")
+                return None
+
+        return self._cached_call("assets", _load)
 
     def upsert_asset(
         self,
@@ -397,67 +491,71 @@ class SupabaseWorkspaceClient:
     def fetch_baseline(self, asset_id: str) -> Optional[Dict[str, Any]]:
         if not self._client:
             return None
-        try:
-            rows = (
-                self._table("industrial", "baseline_versions")
-                .select("*")
-                .eq("asset_id", asset_id)
-                .order("created_at", desc=True)
-                .limit(1)
-                .execute()
-                .data
-            ) or []
-            if not rows:
+
+        def _load() -> Optional[Dict[str, Any]]:
+            try:
+                rows = (
+                    self._table("industrial", "baseline_versions")
+                    .select("*")
+                    .eq("asset_id", asset_id)
+                    .order("created_at", desc=True)
+                    .limit(1)
+                    .execute()
+                    .data
+                ) or []
+                if not rows:
+                    return None
+                r = rows[0]
+                rep = r.get("representation") or {}
+                raw_ch = rep.get("channels")
+                channels: List[Dict[str, Any]] = []
+                if isinstance(raw_ch, list):
+                    channels = raw_ch
+                elif isinstance(raw_ch, dict):
+                    for ch_name, ch_info in raw_ch.items():
+                        if not isinstance(ch_info, dict):
+                            continue
+                        band = ""
+                        if "loaded_range" in ch_info:
+                            lo, hi = ch_info["loaded_range"]
+                            band = f"{lo}-{hi} {ch_info.get('unit', '')}".strip()
+                        elif "max_safe" in ch_info:
+                            band = f"<= {ch_info['max_safe']} {ch_info.get('unit', '')}".strip()
+                        channels.append({
+                            "channel": ch_name,
+                            "value": ch_info.get("nominal", 0.0),
+                            "unit": ch_info.get("unit", ""),
+                            "band": band,
+                        })
+                if not channels:
+                    channels = [
+                        {"channel": "TP2", "value": 9.12, "unit": "bar", "band": "7.5-9.8 bar (LOADED)"},
+                        {"channel": "TP3", "value": 9.05, "unit": "bar", "band": "7.5-10.5 bar (LOADED)"},
+                        {"channel": "DV_pressure", "value": -0.02, "unit": "bar", "band": "<= 0.50 bar"},
+                        {"channel": "Oil_temperature", "value": 56.2, "unit": "degC", "band": "<= 75.0 degC"},
+                        {"channel": "Motor_current", "value": 6.02, "unit": "A", "band": "5.0-8.8 A (LOADED)"},
+                    ]
+                return {
+                    "asset_id": asset_id,
+                    "baseline_id": r.get("baseline_id") or f"BL-{asset_id}-v1",
+                    "profile_id": rep.get("profile_id") or "metropt3_air_compressor",
+                    "cycle": int(rep.get("cycle") or r.get("stable_cycles_observed") or 1),
+                    "baseline_version": r.get("baseline_version") or "v1",
+                    "validity_status": r.get("validity_status") or "VERIFIED",
+                    "maturation_stage": r.get("maturity_status") or rep.get("maturation_stage") or "STAGE_2_VERIFIED",
+                    "clean_active_windows": int(rep.get("clean_active_windows") or r.get("stable_cycles_observed") or 0),
+                    "required_active_windows": int(rep.get("required_active_windows") or 6),
+                    "independently_verified": bool(r.get("independently_verified")),
+                    "signoff_actor": rep.get("signoff_actor"),
+                    "signoff_at": rep.get("signoff_at"),
+                    "note": rep.get("note") or r.get("baseline_origin") or "MetroPT-3 reference baseline.",
+                    "channels": channels,
+                }
+            except Exception as exc:
+                logger.warning(f"fetch_baseline failed: {exc}")
                 return None
-            r = rows[0]
-            rep = r.get("representation") or {}
-            raw_ch = rep.get("channels")
-            channels: List[Dict[str, Any]] = []
-            if isinstance(raw_ch, list):
-                channels = raw_ch
-            elif isinstance(raw_ch, dict):
-                for ch_name, ch_info in raw_ch.items():
-                    if not isinstance(ch_info, dict):
-                        continue
-                    band = ""
-                    if "loaded_range" in ch_info:
-                        lo, hi = ch_info["loaded_range"]
-                        band = f"{lo}-{hi} {ch_info.get('unit', '')}".strip()
-                    elif "max_safe" in ch_info:
-                        band = f"<= {ch_info['max_safe']} {ch_info.get('unit', '')}".strip()
-                    channels.append({
-                        "channel": ch_name,
-                        "value": ch_info.get("nominal", 0.0),
-                        "unit": ch_info.get("unit", ""),
-                        "band": band,
-                    })
-            if not channels:
-                channels = [
-                    {"channel": "TP2", "value": 9.12, "unit": "bar", "band": "7.5-9.8 bar (LOADED)"},
-                    {"channel": "TP3", "value": 9.05, "unit": "bar", "band": "7.5-10.5 bar (LOADED)"},
-                    {"channel": "DV_pressure", "value": -0.02, "unit": "bar", "band": "<= 0.50 bar"},
-                    {"channel": "Oil_temperature", "value": 56.2, "unit": "degC", "band": "<= 75.0 degC"},
-                    {"channel": "Motor_current", "value": 6.02, "unit": "A", "band": "5.0-8.8 A (LOADED)"},
-                ]
-            return {
-                "asset_id": asset_id,
-                "baseline_id": r.get("baseline_id") or f"BL-{asset_id}-v1",
-                "profile_id": rep.get("profile_id") or "metropt3_air_compressor",
-                "cycle": int(rep.get("cycle") or r.get("stable_cycles_observed") or 1),
-                "baseline_version": r.get("baseline_version") or "v1",
-                "validity_status": r.get("validity_status") or "VERIFIED",
-                "maturation_stage": r.get("maturity_status") or rep.get("maturation_stage") or "STAGE_2_VERIFIED",
-                "clean_active_windows": int(rep.get("clean_active_windows") or r.get("stable_cycles_observed") or 0),
-                "required_active_windows": int(rep.get("required_active_windows") or 6),
-                "independently_verified": bool(r.get("independently_verified")),
-                "signoff_actor": rep.get("signoff_actor"),
-                "signoff_at": rep.get("signoff_at"),
-                "note": rep.get("note") or r.get("baseline_origin") or "MetroPT-3 reference baseline.",
-                "channels": channels,
-            }
-        except Exception as exc:
-            logger.warning(f"fetch_baseline failed: {exc}")
-            return None
+
+        return self._cached_call(f"baseline:{asset_id}", _load, cache_none=True)
 
     def upsert_baseline(self, tenant_id: str, asset_id: str, cycle: int, channels: List[Dict[str, Any]], note: str) -> Dict[str, Any]:
         version = f"BL-{re.sub(r'[^A-Z0-9]', '', asset_id.upper())}-c{cycle}"
@@ -485,6 +583,7 @@ class SupabaseWorkspaceClient:
                     "independently_verified": False,
                     "representation": {"cycle": cycle, "note": note, "channels": channels},
                 }).execute()
+                self.invalidate_cache("baseline:")
             except Exception as exc:
                 logger.warning(f"upsert_baseline failed: {exc}")
         return record
@@ -495,169 +594,176 @@ class SupabaseWorkspaceClient:
         """Reads real TELEMETRY_CYCLE rows from Supabase industrial.evidence_streams dynamically for any dataset profile."""
         if not self._client:
             return None
-        try:
-            q = (
-                self._table("industrial", "evidence_streams")
-                .select("cycle_id,event_time,profile_id,operating_context,canonical_data")
-                .eq("evidence_type", "TELEMETRY_CYCLE")
-                .eq("asset_id", asset_id)
-            )
-            rows = q.order("cycle_id", desc=True).limit(24).execute().data or []
-            if not rows:
-                return None
-            first_cdata = rows[0].get("canonical_data") or {}
-            first_profile = rows[0].get("profile_id") or first_cdata.get("profile_id") or "metropt3_air_compressor"
-            if episode and first_profile == "metropt3_air_compressor":
-                ep_rows = [
-                    r for r in rows
-                    if ((r.get("canonical_data") or {}).get("source") or {}).get("episode_id") == episode
-                    or ((r.get("canonical_data") or {}).get("metadata") or {}).get("episode_id") == episode
-                ]
-                if ep_rows:
-                    rows = ep_rows[:12]
-                else:
-                    return None
-            else:
-                rows = rows[:12]
-            rows = list(reversed(rows))
+        cache_key = f"real_telemetry:{asset_id}:{episode or 'default'}"
 
-            from .dataset_profile_service import get_dataset_profile_service
-            from .operating_context import classify_operating_context
-
-            series: List[Dict[str, Any]] = []
-            latest_channels: Dict[str, Any] = {}
-            latest_cycle = 1
-            latest_context = "LOADED"
-            latest_timestamp = None
-            wait_flags: List[str] = []
-            resolved_episode = episode or "APR_18"
-            profile_id = "metropt3_air_compressor"
-
-            for row in rows:
-                cy = int(row.get("cycle_id") or 0)
-                cdata = row.get("canonical_data") or {}
-                profile_id = row.get("profile_id") or cdata.get("profile_id") or profile_id
-                resolved_episode = (
-                    (cdata.get("source") or {}).get("episode_id")
-                    or (cdata.get("metadata") or {}).get("episode_id")
-                    or resolved_episode
+        def _load() -> Optional[Dict[str, Any]]:
+            try:
+                q = (
+                    self._table("industrial", "evidence_streams")
+                    .select("cycle_id,event_time,profile_id,operating_context,canonical_data")
+                    .eq("evidence_type", "TELEMETRY_CYCLE")
+                    .eq("asset_id", asset_id)
                 )
-                meas = cdata.get("measurements") or {}
-                comps = meas.get("components") or {}
-                ctx_info = meas.get("operating_context") or {}
-                if isinstance(ctx_info, dict) and ctx_info.get("operating_context"):
-                    latest_context = ctx_info["operating_context"]
-                    wait_flags = list(ctx_info.get("wait_restrictions") or [])
-                elif row.get("operating_context") or cdata.get("operating_context"):
-                    latest_context = row.get("operating_context") or cdata["operating_context"]
+                rows = q.order("cycle_id", desc=True).limit(24).execute().data or []
+                if not rows:
+                    return None
+                first_cdata = rows[0].get("canonical_data") or {}
+                first_profile = rows[0].get("profile_id") or first_cdata.get("profile_id") or "metropt3_air_compressor"
+                if episode and first_profile == "metropt3_air_compressor":
+                    ep_rows = [
+                        r for r in rows
+                        if ((r.get("canonical_data") or {}).get("source") or {}).get("episode_id") == episode
+                        or ((r.get("canonical_data") or {}).get("metadata") or {}).get("episode_id") == episode
+                    ]
+                    if ep_rows:
+                        rows = ep_rows[:12]
+                    else:
+                        return None
+                else:
+                    rows = rows[:12]
+                rows = list(reversed(rows))
 
-                flat_vals: Dict[str, Optional[float]] = {}
-                for _comp_name, sensors in comps.items():
-                    if not isinstance(sensors, dict):
+                from .dataset_profile_service import get_dataset_profile_service
+                from .operating_context import classify_operating_context
+
+                series: List[Dict[str, Any]] = []
+                latest_channels: Dict[str, Any] = {}
+                latest_cycle = 1
+                latest_context = "LOADED"
+                latest_timestamp = None
+                wait_flags: List[str] = []
+                resolved_episode = episode or "APR_18"
+                profile_id = "metropt3_air_compressor"
+
+                for row in rows:
+                    cy = int(row.get("cycle_id") or 0)
+                    cdata = row.get("canonical_data") or {}
+                    profile_id = row.get("profile_id") or cdata.get("profile_id") or profile_id
+                    resolved_episode = (
+                        (cdata.get("source") or {}).get("episode_id")
+                        or (cdata.get("metadata") or {}).get("episode_id")
+                        or resolved_episode
+                    )
+                    meas = cdata.get("measurements") or {}
+                    comps = meas.get("components") or {}
+                    ctx_info = meas.get("operating_context") or {}
+                    if isinstance(ctx_info, dict) and ctx_info.get("operating_context"):
+                        latest_context = ctx_info["operating_context"]
+                        wait_flags = list(ctx_info.get("wait_restrictions") or [])
+                    elif row.get("operating_context") or cdata.get("operating_context"):
+                        latest_context = row.get("operating_context") or cdata["operating_context"]
+
+                    flat_vals: Dict[str, Optional[float]] = {}
+                    for _comp_name, sensors in comps.items():
+                        if not isinstance(sensors, dict):
+                            continue
+                        for ch_name, stats in sensors.items():
+                            if isinstance(stats, dict):
+                                val = stats.get("latest") if stats.get("latest") is not None else stats.get("median")
+                                flat_vals[ch_name] = round(float(val), 3) if val is not None else None
+                                latest_channels[ch_name] = {
+                                    "value": flat_vals[ch_name],
+                                    "unit": stats.get("unit", ""),
+                                }
+                    if not wait_flags and flat_vals:
+                        wait_flags = classify_operating_context(flat_vals, profile_id=profile_id).wait_restrictions
+                    latest_timestamp = row.get("event_time")
+                    series.append({
+                        "cycle": cy,
+                        "timestamp": latest_timestamp,
+                        "operating_context": latest_context,
+                        "values": flat_vals,
+                    })
+                    latest_cycle = cy
+
+                prof = get_dataset_profile_service().get_profile(profile_id) or get_dataset_profile_service().get_active_profile()
+                nominal_map = {"TP2": 9.12, "TP3": 9.05, "Oil_temperature": 56.2, "Motor_current": 6.02, "DV_pressure": -0.02, "PS1": 155.0, "FS1": 19.2}
+                out_channels = []
+                for ch, info in latest_channels.items():
+                    val = info["value"]
+                    if val is None:
                         continue
-                    for ch_name, stats in sensors.items():
-                        if isinstance(stats, dict):
-                            val = stats.get("latest") if stats.get("latest") is not None else stats.get("median")
-                            flat_vals[ch_name] = round(float(val), 3) if val is not None else None
-                            latest_channels[ch_name] = {
-                                "value": flat_vals[ch_name],
-                                "unit": stats.get("unit", ""),
-                            }
-                if not wait_flags and flat_vals:
-                    wait_flags = classify_operating_context(flat_vals, profile_id=profile_id).wait_restrictions
-                latest_timestamp = row.get("event_time")
-                series.append({
-                    "cycle": cy,
-                    "timestamp": latest_timestamp,
+                    nom = nominal_map.get(ch)
+                    delta = round(((val - nom) / abs(nom)) * 100.0, 1) if nom else 0.0
+                    out_channels.append({"channel": ch, "value": val, "unit": info["unit"], "delta_pct": delta})
+
+                return {
+                    "asset_id": asset_id,
+                    "profile_id": prof.profile_id,
+                    "episode_id": resolved_episode,
                     "operating_context": latest_context,
-                    "values": flat_vals,
-                })
-                latest_cycle = cy
+                    "wait_restrictions": wait_flags,
+                    "cycle": latest_cycle,
+                    "timestamp": latest_timestamp,
+                    "provenance_group": "APU_PLC_GATEWAY",
+                    "source_count": 1,
+                    "source_backed_by": f"supabase:industrial.evidence_streams ({asset_id})",
+                    "chart_channels": prof.chart_primary_channels,
+                    "channels": out_channels,
+                    "history_series": series,
+                }
+            except Exception as exc:
+                logger.warning(f"fetch_real_telemetry failed: {exc}")
+                return None
 
-            prof = get_dataset_profile_service().get_profile(profile_id) or get_dataset_profile_service().get_active_profile()
-            nominal_map = {"TP2": 9.12, "TP3": 9.05, "Oil_temperature": 56.2, "Motor_current": 6.02, "DV_pressure": -0.02, "PS1": 155.0, "FS1": 19.2}
-            out_channels = []
-            for ch, info in latest_channels.items():
-                val = info["value"]
-                if val is None:
-                    continue
-                nom = nominal_map.get(ch)
-                delta = round(((val - nom) / abs(nom)) * 100.0, 1) if nom else 0.0
-                out_channels.append({"channel": ch, "value": val, "unit": info["unit"], "delta_pct": delta})
-
-            return {
-                "asset_id": asset_id,
-                "profile_id": prof.profile_id,
-                "episode_id": resolved_episode,
-                "operating_context": latest_context,
-                "wait_restrictions": wait_flags,
-                "cycle": latest_cycle,
-                "timestamp": latest_timestamp,
-                "provenance_group": "APU_PLC_GATEWAY",
-                "source_count": 1,
-                "source_backed_by": f"supabase:industrial.evidence_streams ({asset_id})",
-                "chart_channels": prof.chart_primary_channels,
-                "channels": out_channels,
-                "history_series": series,
-            }
-        except Exception as exc:
-            logger.warning(f"fetch_real_telemetry failed: {exc}")
-            return None
+        return self._cached_call(cache_key, _load, ttl_seconds=30.0, cache_none=True)
 
     def count_evidence_streams(self) -> Optional[Dict[str, int]]:
         if not self._client:
             return None
-        cached = self._cache_get("evidence_counts")
-        if cached is not None:
-            return cached
-        try:
-            total = self._table("industrial", "evidence_streams").select("id", count="exact").limit(1).execute().count or 0
-            return self._cache_set("evidence_counts", {"total": int(total)})
-        except Exception as exc:
-            logger.warning(f"count_evidence_streams failed: {exc}")
-            return None
+
+        def _load() -> Optional[Dict[str, int]]:
+            try:
+                total = self._table("industrial", "evidence_streams").select("id", count="exact").limit(1).execute().count or 0
+                return {"total": int(total)}
+            except Exception as exc:
+                logger.warning(f"count_evidence_streams failed: {exc}")
+                return None
+
+        return self._cached_call("evidence_counts", _load)
 
     # ── Claims ────────────────────────────────────────────────────────────────
 
     def fetch_claims(self) -> Optional[List[Dict[str, Any]]]:
         if not self._client:
             return None
-        cached = self._cache_get("claims")
-        if cached is not None:
-            return cached
-        try:
-            rows = self._table("industrial", "claims").select("*").order("created_at", desc=True).execute().data or []
-            out = []
-            for r in rows:
-                raw_ins_name = str(r.get("assigned_insurer_name") or "")
-                reviewer_email = r.get("assigned_reviewer_email")
-                clean_ins_name = raw_ins_name
-                if not reviewer_email and " · " in raw_ins_name:
-                    parts = raw_ins_name.rsplit(" · ", 1)
-                    if "@" in parts[1]:
-                        clean_ins_name = parts[0].strip()
-                        reviewer_email = parts[1].strip().lower()
-                out.append({
-                    "claim_id": r["claim_id"],
-                    "tenant_id": r.get("tenant_id"),
-                    "asset_id": r["asset_id"],
-                    "rental_party": r["rental_party"],
-                    "component": r["component_name"],
-                    "amount_demo_usd": float(r["amount_demo_usd"]),
-                    "status": r["status"],
-                    "incident_start_time": r.get("incident_start_time"),
-                    "incident_end_time": r.get("incident_end_time"),
-                    "lead_in_hours": int(r.get("lead_in_hours") or 24),
-                    "assigned_insurer_id": r.get("assigned_insurer_id"),
-                    "assigned_insurer_name": clean_ins_name or r.get("assigned_insurer_name"),
-                    "assigned_reviewer_email": reviewer_email,
-                    "baseline_id": r.get("baseline_id"),
-                    "replay_scope": r.get("replay_scope") or "CLAIM_WINDOW_ONLY",
-                })
-            return self._cache_set("claims", out)
-        except Exception as exc:
-            logger.warning(f"fetch_claims failed: {exc}")
-            return None
+
+        def _load() -> Optional[List[Dict[str, Any]]]:
+            try:
+                rows = self._table("industrial", "claims").select("*").order("created_at", desc=True).execute().data or []
+                out = []
+                for r in rows:
+                    raw_ins_name = str(r.get("assigned_insurer_name") or "")
+                    reviewer_email = r.get("assigned_reviewer_email")
+                    clean_ins_name = raw_ins_name
+                    if not reviewer_email and " · " in raw_ins_name:
+                        parts = raw_ins_name.rsplit(" · ", 1)
+                        if "@" in parts[1]:
+                            clean_ins_name = parts[0].strip()
+                            reviewer_email = parts[1].strip().lower()
+                    out.append({
+                        "claim_id": r["claim_id"],
+                        "tenant_id": r.get("tenant_id"),
+                        "asset_id": r["asset_id"],
+                        "rental_party": r["rental_party"],
+                        "component": r["component_name"],
+                        "amount_demo_usd": float(r["amount_demo_usd"]),
+                        "status": r["status"],
+                        "incident_start_time": r.get("incident_start_time"),
+                        "incident_end_time": r.get("incident_end_time"),
+                        "lead_in_hours": int(r.get("lead_in_hours") or 24),
+                        "assigned_insurer_id": r.get("assigned_insurer_id"),
+                        "assigned_insurer_name": clean_ins_name or r.get("assigned_insurer_name"),
+                        "assigned_reviewer_email": reviewer_email,
+                        "baseline_id": r.get("baseline_id"),
+                        "replay_scope": r.get("replay_scope") or "CLAIM_WINDOW_ONLY",
+                    })
+                return out
+            except Exception as exc:
+                logger.warning(f"fetch_claims failed: {exc}")
+                return None
+
+        return self._cached_call("claims", _load)
 
     def insert_claim(
         self,
@@ -709,17 +815,22 @@ class SupabaseWorkspaceClient:
     def fetch_action_standards(self) -> Optional[List[Dict[str, Any]]]:
         if not self._client:
             return None
-        try:
-            return self._table("industrial", "action_standards").select("*").execute().data or []
-        except Exception as exc:
-            logger.warning(f"fetch_action_standards failed: {exc}")
-            return None
+
+        def _load() -> Optional[List[Dict[str, Any]]]:
+            try:
+                return self._table("industrial", "action_standards").select("*").execute().data or []
+            except Exception as exc:
+                logger.warning(f"fetch_action_standards failed: {exc}")
+                return None
+
+        return self._cached_call("action_standards", _load)
 
     def upsert_action_standard(self, item: Dict[str, Any]) -> bool:
         if not self._client:
             return False
         try:
             self._table("industrial", "action_standards").upsert(item).execute()
+            self.invalidate_cache("action_standards")
             return True
         except Exception as exc:
             logger.warning(f"upsert_action_standard failed: {exc}")
@@ -730,14 +841,19 @@ class SupabaseWorkspaceClient:
     def fetch_linked_events(self, record_id: Optional[str] = None) -> Optional[List[Dict[str, Any]]]:
         if not self._client:
             return None
-        try:
-            q = self._table("industrial", "linked_events").select("*")
-            if record_id:
-                q = q.eq("record_id", record_id)
-            return q.order("recorded_at", desc=False).execute().data or []
-        except Exception as exc:
-            logger.warning(f"fetch_linked_events failed: {exc}")
-            return None
+        cache_key = f"linked_events:{record_id or 'all'}"
+
+        def _load() -> Optional[List[Dict[str, Any]]]:
+            try:
+                q = self._table("industrial", "linked_events").select("*")
+                if record_id:
+                    q = q.eq("record_id", record_id)
+                return q.order("recorded_at", desc=False).execute().data or []
+            except Exception as exc:
+                logger.warning(f"fetch_linked_events failed: {exc}")
+                return None
+
+        return self._cached_call(cache_key, _load, ttl_seconds=30.0)
 
     def insert_linked_event(self, event_id: str, record_id: str, event_type: str, detail: str, recorded_by: str) -> bool:
         if not self._client:
@@ -750,6 +866,7 @@ class SupabaseWorkspaceClient:
                 "detail": detail,
                 "recorded_by": recorded_by,
             }).execute()
+            self.invalidate_cache("linked_events:")
             return True
         except Exception as exc:
             logger.warning(f"insert_linked_event failed: {exc}")
@@ -835,37 +952,37 @@ class SupabaseWorkspaceClient:
             return None
         target = email.strip().lower()
         cache_key = f"user_auth:{target}"
-        cached = self._cache_get(cache_key)
-        if cached is not None:
-            return cached
-        try:
-            cols = "id,user_id,email,full_name,role,tenant_id,user_scope,insurer_org_id,password_hash,status,last_login_at,permissions"
-            rows = self._table("platform", "users_roles").select(cols).eq("user_id", target).limit(1).execute().data or []
-            if not rows:
-                rows = self._table("platform", "users_roles").select(cols).eq("email", target).limit(1).execute().data or []
-            if not rows:
+
+        def _load() -> Optional[Dict[str, Any]]:
+            try:
+                cols = "id,user_id,email,full_name,role,tenant_id,user_scope,insurer_org_id,password_hash,status,last_login_at,permissions"
+                rows = self._table("platform", "users_roles").select(cols).eq("user_id", target).limit(1).execute().data or []
+                if not rows:
+                    rows = self._table("platform", "users_roles").select(cols).eq("email", target).limit(1).execute().data or []
+                if not rows:
+                    return None
+                r = rows[0]
+                perms = r.get("permissions") if isinstance(r.get("permissions"), dict) else {}
+                row_email = str(r.get("email") or perms.get("email") or r.get("user_id") or "").strip().lower()
+                role = str(r.get("role") or "operator")
+                return {
+                    "id": str(r.get("id") or ""),
+                    "user_id": r.get("user_id"),
+                    "email": row_email,
+                    "full_name": r.get("full_name") or perms.get("name") or row_email.split("@")[0],
+                    "role": role,
+                    "tenant_id": r.get("tenant_id"),
+                    "user_scope": r.get("user_scope") or ("PLATFORM_INTERNAL" if role == "admin" else "TENANT_SCOPED"),
+                    "insurer_org_id": r.get("insurer_org_id") or perms.get("insurer_org_id"),
+                    "password_hash": r.get("password_hash"),
+                    "status": str(r.get("status") or perms.get("status") or "ACTIVE").upper(),
+                    "last_login_at": r.get("last_login_at"),
+                }
+            except Exception as exc:
+                logger.warning(f"fetch_user_by_email failed: {exc}")
                 return None
-            r = rows[0]
-            perms = r.get("permissions") if isinstance(r.get("permissions"), dict) else {}
-            row_email = str(r.get("email") or perms.get("email") or r.get("user_id") or "").strip().lower()
-            role = str(r.get("role") or "operator")
-            out = {
-                "id": str(r.get("id") or ""),
-                "user_id": r.get("user_id"),
-                "email": row_email,
-                "full_name": r.get("full_name") or perms.get("name") or row_email.split("@")[0],
-                "role": role,
-                "tenant_id": r.get("tenant_id"),
-                "user_scope": r.get("user_scope") or ("PLATFORM_INTERNAL" if role == "admin" else "TENANT_SCOPED"),
-                "insurer_org_id": r.get("insurer_org_id") or perms.get("insurer_org_id"),
-                "password_hash": r.get("password_hash"),
-                "status": str(r.get("status") or perms.get("status") or "ACTIVE").upper(),
-                "last_login_at": r.get("last_login_at"),
-            }
-            return self._cache_set(cache_key, out)
-        except Exception as exc:
-            logger.warning(f"fetch_user_by_email failed: {exc}")
-            return None
+
+        return self._cached_call(cache_key, _load)
 
     def update_user_password(self, email: str, password_hash: str) -> bool:
         if not self._client:
@@ -1001,27 +1118,28 @@ class SupabaseWorkspaceClient:
     def fetch_insurers(self) -> Optional[List[Dict[str, Any]]]:
         if not self._client:
             return None
-        cached = self._cache_get("insurers")
-        if cached is not None:
-            return cached
-        try:
-            rows = self._table("platform", "tenants").select("*").order("created_at").execute().data or []
-            out: List[Dict[str, Any]] = []
-            for r in rows:
-                meta = r.get("metadata") if isinstance(r.get("metadata"), dict) else {}
-                domain = str(r.get("domain") or "")
-                industry = str(meta.get("industry") or domain or "Equipment Insurance")
-                if str(r["tenant_id"]).startswith("INS-"):
-                    out.append({
-                        "insurer_org_id": r["tenant_id"],
-                        "name": r["name"],
-                        "industry": industry,
-                        "status": r.get("status") or "ACTIVE",
-                    })
-            return self._cache_set("insurers", out)
-        except Exception as exc:
-            logger.warning(f"fetch_insurers failed: {exc}")
-            return None
+
+        def _load() -> Optional[List[Dict[str, Any]]]:
+            try:
+                rows = self._table("platform", "tenants").select("*").order("created_at").execute().data or []
+                out: List[Dict[str, Any]] = []
+                for r in rows:
+                    meta = r.get("metadata") if isinstance(r.get("metadata"), dict) else {}
+                    domain = str(r.get("domain") or "")
+                    industry = str(meta.get("industry") or domain or "Equipment Insurance")
+                    if str(r["tenant_id"]).startswith("INS-"):
+                        out.append({
+                            "insurer_org_id": r["tenant_id"],
+                            "name": r["name"],
+                            "industry": industry,
+                            "status": r.get("status") or "ACTIVE",
+                        })
+                return out
+            except Exception as exc:
+                logger.warning(f"fetch_insurers failed: {exc}")
+                return None
+
+        return self._cached_call("insurers", _load)
 
     def upsert_insurer(self, insurer_org_id: str, name: str, industry: str = "Equipment Insurance", status: str = "ACTIVE") -> bool:
         if not self._client:
@@ -1053,29 +1171,34 @@ class SupabaseWorkspaceClient:
     ) -> Optional[List[Dict[str, Any]]]:
         if not self._client:
             return None
-        try:
-            q = (
-                self._table("industrial", "evidence_streams")
-                .select("*")
-                .eq("asset_id", asset_id)
-                .order("event_time", desc=False)
-                .limit(limit)
-            )
-            if start_iso:
-                q = q.gte("event_time", start_iso)
-            if end_iso:
-                q = q.lte("event_time", end_iso)
-            return q.execute().data or []
-        except Exception as exc:
-            logger.warning(f"fetch_evidence_streams_in_window failed: {exc}")
-            return None
+        cache_key = f"evidence_window:{asset_id}:{start_iso or ''}:{end_iso or ''}:{limit}"
+
+        def _load() -> Optional[List[Dict[str, Any]]]:
+            try:
+                q = (
+                    self._table("industrial", "evidence_streams")
+                    .select("*")
+                    .eq("asset_id", asset_id)
+                    .order("event_time", desc=False)
+                    .limit(limit)
+                )
+                if start_iso:
+                    q = q.gte("event_time", start_iso)
+                if end_iso:
+                    q = q.lte("event_time", end_iso)
+                return q.execute().data or []
+            except Exception as exc:
+                logger.warning(f"fetch_evidence_streams_in_window failed: {exc}")
+                return None
+
+        return self._cached_call(cache_key, _load, ttl_seconds=45.0)
 
     def insert_evidence_windows(self, rows: List[Dict[str, Any]]) -> bool:
         if not self._client or not rows:
             return False
         try:
             self._table("industrial", "evidence_streams").insert(rows).execute()
-            self.invalidate_cache("evidence_counts")
+            self.invalidate_cache("evidence_counts", "real_telemetry:", "evidence_window:")
             return True
         except Exception:
             ok = False
@@ -1099,7 +1222,7 @@ class SupabaseWorkspaceClient:
                 except Exception as inner:
                     logger.warning(f"insert_evidence_windows row failed: {inner}")
             if ok:
-                self.invalidate_cache("evidence_counts")
+                self.invalidate_cache("evidence_counts", "real_telemetry:", "evidence_window:")
             return ok
 
     def fetch_decisions(

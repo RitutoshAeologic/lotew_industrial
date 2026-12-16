@@ -30,23 +30,32 @@ _FALLBACK_EVIDENCE_CLAIMS = [
 ]
 
 
+def _insurer_can_access_claim_row(claim: dict, user: AuthUser) -> bool:
+    if not user.insurer_org_id or claim.get("assigned_insurer_id") != user.insurer_org_id:
+        return False
+    reviewer = str(claim.get("assigned_reviewer_email") or "").strip().lower()
+    if reviewer and reviewer != user.email.strip().lower():
+        return False
+    return True
+
+
 def _assert_evidence_access(
     user: AuthUser,
     tenant_id: str,
     asset_id: Optional[str] = None,
 ) -> None:
-    """Enforces tenant and fail-closed insurer-claim scoping across evidence ingestion and retrieval."""
+    """Enforces tenant, operator-assignment, and fail-closed insurer-claim scoping across evidence endpoints."""
     if user.role == "admin":
         return
     if user.role == "insurer":
         sb = get_supabase_workspace_client()
         fetched = sb.fetch_claims() if sb.connected else None
         claims = _FALLBACK_EVIDENCE_CLAIMS if fetched is None else fetched
-        assigned = [c for c in claims if c.get("assigned_insurer_id") == user.insurer_org_id]
+        assigned = [c for c in claims if _insurer_can_access_claim_row(c, user)]
         if not assigned:
             raise HTTPException(
                 status_code=403,
-                detail="Access denied: no claims assigned to your insurer organization.",
+                detail="Access denied: no claims assigned to your insurer account.",
             )
         allowed_tenants = {str(c.get("tenant_id") or "metro_porto") for c in assigned}
         if tenant_id not in allowed_tenants:
@@ -65,6 +74,10 @@ def _assert_evidence_access(
             status_code=403,
             detail=f"Access denied for tenant '{tenant_id}'.",
         )
+    if user.role == "operator" and asset_id:
+        from .workspace import _assert_asset_access, get_workspace_store
+
+        _assert_asset_access(user, asset_id, get_workspace_store())
 
 
 @lru_cache()
@@ -158,8 +171,53 @@ async def upload_csv(
         raise HTTPException(status_code=500, detail=f"Failed to process CSV: {str(e)}")
 
 
+@router.post(
+    "/submit-observation",
+    summary="Submit Operator Field Observation, Reading, Photo, Document, Service Record, or Incident Report",
+)
+async def submit_operator_observation(
+    tenant_id: str = Form("metro_porto"),
+    asset_id: str = Form(...),
+    submission_type: str = Form("OBSERVATION"),
+    notes: str = Form(""),
+    component_id: Optional[str] = Form(None),
+    reading_channel: Optional[str] = Form(None),
+    reading_value: Optional[float] = Form(None),
+    reading_unit: Optional[str] = Form(None),
+    file: Optional[UploadFile] = File(None),
+    evidence_service: EvidenceService = Depends(get_evidence_service),
+    current_user: AuthUser = Depends(require_roles("admin", "yard", "operator")),
+):
+    """Routes operator/yard field submissions through Quality Gate validation for assigned assets."""
+    _assert_evidence_access(current_user, tenant_id, asset_id)
+    file_bytes: Optional[bytes] = None
+    file_name: Optional[str] = None
+    if file is not None:
+        file_bytes = await file.read()
+        file_name = file.filename
+    try:
+        return evidence_service.submit_validated_observation(
+            tenant_id=tenant_id,
+            asset_id=asset_id,
+            submitted_by=current_user.email,
+            submission_type=submission_type,
+            notes=notes,
+            component_id=component_id,
+            reading_channel=reading_channel,
+            reading_value=reading_value,
+            reading_unit=reading_unit,
+            file_bytes=file_bytes,
+            file_name=file_name,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve)) from ve
+    except Exception as e:
+        logger.error(f"Error validating operator submission: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Submission validation failed: {str(e)}")
+
+
 @router.post("/ingest-cycle", response_model=EvidenceItem, summary="Ingest Profile-Specific Telemetry Window or Cycle")
-async def ingest_cycle(
+def ingest_cycle(
     request: IngestCycleRequest,
     evidence_service: EvidenceService = Depends(get_evidence_service),
     current_user: AuthUser = Depends(require_roles("admin", "yard", "operator")),  # "inspector" commented out until client requests it
@@ -190,7 +248,7 @@ async def ingest_cycle(
 
 
 @router.post("/ingest-range", response_model=List[EvidenceItem], summary="Ingest Range of Telemetry Windows or Cycles")
-async def ingest_range(
+def ingest_range(
     request: IngestRangeRequest,
     evidence_service: EvidenceService = Depends(get_evidence_service),
     current_user: AuthUser = Depends(require_roles("admin", "yard", "operator")),  # "inspector" commented out until client requests it
@@ -251,7 +309,7 @@ async def upload_rig_zip(
 
 
 @router.get("/timeline", response_model=List[EvidenceItem], summary="Get Interleaved Machine Timeline")
-async def get_timeline(
+def get_timeline(
     tenant_id: str = Query(default="metro_porto", description="Tenant ID"),
     asset_id: str = Query(default="APU-TRN-01", description="Asset ID"),
     evidence_service: EvidenceService = Depends(get_evidence_service),
@@ -269,7 +327,7 @@ async def get_timeline(
 
 
 @router.delete("/clear-telemetry", summary="Clear All Ingested Telemetry Data")
-async def clear_telemetry(
+def clear_telemetry(
     tenant_id: str = Query(default="metro_porto", description="Tenant ID"),
     asset_id: str = Query(default="APU-TRN-01", description="Asset ID"),
     evidence_service: EvidenceService = Depends(get_evidence_service),
@@ -288,7 +346,7 @@ async def clear_telemetry(
 
 
 @router.get("/{evidence_id}", response_model=EvidenceItem, summary="Get Single Evidence Item")
-async def get_evidence(
+def get_evidence(
     evidence_id: str,
     evidence_service: EvidenceService = Depends(get_evidence_service),
     current_user: AuthUser = Depends(get_current_user),

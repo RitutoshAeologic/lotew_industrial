@@ -536,3 +536,169 @@ class EvidenceService:
         except zipfile.BadZipFile:
             raise ValueError("Uploaded file is not a valid or readable ZIP archive.")
 
+    def submit_validated_observation(
+        self,
+        *,
+        tenant_id: str,
+        asset_id: str,
+        submitted_by: str,
+        submission_type: str,
+        notes: str = "",
+        component_id: Optional[str] = None,
+        reading_channel: Optional[str] = None,
+        reading_value: Optional[float] = None,
+        reading_unit: Optional[str] = None,
+        file_bytes: Optional[bytes] = None,
+        file_name: Optional[str] = None,
+    ) -> dict:
+        """
+        Routes operator/manager field submissions (observations, readings, photos, documents,
+        service records, incident reports) through the Stage-1 Quality Gate and SHA-256
+        canonical validation before saving to industrial.evidence_streams.
+        Never bypasses evidence validation or directly alters Lotew verdicts.
+        """
+        import hashlib
+        import json
+        from datetime import timezone
+        from uuid import uuid4
+        from ..models.authority import ChannelReading
+
+        allowed_types = {"OBSERVATION", "READING", "PHOTO", "DOCUMENT", "SERVICE_RECORD", "INCIDENT_REPORT"}
+        sub_type = submission_type.strip().upper()
+        if sub_type not in allowed_types:
+            raise ValueError(f"Unsupported submission_type '{submission_type}'. Allowed: {', '.join(sorted(allowed_types))}.")
+
+        clean_notes = (notes or "").strip()
+        if not clean_notes and reading_value is None and not file_bytes:
+            raise ValueError("Provide observation notes, a numeric reading, or a supporting attachment.")
+
+        allowed_exts = {".pdf", ".png", ".jpg", ".jpeg", ".csv"}
+        clean_file_name = Path(file_name).name if file_name else "field_submission.json"
+        if file_bytes is not None:
+            ext = Path(clean_file_name).suffix.lower()
+            if ext not in allowed_exts:
+                raise ValueError(f"Unsupported attachment extension '{ext}'. Allowed: {', '.join(sorted(allowed_exts))}.")
+            if len(file_bytes) == 0:
+                return {
+                    "evidence_id": None,
+                    "tenant_id": tenant_id,
+                    "asset_id": asset_id,
+                    "component_id": component_id or "system",
+                    "submission_type": sub_type,
+                    "validation_status": "REJECTED_CORRUPT",
+                    "quality_flag": "REJECTED_EMPTY_FILE",
+                    "raw_file_sha256": hashlib.sha256(b"").hexdigest(),
+                    "reason": "Uploaded attachment is empty (0 bytes) and rejected by Quality Gate.",
+                    "submitted_by": submitted_by,
+                    "submitted_at": datetime.now(timezone.utc).isoformat(),
+                }
+
+        now = datetime.now(timezone.utc)
+        pipeline = get_shared_pipeline_service()
+        gate_cycle_id = int(uuid4().int % 900_000_000) + 100_000
+        validation_status = "ACCEPTED"
+        quality_flag = "NOMINAL"
+        reason = f"{sub_type} passed Quality Gate validation and was sealed with SHA-256."
+
+        canonical_payload: dict[str, Any] = {
+            "schema": {"name": "lotew.operator_submission", "version": "1.0.0"},
+            "tenant_id": tenant_id,
+            "asset_id": asset_id,
+            "component_id": component_id or "system",
+            "submission_type": sub_type,
+            "notes": clean_notes,
+            "submitted_by": submitted_by,
+            "submitted_at": now.isoformat(),
+        }
+
+        if reading_value is not None or sub_type == "READING":
+            ch_name = (reading_channel or "TP2").strip()
+            ch_unit = (reading_unit or "").strip()
+            ch = ChannelReading(
+                channel=ch_name,
+                value=reading_value,
+                unit=ch_unit,
+                provenance_group="OPERATOR_FIELD_SUBMISSION",
+            )
+            qg = pipeline.run_quality_gate(
+                tenant_id=tenant_id,
+                asset_id=asset_id,
+                cycle_id=gate_cycle_id,
+                event_time=now,
+                channels=[ch],
+            )
+            validation_status = qg.status
+            reason = qg.reason
+            canonical_payload["reading"] = {
+                "channel": ch_name,
+                "value": reading_value,
+                "unit": ch_unit,
+                "quality_gate_status": qg.status,
+                "fault_channels": qg.fault_channels,
+            }
+            if qg.status == "REJECTED_CORRUPT":
+                return {
+                    "evidence_id": None,
+                    "tenant_id": tenant_id,
+                    "asset_id": asset_id,
+                    "component_id": component_id or "system",
+                    "submission_type": sub_type,
+                    "validation_status": "REJECTED_CORRUPT",
+                    "quality_flag": "PLC_FAULT_OR_NAN",
+                    "raw_file_sha256": qg.payload_sha256,
+                    "reason": qg.reason,
+                    "submitted_by": submitted_by,
+                    "submitted_at": now.isoformat(),
+                }
+
+        if file_bytes is not None:
+            raw_sha256 = hashlib.sha256(file_bytes).hexdigest()
+            storage_path = f"operator_submissions/{tenant_id}/{asset_id}/{raw_sha256[:16]}_{clean_file_name}"
+            mime_map = {
+                ".pdf": "application/pdf",
+                ".png": "image/png",
+                ".jpg": "image/jpeg",
+                ".jpeg": "image/jpeg",
+                ".csv": "text/csv",
+            }
+            mime = mime_map.get(Path(clean_file_name).suffix.lower(), "application/octet-stream")
+            self.storage.upload(storage_path, file_bytes, mime_type=mime)
+        else:
+            raw_bytes = json.dumps(canonical_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            raw_sha256 = hashlib.sha256(raw_bytes).hexdigest()
+            storage_path = f"operator_submissions/{tenant_id}/{asset_id}/{raw_sha256[:16]}_{sub_type.lower()}.json"
+            self.storage.upload(storage_path, raw_bytes, mime_type="application/json")
+
+        evidence_item = EvidenceItem(
+            tenant_id=tenant_id,
+            asset_id=asset_id,
+            component_id=component_id or "system",
+            evidence_type=f"OPERATOR_{sub_type}",
+            cycle_id=None,
+            raw_file_name=clean_file_name,
+            raw_storage_path=storage_path,
+            raw_file_sha256=raw_sha256,
+            event_time=now,
+            ingestion_time=now,
+            available_time=now,
+            ingestion_latency_ms=0.0,
+            processing_latency_ms=0.0,
+            quality_flag=quality_flag,
+            extracted_text=clean_notes or None,
+            canonical_data=canonical_payload,
+        )
+        saved = self.database.save_evidence(evidence_item)
+        return {
+            "evidence_id": saved.id,
+            "tenant_id": saved.tenant_id,
+            "asset_id": saved.asset_id,
+            "component_id": saved.component_id or "system",
+            "submission_type": sub_type,
+            "validation_status": validation_status,
+            "quality_flag": saved.quality_flag,
+            "raw_file_sha256": saved.raw_file_sha256,
+            "reason": reason,
+            "submitted_by": submitted_by,
+            "submitted_at": now.isoformat(),
+        }
+

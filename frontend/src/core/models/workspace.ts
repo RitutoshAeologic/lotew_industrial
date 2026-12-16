@@ -108,6 +108,34 @@ export interface AssetItem {
   components: string[];
   last?: string;
   status: string;
+  assigned_operators?: string[];
+}
+
+export interface AssetAssignmentsResponse {
+  asset_id: string;
+  tenant_id: string;
+  operator_emails: string[];
+}
+
+export interface InsurerAccountItem {
+  email: string;
+  name: string;
+  insurer_org_id: string;
+  status: string;
+}
+
+export interface OperatorObservationResponse {
+  evidence_id: string | null;
+  tenant_id: string;
+  asset_id: string;
+  component_id: string;
+  submission_type: string;
+  validation_status: string;
+  quality_flag: string;
+  raw_file_sha256: string;
+  reason: string;
+  submitted_by: string;
+  submitted_at: string;
 }
 
 export interface AssetCreateRequest {

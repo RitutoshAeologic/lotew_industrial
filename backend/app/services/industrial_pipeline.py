@@ -487,6 +487,8 @@ class IndustrialPipelineService:
 
     def evaluate_and_seal(self, req: ActionEvaluationRequest, record_id: Optional[str] = None) -> DecisionRecord8Field:
         """Evaluates and appends sequentially to the immutable sealed record chain (never overwrites)."""
+        if record_id and record_id in self.sealed_records:
+            raise ValueError(f"Decision record '{record_id}' is immutable and cannot be overwritten.")
         candidate_id = record_id or f"DR-{req.asset_id}-{req.proposed_action.value[:4]}-{req.cutoff_cycle}"
         if candidate_id in self.sealed_records:
             candidate_id = f"{candidate_id}-{self._next_block_index}"

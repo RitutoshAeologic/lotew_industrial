@@ -3,6 +3,8 @@ Tests for Invite-Only Auth, 5-Role RBAC, Platform vs Tenant User Isolation,
 Gmail SMTP Template Rendering, Password Reset, and Insurer Claim Scoping.
 """
 
+import pytest
+
 from app.services.email_service import render_invite_email
 
 
@@ -94,7 +96,7 @@ def test_invite_hierarchy_and_accept_invite_flow(unauth_client, auth_headers_for
         == 403
     )
 
-    # Yard CAN invite an insurer scoped to their tenant workspace
+    # Yard CANNOT invite an insurer (only Lotew Admin creates Insurer accounts)
     yard_ins_res = unauth_client.post(
         "/api/v1/industrial/auth/invites",
         headers=yard_headers,
@@ -106,11 +108,32 @@ def test_invite_hierarchy_and_accept_invite_flow(unauth_client, auth_headers_for
             "insurer_org_name": "Transit Equipment Insurer",
         },
     )
-    assert yard_ins_res.status_code == 200, yard_ins_res.text
-    assert yard_ins_res.json()["tenant_id"] == "metro_porto"
-    assert yard_ins_res.json()["role"] == "insurer"
+    assert yard_ins_res.status_code == 403
 
     admin_headers = auth_headers_for()
+
+    # Admin CAN invite an independent Insurer account by email alone (starts with 0 claims until assigned)
+    admin_ins_res = unauth_client.post(
+        "/api/v1/industrial/auth/invites",
+        headers=admin_headers,
+        json={
+            "email": "independent.insurer@risk-audit.example.test",
+            "full_name": "Independent Insurer Account",
+            "role": "insurer",
+        },
+    )
+    assert admin_ins_res.status_code == 200, admin_ins_res.text
+    assert admin_ins_res.json()["role"] == "insurer"
+    new_ins_id = admin_ins_res.json()["insurer_org_id"]
+    assert new_ins_id and new_ins_id.startswith("INS-")
+    indep_ins_headers = auth_headers_for(
+        role="insurer",
+        email="independent.insurer@risk-audit.example.test",
+        tenant_id=new_ins_id,
+        user_scope="TENANT_SCOPED",
+        insurer_org_id=new_ins_id,
+    )
+    assert unauth_client.get("/api/v1/industrial/claims", headers=indep_ins_headers).json() == []
 
     # Admin cannot invite operator or disabled inspector
     assert (
@@ -237,8 +260,8 @@ def test_tenant_users_hide_platform_admins_and_insurers_isolated(unauth_client, 
         insurer_org_id="INS-IBERIA-02",
     )
 
-    # Yard user table NEVER contains Lotew Platform Admins or peer Fleet Managers,
-    # and includes tenant operators + assigned insurers scoped to this tenant
+    # Yard user table NEVER contains Lotew Platform Admins, peer Fleet Managers, or Insurer accounts;
+    # Yard sees only Fleet Operators within their own tenant
     yard_users = unauth_client.get("/api/v1/industrial/users", headers=yard_headers)
     assert yard_users.status_code == 200
     emails = [u["email"] for u in yard_users.json()]
@@ -246,10 +269,11 @@ def test_tenant_users_hide_platform_admins_and_insurers_isolated(unauth_client, 
     assert "admin@lotew.io" not in emails
     assert "yard" not in roles
     assert "inspector" not in roles
+    assert "insurer" not in roles
     assert "operator@metro-ops.example.test" in emails
-    assert "claims@metro-insurer.example.test" in emails
+    assert "claims@metro-insurer.example.test" not in emails
 
-    # Cross-tenant Yard sees no Metro Porto operators or insurers
+    # Cross-tenant Yard sees no Metro Porto operators
     other_yard = auth_headers_for(
         role="yard",
         email="yard@other-tenant.example.test",
@@ -258,13 +282,13 @@ def test_tenant_users_hide_platform_admins_and_insurers_isolated(unauth_client, 
     )
     assert unauth_client.get("/api/v1/industrial/users", headers=other_yard).json() == []
 
-    # Platform admin sees only Tenant Fleet Managers (yard) under scope=tenant (no operators/inspectors)
+    # Platform admin sees all managed tenant/insurer users (yard + operator under scope=tenant)
     admin_tenant_users = unauth_client.get("/api/v1/industrial/users?scope=tenant", headers=admin_headers)
     assert admin_tenant_users.status_code == 200
     admin_tenant_roles = {u["role"] for u in admin_tenant_users.json()}
-    assert "operator" not in admin_tenant_roles
     assert "inspector" not in admin_tenant_roles
     assert "yard" in admin_tenant_roles
+    assert "operator" in admin_tenant_roles
 
     # Platform admin sees PLATFORM_INTERNAL only under scope=platform
     plat_users = unauth_client.get("/api/v1/industrial/users?scope=platform", headers=admin_headers)
@@ -727,9 +751,9 @@ def test_update_user_role_and_scope_guardrails(unauth_client, auth_headers_for):
     )
     assert r_suspend.status_code == 400
 
-    # Yard user sees operators and assigned insurers (not self or admin/yard/inspector) and cannot delete own active account
+    # Yard user sees ONLY tenant operators (not self, admin, yard, inspector, or insurer) and cannot delete own active account
     yard_users = unauth_client.get("/api/v1/industrial/users", headers=yard_hdrs).json()
-    assert all(u["role"] in {"operator", "insurer"} for u in yard_users)
+    assert all(u["role"] == "operator" for u in yard_users)
     r_self_del = unauth_client.delete(
         "/api/v1/industrial/users/2",
         headers=yard_hdrs,
@@ -840,8 +864,14 @@ def test_create_tenant_with_yard_manager_invite(unauth_client, auth_headers_for,
 
 def test_admin_crud_restricted_from_operators_and_disabled_inspector(unauth_client, auth_headers_for):
     admin_hdrs = auth_headers_for(role="admin", email="admin@lotew.io")
+    yard_hdrs = auth_headers_for(
+        role="yard",
+        email="yard@metro-porto.example.test",
+        tenant_id="metro_porto",
+        user_scope="TENANT_SCOPED",
+    )
 
-    # Admin cannot create operator or disabled inspector directly
+    # Admin does NOT create Fleet Operators or disabled Inspector directly
     assert (
         unauth_client.post(
             "/api/v1/industrial/users",
@@ -859,16 +889,39 @@ def test_admin_crud_restricted_from_operators_and_disabled_inspector(unauth_clie
         == 403
     )
 
-    # Admin cannot patch or delete existing operator user (id=3)
-    assert (
-        unauth_client.patch(
-            "/api/v1/industrial/users/3",
-            headers=admin_hdrs,
-            json={"status": "SUSPENDED"},
-        ).status_code
-        == 403
+    # Admin CAN manage existing operator user (suspend / deactivate / reactivate), and CAN edit yard manager
+    op_deact = unauth_client.patch(
+        "/api/v1/industrial/users/3",
+        headers=admin_hdrs,
+        json={"status": "DEACTIVATED"},
     )
-    assert unauth_client.delete("/api/v1/industrial/users/3", headers=admin_hdrs).status_code == 403
+    assert op_deact.status_code == 200
+    assert op_deact.json()["status"] == "DEACTIVATED"
+
+    # Deactivated operator JWT & login are rejected immediately
+    op_hdrs = auth_headers_for(
+        role="operator",
+        email="operator@metro-ops.example.test",
+        tenant_id="metro_porto",
+        user_scope="TENANT_SCOPED",
+    )
+    assert unauth_client.get("/api/v1/industrial/assets", headers=op_hdrs).status_code == 401
+    assert (
+        unauth_client.post(
+            "/api/v1/industrial/auth/login",
+            json={"email": "operator@metro-ops.example.test", "password": "LotewOper!2026"},
+        ).status_code
+        == 401
+    )
+
+    # Restore operator to ACTIVE for downstream tests
+    op_react = unauth_client.patch(
+        "/api/v1/industrial/users/3",
+        headers=admin_hdrs,
+        json={"status": "ACTIVE"},
+    )
+    assert op_react.status_code == 200
+    assert op_react.json()["status"] == "ACTIVE"
 
     # Admin CAN edit a Tenant Fleet Manager (yard, id=2)
     yard_patch = unauth_client.patch(
@@ -878,6 +931,157 @@ def test_admin_crud_restricted_from_operators_and_disabled_inspector(unauth_clie
     )
     assert yard_patch.status_code == 200
     assert yard_patch.json()["role"] == "yard"
+
+    # Asset creation (POST /assets) is Admin-only (Yard receives 403)
+    assert (
+        unauth_client.post(
+            "/api/v1/industrial/assets",
+            headers=yard_hdrs,
+            json={"asset_id": "APU-YARD-NOPE", "tenant_name": "metro_porto", "components": ["Compressor"]},
+        ).status_code
+        == 403
+    )
+
+
+def test_operator_asset_assignments_quality_gate_immutability_and_record_preservation(
+    unauth_client, auth_headers_for, monkeypatch
+):
+    from app.api.v1.replay import get_pipeline_service
+    from app.models.authority import ActionEvaluationRequest, CausalObservationInput, ChannelReading, ProposedActionType
+    from datetime import datetime, timedelta, timezone
+
+    monkeypatch.setattr(
+        "app.services.auth_service.send_smtp_email",
+        lambda **kwargs: {"delivery_status": "SENT", "delivery_error": None},
+    )
+    admin_hdrs = auth_headers_for(role="admin", email="admin@lotew.io")
+    yard_hdrs = auth_headers_for(
+        role="yard",
+        email="yard@metro-porto.example.test",
+        tenant_id="metro_porto",
+        user_scope="TENANT_SCOPED",
+    )
+    op_hdrs = auth_headers_for(
+        role="operator",
+        email="operator@metro-ops.example.test",
+        tenant_id="metro_porto",
+        user_scope="TENANT_SCOPED",
+    )
+
+    # 1. Option A defaults: operator sees only APU-TRN-01 & APU-TRN-02, gets 403 on unassigned APU-TRN-03
+    op_assets = unauth_client.get("/api/v1/industrial/assets", headers=op_hdrs)
+    assert op_assets.status_code == 200
+    op_asset_ids = {a["asset_id"] for a in op_assets.json()}
+    assert {"APU-TRN-01", "APU-TRN-02"}.issubset(op_asset_ids)
+    assert "APU-TRN-03" not in op_asset_ids
+    assert unauth_client.get("/api/v1/industrial/assets/APU-TRN-03/telemetry", headers=op_hdrs).status_code == 403
+    assert unauth_client.get("/api/v1/industrial/assets/APU-TRN-03/baseline", headers=op_hdrs).status_code == 403
+    assert (
+        unauth_client.post(
+            "/api/v1/industrial/evidence/submit-observation",
+            headers=op_hdrs,
+            data={"tenant_id": "metro_porto", "asset_id": "APU-TRN-03", "submission_type": "OBSERVATION", "notes": "Blocked"},
+        ).status_code
+        == 403
+    )
+
+    # 2. Yard retrieves available insurer accounts for claim assignment & assigns APU-TRN-03 temporarily
+    ins_accts = unauth_client.get("/api/v1/industrial/insurers/accounts", headers=yard_hdrs)
+    assert ins_accts.status_code == 200
+    assert any(a["insurer_org_id"] == "INS-METRO-01" for a in ins_accts.json())
+
+    assign_res = unauth_client.put(
+        "/api/v1/industrial/assets/APU-TRN-03/assignments",
+        headers=yard_hdrs,
+        json={"operator_emails": ["operator@metro-ops.example.test"]},
+    )
+    assert assign_res.status_code == 200
+    assert assign_res.json()["operator_emails"] == ["operator@metro-ops.example.test"]
+    assert unauth_client.get("/api/v1/industrial/assets/APU-TRN-03/telemetry", headers=op_hdrs).status_code == 200
+
+    # Restore APU-TRN-03 to unassigned
+    assert (
+        unauth_client.put(
+            "/api/v1/industrial/assets/APU-TRN-03/assignments",
+            headers=yard_hdrs,
+            json={"operator_emails": []},
+        ).status_code
+        == 200
+    )
+
+    # 3. Operator field submissions go through Quality Gate validation (ACCEPTED vs REJECTED_CORRUPT)
+    valid_obs = unauth_client.post(
+        "/api/v1/industrial/evidence/submit-observation",
+        headers=op_hdrs,
+        data={
+            "tenant_id": "metro_porto",
+            "asset_id": "APU-TRN-01",
+            "submission_type": "SERVICE_RECORD",
+            "notes": "Inspected dryer tower drain valve on site.",
+            "reading_channel": "TP2",
+            "reading_value": "9.12",
+            "reading_unit": "bar",
+        },
+    )
+    assert valid_obs.status_code == 200, valid_obs.text
+    assert valid_obs.json()["validation_status"] == "ACCEPTED"
+    assert len(valid_obs.json()["raw_file_sha256"]) == 64
+
+    bad_obs = unauth_client.post(
+        "/api/v1/industrial/evidence/submit-observation",
+        headers=op_hdrs,
+        data={
+            "tenant_id": "metro_porto",
+            "asset_id": "APU-TRN-01",
+            "submission_type": "READING",
+            "notes": "Corrupt PLC reading",
+            "reading_channel": "TP2",
+            "reading_value": "-999.0",
+            "reading_unit": "bar",
+        },
+    )
+    assert bad_obs.status_code == 200, bad_obs.text
+    assert bad_obs.json()["validation_status"] == "REJECTED_CORRUPT"
+
+    # 4. Hard immutability guard: cannot overwrite an existing sealed decision record
+    pipeline = get_pipeline_service()
+    existing_rec_id = next(iter(pipeline.sealed_records.keys()))
+    existing_sha = pipeline.sealed_records[existing_rec_id].canonical_data_sha256
+    t_now = datetime(2020, 4, 18, 12, 0, tzinfo=timezone.utc)
+    req = ActionEvaluationRequest(
+        tenant_id="metro_porto",
+        asset_id="APU-TRN-01",
+        profile_id="metropt3_air_compressor",
+        proposed_action=ProposedActionType.CONTINUE_OPERATION,
+        cutoff_time=t_now + timedelta(seconds=10),
+        observations=[
+            CausalObservationInput(
+                tenant_id="metro_porto",
+                asset_id="APU-TRN-01",
+                cycle_id=1,
+                documented_time=t_now,
+                event_time=t_now,
+                ingestion_time=t_now + timedelta(seconds=2),
+                available_time=t_now + timedelta(seconds=4),
+                channels=[ChannelReading(channel="TP2", value=9.1, unit="bar", provenance_group="APU_PLC_GATEWAY")],
+            )
+        ],
+    )
+    with pytest.raises(ValueError, match="immutable"):
+        pipeline.evaluate_and_seal(req, record_id=existing_rec_id)
+
+    # 5. Deleting a temporary user never removes historical decision records
+    temp_user = unauth_client.post(
+        "/api/v1/industrial/users",
+        headers=yard_hdrs,
+        json={"name": "Temp Op", "email": "tempop@metro-porto.example.test", "role": "operator", "scope": "metro_porto"},
+    )
+    assert temp_user.status_code == 200
+    temp_id = temp_user.json()["id"]
+    assert unauth_client.delete(f"/api/v1/industrial/users/{temp_id}", headers=admin_hdrs).status_code == 200
+    preserved = unauth_client.get(f"/api/v1/industrial/records/{existing_rec_id}", headers=admin_hdrs)
+    assert preserved.status_code == 200
+    assert preserved.json()["canonical_data_sha256"] == existing_sha
 
 
 def test_create_invite_rejects_duplicate_existing_email(unauth_client, auth_headers_for):

@@ -122,7 +122,7 @@ def get_pipeline_service() -> IndustrialPipelineService:
 
 
 @router.post("/authority/evaluate", response_model=DecisionRecord8Field, summary="Evaluate Proposed Action Against Frozen ActionStandard")
-async def evaluate_action_authority(
+def evaluate_action_authority(
     req: ActionEvaluationRequest,
     pipeline: IndustrialPipelineService = Depends(get_pipeline_service),
     current_user: AuthUser = Depends(require_roles("admin", "yard", "operator")),  # "inspector" commented out until client requests it
@@ -133,11 +133,15 @@ async def evaluate_action_authority(
     Stores the issued record in pipeline.sealed_records sequentially for immediate GET /records & outcome linking.
     """
     _assert_tenant_match(current_user, req.tenant_id)
+    if current_user.role == "operator":
+        from .workspace import _assert_asset_access, get_workspace_store
+
+        _assert_asset_access(current_user, req.asset_id, get_workspace_store())
     return pipeline.evaluate_and_seal(req)
 
 
 @router.get("/authority/standards", summary="List Frozen & Configured Action Standards")
-async def list_action_standards(profile_id: Optional[str] = None) -> Dict[str, Any]:
+def list_action_standards(profile_id: Optional[str] = None) -> Dict[str, Any]:
     from ...services.supabase_store import get_supabase_workspace_client
 
     sb_rows = get_supabase_workspace_client().fetch_action_standards() or []
@@ -161,7 +165,7 @@ async def list_action_standards(profile_id: Optional[str] = None) -> Dict[str, A
 
 
 @router.post("/records/verify", response_model=ChainVerificationResponse, summary="Verify 8-Field Decision Record Chain")
-async def verify_record_chain(
+def verify_record_chain(
     req: ChainVerificationRequest,
     engine: AuthorityEngine = Depends(get_authority_engine),
 ):
@@ -178,7 +182,7 @@ class PipelineExecuteRequest(ActionEvaluationRequest):
 
 
 @router.post("/pipeline/execute", response_model=EndToEndPipelineResponse, summary="Execute Full 8-Stage Industrial Pipeline")
-async def execute_full_pipeline(
+def execute_full_pipeline(
     req: PipelineExecuteRequest,
     pipeline: IndustrialPipelineService = Depends(get_pipeline_service),
     current_user: AuthUser = Depends(require_roles("admin", "yard", "operator")),  # "inspector" commented out until client requests it
@@ -188,6 +192,10 @@ async def execute_full_pipeline(
     """
     _assert_tenant_match(current_user, req.tenant_id)
     _assert_tenant_match(current_user, req.observation.tenant_id)
+    if current_user.role == "operator":
+        from .workspace import _assert_asset_access, get_workspace_store
+
+        _assert_asset_access(current_user, req.asset_id, get_workspace_store())
     return pipeline.execute_end_to_end(
         obs=req.observation,
         proposed_action=req.proposed_action,
@@ -198,7 +206,7 @@ async def execute_full_pipeline(
 
 
 @router.post("/records/{record_id}/outcomes", response_model=DecisionRecord8Field, summary="Append Linked Outcome Without Mutating Sealed Digest")
-async def append_record_outcome(
+def append_record_outcome(
     record_id: str,
     event: LaterOutcomeEvent,
     pipeline: IndustrialPipelineService = Depends(get_pipeline_service),
@@ -207,6 +215,10 @@ async def append_record_outcome(
     existing = pipeline.sealed_records.get(record_id)
     if existing is not None:
         _assert_tenant_match(current_user, existing.tenant_id)
+        if current_user.role == "operator":
+            from .workspace import _assert_asset_access, get_workspace_store
+
+            _assert_asset_access(current_user, existing.asset_id, get_workspace_store())
     try:
         return pipeline.append_later_outcome(record_id, event)
     except KeyError as e:
@@ -214,7 +226,7 @@ async def append_record_outcome(
 
 
 @router.post("/replay/evaluate", response_model=DecisionRecordResponse, summary="Evaluate Retrospective Replay at Cutoff Cycle T")
-async def evaluate_replay(
+def evaluate_replay(
     req: ReplayEvaluationRequest,
     service: ReplayService = Depends(get_replay_service),
     current_user: AuthUser = Depends(require_roles("admin", "yard", "insurer")),
@@ -269,7 +281,7 @@ async def evaluate_replay(
 
 
 @router.post("/claims/determine", response_model=ClaimDeterminationResponse, summary="Record Independent Insurer Note")
-async def determine_claim(
+def determine_claim(
     req: ClaimDeterminationRequest,
     service: ReplayService = Depends(get_replay_service),
     current_user: AuthUser = Depends(require_roles("admin", "yard", "insurer")),
@@ -295,7 +307,7 @@ async def determine_claim(
 
 
 @router.post("/operations/alert-action", response_model=AlertActionResponse, summary="Log Operator Live Decision")
-async def record_operator_action(
+def record_operator_action(
     req: AlertActionRequest,
     service: ReplayService = Depends(get_replay_service),
     current_user: AuthUser = Depends(require_roles("admin", "yard", "operator")),  # "inspector" commented out until client requests it
@@ -314,6 +326,10 @@ async def record_operator_action(
                 status_code=403,
                 detail=f"Cross-tenant access denied for asset '{req.asset_id}'.",
             )
+        if current_user.role == "operator":
+            from .workspace import _assert_asset_access, get_workspace_store
+
+            _assert_asset_access(current_user, req.asset_id, get_workspace_store())
     stamped_req = req.model_copy(update={"operator_user_id": current_user.email})
     try:
         return service.record_operator_action(stamped_req)
@@ -323,7 +339,7 @@ async def record_operator_action(
 
 
 @router.get("/claims/{claim_id}/dossier", summary="Download Self-Contained Verifiable Decision Pack ZIP")
-async def download_dossier(
+def download_dossier(
     claim_id: str,
     service: ReplayService = Depends(get_replay_service),
     current_user: AuthUser = Depends(get_current_user),
@@ -374,7 +390,7 @@ async def download_dossier(
 
 
 @router.get("/replay/demo-fixtures", summary="Get MetroPT-3 MVP Fixtures & Scenarios")
-async def get_demo_fixtures() -> Dict[str, Any]:
+def get_demo_fixtures() -> Dict[str, Any]:
     """
     Returns MetroPT-3 Air Production Unit fixtures and Provisional MVP Episode timelines (sandbox only).
     """

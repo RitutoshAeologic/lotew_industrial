@@ -6,6 +6,7 @@ import { DataTable } from '../../../shared/components/DataTable';
 import { ModalDialog } from '../../../shared/components/ModalDialog';
 import { PageHeader } from '../../../shared/components/PageHeader';
 import { SectionCard } from '../../../shared/components/SectionCard';
+import { SelectField } from '../../../shared/components/SelectField';
 import { StatusTag } from '../../../shared/components/StatusTag';
 import { adminRepository } from '../data/adminRepository';
 
@@ -19,11 +20,10 @@ export const TenantDirectoryPage: React.FC = () => {
   const [users, setUsers] = useState<UserItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'Active' | 'Read-only'>('ALL');
-  const [includeStandby, setIncludeStandby] = useState(false);
 
   const [isModalOpen, setModalOpen] = useState(false);
   const [name, setName] = useState('');
-  const [industry, setIndustry] = useState('Equipment rental');
+  const [industry, setIndustry] = useState('');
   const [managerName, setManagerName] = useState('');
   const [managerEmail, setManagerEmail] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
@@ -34,7 +34,7 @@ export const TenantDirectoryPage: React.FC = () => {
   const load = useCallback(() => {
     setLoading(true);
     void Promise.all([
-      adminRepository.getTenants({ customerOnly: true, includeDeferred: includeStandby }),
+      adminRepository.getTenants({ customerOnly: true }),
       adminRepository.getAssets(),
       adminRepository.getUsers(),
     ])
@@ -47,7 +47,7 @@ export const TenantDirectoryPage: React.FC = () => {
         showToast(err instanceof Error ? err.message : 'Unable to load tenants.', 'alert');
       })
       .finally(() => setLoading(false));
-  }, [includeStandby, showToast]);
+  }, [showToast]);
 
   useEffect(() => {
     load();
@@ -55,7 +55,7 @@ export const TenantDirectoryPage: React.FC = () => {
 
   const openModal = () => {
     setName('');
-    setIndustry('Equipment rental');
+    setIndustry('');
     setManagerName('');
     setManagerEmail('');
     setFormError(null);
@@ -68,6 +68,11 @@ export const TenantDirectoryPage: React.FC = () => {
     if (!name.trim()) {
       setFormError('Organization name is required.');
       showToast('Please enter a tenant organization name.', 'warning');
+      return;
+    }
+    if (!industry.trim()) {
+      setFormError('Organization or Industrial Type is required.');
+      showToast('Please enter the organization or industrial type.', 'warning');
       return;
     }
     if (!managerName.trim()) {
@@ -85,7 +90,7 @@ export const TenantDirectoryPage: React.FC = () => {
     try {
       const created = await adminRepository.createTenant({
         name: name.trim(),
-        industry,
+        industry: industry.trim(),
         access: 'Active',
         manager_name: managerName.trim(),
         manager_email: managerEmail.trim(),
@@ -129,7 +134,7 @@ export const TenantDirectoryPage: React.FC = () => {
       <PageHeader
         eyebrow="PLATFORM ADMIN"
         title="Tenant directory"
-        subtitle="Create and supervise isolated customer fleet workspaces. Insurer organizations are managed under User & Insurer management."
+        subtitle="Create and supervise isolated customer fleet workspaces. User and insurer accounts are managed under User management."
         action={
           <button type="button" className="btn primary" onClick={openModal}>
             ＋ Create tenant
@@ -146,29 +151,17 @@ export const TenantDirectoryPage: React.FC = () => {
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 500 }}
             >
               <span>Status</span>
-              <select
+              <SelectField
                 id="tenantStatusFilter"
-                className="modal-select"
-                style={{ width: 'auto', minWidth: '120px', padding: '5px 10px', fontSize: '12px' }}
+                style={{ width: 'auto', minWidth: '125px', padding: '5px 10px', fontSize: '12px' }}
                 value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value as 'ALL' | 'Active' | 'Read-only')}
-              >
-                <option value="ALL">All statuses</option>
-                <option value="Active">Active</option>
-                <option value="Read-only">Read-only</option>
-              </select>
-            </label>
-            <label
-              htmlFor="includeStandbyToggle"
-              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', cursor: 'pointer' }}
-            >
-              <input
-                id="includeStandbyToggle"
-                type="checkbox"
-                checked={includeStandby}
-                onChange={(e) => setIncludeStandby(e.target.checked)}
+                options={[
+                  { value: 'ALL', label: 'All statuses' },
+                  { value: 'Active', label: 'Active' },
+                  { value: 'Read-only', label: 'Read-only' },
+                ]}
+                onChange={(val) => setStatusFilter(val as 'ALL' | 'Active' | 'Read-only')}
               />
-              <span>Show standby dataset workspaces</span>
             </label>
           </div>
         }
@@ -286,20 +279,20 @@ export const TenantDirectoryPage: React.FC = () => {
             </div>
 
             <div>
-              <label className="plabel" htmlFor="tenantIndustrySelect">
+              <label className="plabel" htmlFor="tenantIndustryInput">
                 Organization or Industrial Type *
               </label>
-              <select
-                id="tenantIndustrySelect"
-                className="modal-select"
+              <input
+                id="tenantIndustryInput"
+                type="text"
+                className="modal-input"
+                placeholder="e.g. Rail Pneumatic Fleet, Equipment Rental"
                 value={industry}
-                onChange={(e) => setIndustry(e.target.value)}
-              >
-                <option value="Rail Pneumatic Fleet">Rail Pneumatic Fleet</option>
-                <option value="Equipment rental">Equipment rental</option>
-                <option value="Fleet operator">Fleet operator</option>
-                <option value="Industrial Manufacturing">Industrial Manufacturing</option>
-              </select>
+                onChange={(e) => {
+                  setIndustry(e.target.value);
+                  if (formError) setFormError(null);
+                }}
+              />
             </div>
 
             <div>
@@ -339,8 +332,8 @@ export const TenantDirectoryPage: React.FC = () => {
             {formError ? <div className="form-error">{formError}</div> : null}
 
             <div style={{ fontSize: '12px', color: 'var(--text-muted, #64748b)' }}>
-              An invitation will be sent as <b>Rental Yard / Fleet Manager</b> so they can add assets,
-              machines, components, and invite operators for this workspace.
+              An invitation will be sent as <b>Rental Tenant Manager</b> so they can invite Fleet Operators,
+              assign assets within their tenant, and create or assign claims.
             </div>
           </div>
         )}

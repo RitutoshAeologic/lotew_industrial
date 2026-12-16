@@ -4,6 +4,7 @@ import { apiClient } from '../../../core/network/apiClient';
 import { API_ENDPOINTS } from '../../../core/network/apiEndpoints';
 import { getErrorMessage } from '../../../core/network/networkException';
 import { useUiStore } from '../../../core/store/useUiStore';
+import { SelectField } from '../../../shared/components/SelectField';
 import { adminRepository } from '../data/adminRepository';
 
 interface CsvPreviewResult {
@@ -208,21 +209,19 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
           <div style={{ display: 'grid', gap: 12 }}>
             <div className="field">
               <label htmlFor="csvTenantStep1Select">Target tenant workspace *</label>
-              <select
+              <SelectField
                 id="csvTenantStep1Select"
                 value={tenantId}
-                onChange={(e) => setTenantId(e.target.value)}
-              >
-                {tenants.length > 0 ? (
-                  tenants.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name} ({t.id})
-                    </option>
-                  ))
-                ) : (
-                  <option value={tenantId}>{tenantId}</option>
-                )}
-              </select>
+                options={
+                  tenants.length > 0
+                    ? tenants.map((t) => ({
+                        value: t.id,
+                        label: `${t.name} (${t.id})`,
+                      }))
+                    : [{ value: tenantId, label: tenantId }]
+                }
+                onChange={(val) => setTenantId(val)}
+              />
             </div>
             <div className="field">
               <label htmlFor="csvFileInput">Industrial telemetry CSV file</label>
@@ -269,17 +268,15 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
               </div>
               <div className="field">
                 <label htmlFor="csvTimestampCol">Timestamp column</label>
-                <select
+                <SelectField
                   id="csvTimestampCol"
                   value={timestampCol}
-                  onChange={(e) => setTimestampCol(e.target.value)}
-                >
-                  {preview.columns.map((c) => (
-                    <option key={c} value={c}>
-                      {c} ({preview.inferred_types[c]})
-                    </option>
-                  ))}
-                </select>
+                  options={preview.columns.map((c) => ({
+                    value: c,
+                    label: `${c} (${preview.inferred_types[c]})`,
+                  }))}
+                  onChange={(val) => setTimestampCol(val)}
+                />
               </div>
               <div className="field">
                 <label htmlFor="csvWindowSec">
@@ -297,21 +294,19 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
               </div>
               <div className="field">
                 <label htmlFor="csvTenantId">Target tenant ID</label>
-                <select
+                <SelectField
                   id="csvTenantId"
                   value={tenantId}
-                  onChange={(e) => setTenantId(e.target.value)}
-                >
-                  {tenants.length > 0 ? (
-                    tenants.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name} ({t.id})
-                      </option>
-                    ))
-                  ) : (
-                    <option value={tenantId}>{tenantId}</option>
-                  )}
-                </select>
+                  options={
+                    tenants.length > 0
+                      ? tenants.map((t) => ({
+                          value: t.id,
+                          label: `${t.name} (${t.id})`,
+                        }))
+                      : [{ value: tenantId, label: tenantId }]
+                  }
+                  onChange={(val) => setTenantId(val)}
+                />
               </div>
               <div className="field">
                 <label htmlFor="csvAssetId">Target asset ID (registered automatically)</label>
@@ -376,21 +371,23 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
                         />
                       </td>
                       <td>
-                        <select
-                          aria-label={`Role for ${m.csv_col}`}
+                        <SelectField
+                          ariaLabel={`Role for ${m.csv_col}`}
+                          style={{ padding: '6px 28px 6px 8px', fontSize: '12px', minWidth: '105px' }}
                           value={m.role}
-                          onChange={(e) =>
+                          options={[
+                            { value: 'primary', label: 'primary' },
+                            { value: 'secondary', label: 'secondary' },
+                            { value: 'state', label: 'state' },
+                          ]}
+                          onChange={(val) =>
                             setChannelMaps((prev) =>
                               prev.map((row, i) =>
-                                i === idx ? { ...row, role: e.target.value as 'primary' | 'secondary' | 'state' } : row
+                                i === idx ? { ...row, role: val as 'primary' | 'secondary' | 'state' } : row
                               )
                             )
                           }
-                        >
-                          <option value="primary">primary</option>
-                          <option value="secondary">secondary</option>
-                          <option value="state">state</option>
-                        </select>
+                        />
                       </td>
                       <td>
                         <input

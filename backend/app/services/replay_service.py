@@ -8,6 +8,8 @@ from datetime import datetime, timedelta, timezone
 import io
 import json
 import logging
+import threading
+import time
 from typing import Any, Dict, List, Optional
 import zipfile
 
@@ -50,38 +52,48 @@ class ReplayService:
         # Independent insurer notes stored separately from Lotew Core records
         self.insurer_notes: Dict[str, Dict[str, Any]] = {}
         self.genesis_prev_hash: str = self.engine.genesis_hash
+        self._hydrate_lock = threading.Lock()
+        self._last_hydrated_at: float = 0.0
         self._hydrate_from_supabase()
 
-    def _hydrate_from_supabase(self) -> None:
-        sb = get_supabase_workspace_client()
-        events = sb.fetch_linked_events() or []
-        if events:
-            self.live_operator_actions = []
-        for ev in events:
-            et = ev.get("event_type") or ""
-            if et in ("RAISE_SERVICE_REQUEST", "DISMISS_ALERT", "DISPATCH_SERVICE"):
-                self.live_operator_actions.append({
-                    "event_id": ev.get("event_id"),
-                    "asset_id": str(ev.get("record_id", "APU-TRN-01")).replace("OP-ALERT-", ""),
-                    "cycle_id": 4,
-                    "action": et,
-                    "operator_user_id": ev.get("recorded_by", "operator@metro-ops.example.test"),
-                    "execution_confirmed": False,
-                    "outcome_status": "UNKNOWN",
-                    "recorded_at": ev.get("recorded_at") or datetime.now(timezone.utc).isoformat(),
-                    "detail": ev.get("detail", ""),
-                })
-            elif et.startswith("INSURER_NOTE:"):
-                claim_id = str(ev.get("record_id", ""))
-                self.insurer_notes[claim_id] = {
-                    "determination_id": ev.get("event_id"),
-                    "claim_id": claim_id,
-                    "decision_id": claim_id,
-                    "determination": et.split(":", 1)[1],
-                    "notes": ev.get("detail", ""),
-                    "reviewer_user_id": ev.get("recorded_by", ""),
-                    "timestamp": ev.get("recorded_at") or datetime.now(timezone.utc).isoformat(),
-                }
+    def _hydrate_from_supabase(self, force: bool = False) -> None:
+        now = time.monotonic()
+        with self._hydrate_lock:
+            if not force and (now - self._last_hydrated_at) < 20.0:
+                return
+            sb = get_supabase_workspace_client()
+            events = sb.fetch_linked_events() or []
+            actions: List[Dict[str, Any]] = []
+            notes: Dict[str, Dict[str, Any]] = dict(self.insurer_notes)
+            for ev in events:
+                et = ev.get("event_type") or ""
+                if et in ("RAISE_SERVICE_REQUEST", "DISMISS_ALERT", "DISPATCH_SERVICE"):
+                    actions.append({
+                        "event_id": ev.get("event_id"),
+                        "asset_id": str(ev.get("record_id", "APU-TRN-01")).replace("OP-ALERT-", ""),
+                        "cycle_id": 4,
+                        "action": et,
+                        "operator_user_id": ev.get("recorded_by", "operator@metro-ops.example.test"),
+                        "execution_confirmed": False,
+                        "outcome_status": "UNKNOWN",
+                        "recorded_at": ev.get("recorded_at") or datetime.now(timezone.utc).isoformat(),
+                        "detail": ev.get("detail", ""),
+                    })
+                elif et.startswith("INSURER_NOTE:"):
+                    claim_id = str(ev.get("record_id", ""))
+                    notes[claim_id] = {
+                        "determination_id": ev.get("event_id"),
+                        "claim_id": claim_id,
+                        "decision_id": claim_id,
+                        "determination": et.split(":", 1)[1],
+                        "notes": ev.get("detail", ""),
+                        "reviewer_user_id": ev.get("recorded_by", ""),
+                        "timestamp": ev.get("recorded_at") or datetime.now(timezone.utc).isoformat(),
+                    }
+            if events:
+                self.live_operator_actions = actions
+            self.insurer_notes = notes
+            self._last_hydrated_at = time.monotonic()
 
     def record_operator_action(self, req: AlertActionRequest) -> AlertActionResponse:
         """

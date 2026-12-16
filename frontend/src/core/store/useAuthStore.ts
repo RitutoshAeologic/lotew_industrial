@@ -3,6 +3,7 @@ import type { AuthUser, InvitePreview, RoleId } from '../models/authority';
 import { apiClient } from '../network/apiClient';
 import { API_ENDPOINTS } from '../network/apiEndpoints';
 import { usePersonaStore } from './usePersonaStore';
+import { useReplayStore } from './useReplayStore';
 
 const AUTH_STORAGE_KEY = 'lotew.industrial.auth.v1';
 
@@ -147,6 +148,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   logout: () => {
     saveStoredAuth(null);
+    useReplayStore.getState().resetReplay();
     set({ token: null, user: null, isAuthenticated: false, loading: false });
   },
 }));

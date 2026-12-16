@@ -1,11 +1,13 @@
 import { apiClient } from '../../../core/network/apiClient';
 import { API_ENDPOINTS } from '../../../core/network/apiEndpoints';
 import type {
+  AssetAssignmentsResponse,
   AssetBaselineResponse,
   AssetItem,
   BaselineCreateRequest,
   ClaimCreateRequest,
   ClaimItem,
+  InsurerAccountItem,
   PostRepairSignoffRequest,
   PostRepairSignoffResponse,
 } from '../../../core/models/workspace';
@@ -14,6 +16,20 @@ import type { YardRepository } from './yardRepository';
 export const yardRepositoryApi: YardRepository = {
   async getYardAssets(): Promise<AssetItem[]> {
     const res = await apiClient.get<AssetItem[]>(API_ENDPOINTS.assets);
+    return res.data;
+  },
+  async getAssetAssignments(assetId: string): Promise<AssetAssignmentsResponse> {
+    const res = await apiClient.get<AssetAssignmentsResponse>(API_ENDPOINTS.assetAssignments(assetId));
+    return res.data;
+  },
+  async updateAssetAssignments(assetId: string, operatorEmails: string[]): Promise<AssetAssignmentsResponse> {
+    const res = await apiClient.put<AssetAssignmentsResponse>(API_ENDPOINTS.assetAssignments(assetId), {
+      operator_emails: operatorEmails,
+    });
+    return res.data;
+  },
+  async getInsurerAccounts(): Promise<InsurerAccountItem[]> {
+    const res = await apiClient.get<InsurerAccountItem[]>(API_ENDPOINTS.insurerAccounts);
     return res.data;
   },
   async getBaseline(assetId: string, version?: string): Promise<AssetBaselineResponse> {

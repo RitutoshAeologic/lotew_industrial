@@ -4,13 +4,7 @@ import { useAuthStore } from '../../core/store/useAuthStore';
 import { useUiStore } from '../../core/store/useUiStore';
 import { adminRepository } from '../../features/admin/data/adminRepository';
 import { ModalDialog } from './ModalDialog';
-
-const ASSET_TYPES = [
-  'Rotary Screw Air Compressor (APU)',
-  'Pneumatic Dryer Unit',
-  'Industrial compressor',
-  'Hydraulic test bench (Deferred)',
-];
+import { SelectField } from './SelectField';
 
 export const AddAssetModal: React.FC = () => {
   const currentUser = useAuthStore((s) => s.user);
@@ -26,16 +20,17 @@ export const AddAssetModal: React.FC = () => {
   const [tenantName, setTenantName] = useState('Metro do Porto — Fleet Engineering');
   const [assetId, setAssetId] = useState('');
   const [profileId, setProfileId] = useState('metropt3_air_compressor');
-  const [assetType, setAssetType] = useState('Rotary Screw Air Compressor (APU)');
+  const [assetType, setAssetType] = useState('');
   const [componentName, setComponentName] = useState('');
   const [zipFile, setZipFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [errors, setErrors] = useState<{ assetId?: string; componentName?: string }>({});
+  const [errors, setErrors] = useState<{ assetId?: string; assetType?: string; componentName?: string }>({});
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
     setAssetId('');
+    setAssetType('');
     setComponentName('');
     setZipFile(null);
     setErrors({});
@@ -55,10 +50,15 @@ export const AddAssetModal: React.FC = () => {
     void adminRepository
       .getDatasets()
       .then((res) => {
-        setDatasets(res.datasets || []);
-        if (res.active_profile_id) {
-          setProfileId(res.active_profile_id);
-        }
+        const activeOnly = (res.datasets || []).filter(
+          (d) => d.status === 'PILOT_ENABLED' || d.status === 'ACTIVE'
+        );
+        setDatasets(activeOnly);
+        const preferred =
+          res.active_profile_id && activeOnly.some((d) => d.profile_id === res.active_profile_id)
+            ? res.active_profile_id
+            : activeOnly[0]?.profile_id || 'metropt3_air_compressor';
+        setProfileId(preferred);
       })
       .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -69,8 +69,9 @@ export const AddAssetModal: React.FC = () => {
   };
 
   const handleSubmit = async () => {
-    const nextErrors: { assetId?: string; componentName?: string } = {};
+    const nextErrors: { assetId?: string; assetType?: string; componentName?: string } = {};
     if (!assetId.trim()) nextErrors.assetId = 'Asset Name / Identifier is required.';
+    if (!assetType.trim()) nextErrors.assetType = 'Equipment Type is required.';
     if (!componentName.trim()) nextErrors.componentName = 'Primary Component Name is required.';
     if (Object.keys(nextErrors).length > 0) {
       setErrors(nextErrors);
@@ -84,7 +85,7 @@ export const AddAssetModal: React.FC = () => {
         {
           asset_id: assetId.trim(),
           tenant_name: tenantName,
-          asset_type: assetType,
+          asset_type: assetType.trim(),
           profile_id: profileId,
           components: componentName
             .split(',')
@@ -134,18 +135,16 @@ export const AddAssetModal: React.FC = () => {
             1. Tenant Organisation *
           </label>
           {isPlatformAdmin ? (
-            <select
+            <SelectField
               id="modalTenantName"
-              className="modal-select"
               value={tenantName}
-              onChange={(e) => setTenantName(e.target.value)}
-            >
-              {tenants.map((t) => (
-                <option key={t.id} value={t.name}>
-                  {t.name} ({t.industry})
-                </option>
-              ))}
-            </select>
+              options={tenants.map((t) => ({
+                value: t.name,
+                label: `${t.name} (${t.industry})`,
+              }))}
+              onChange={(val) => setTenantName(val)}
+              placeholder="Select a tenant organisation"
+            />
           ) : (
             <input
               id="modalTenantName"
@@ -179,45 +178,42 @@ export const AddAssetModal: React.FC = () => {
           <label className="plabel" htmlFor="modalAssetType">
             3. Equipment Type *
           </label>
-          <select
+          <input
             id="modalAssetType"
-            className="modal-select"
+            type="text"
+            className="modal-input"
+            placeholder="e.g. Rotary Screw Air Compressor (APU)"
             value={assetType}
-            onChange={(e) => setAssetType(e.target.value)}
-          >
-            {ASSET_TYPES.map((t) => (
-              <option key={t} value={t}>
-                {t}
-              </option>
-            ))}
-          </select>
+            onChange={(e) => {
+              setAssetType(e.target.value);
+              if (errors.assetType) setErrors((prev) => ({ ...prev, assetType: undefined }));
+            }}
+          />
+          {errors.assetType ? <div className="form-error">{errors.assetType}</div> : null}
         </div>
 
         <div>
           <label className="plabel" htmlFor="modalProfileId">
             3b. Dataset Profile *
           </label>
-          <select
+          <SelectField
             id="modalProfileId"
-            className="modal-select"
             value={profileId}
-            onChange={(e) => setProfileId(e.target.value)}
-          >
-            {datasets.length > 0 ? (
-              datasets.map((d) => (
-                <option key={d.profile_id || d.name} value={d.profile_id || 'metropt3_air_compressor'}>
-                  {d.name} ({d.status})
-                </option>
-              ))
-            ) : (
-              <>
-                <option value="metropt3_air_compressor">MetroPT-3 Air Production Unit (PILOT_ENABLED)</option>
-                <option value="uci_hydraulic_test_bench">UCI Hydraulic Test Bench (DEFERRED)</option>
-                <option value="scania_fleet">SCANIA Component X Fleet (DEFERRED)</option>
-                <option value="petrobras_3w">Petrobras 3W Oil Well (DEFERRED)</option>
-              </>
-            )}
-          </select>
+            options={
+              datasets.length > 0
+                ? datasets.map((d) => ({
+                    value: d.profile_id || 'metropt3_air_compressor',
+                    label: `${d.name} (${d.status})`,
+                  }))
+                : [
+                    {
+                      value: 'metropt3_air_compressor',
+                      label: 'MetroPT-3 Air Production Unit (PILOT_ENABLED)',
+                    },
+                  ]
+            }
+            onChange={(val) => setProfileId(val)}
+          />
         </div>
 
         <div>

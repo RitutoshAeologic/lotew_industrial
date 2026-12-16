@@ -4,10 +4,12 @@ Backed by Supabase (`platform.*`, `industrial.*`) and DatasetProfileService,
 with authentic UCI MetroPT-3 telemetry extracts & seamless offline fallback.
 """
 
+import copy
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 import json
 import logging
+import threading
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
@@ -68,6 +70,10 @@ class UserUpdate(BaseModel):
     role: Optional[str] = None
     scope: Optional[str] = None
     status: Optional[str] = None
+
+
+class AssetAssignmentsUpdate(BaseModel):
+    operator_emails: List[str] = []
 
 
 class ClaimCreate(BaseModel):
@@ -289,6 +295,10 @@ class WorkspaceStore:
         ]
         self.custom_standards: Dict[str, Dict[str, Any]] = {}
         self.custom_telemetry: Dict[str, Dict[str, Any]] = {}
+        self.operator_asset_assignments: Dict[str, List[str]] = {
+            "APU-TRN-01": ["operator@metro-ops.example.test"],
+            "APU-TRN-02": ["operator@metro-ops.example.test"],
+        }
 
 
 @lru_cache()
@@ -381,11 +391,47 @@ def _allowed_asset_ids_for_insurer(current_user: AuthUser, store: WorkspaceStore
     }
 
 
+def _get_asset_assignments_map(store: WorkspaceStore) -> Dict[str, List[str]]:
+    if store.sb.connected:
+        rows = store.sb.fetch_operator_asset_assignments()
+        if rows is not None:
+            mapping: Dict[str, List[str]] = {}
+            for r in rows:
+                aid = str(r.get("asset_id") or "").strip()
+                op_email = str(r.get("operator_email") or "").strip().lower()
+                if aid and op_email:
+                    mapping.setdefault(aid, []).append(op_email)
+            for aid in mapping:
+                mapping[aid] = sorted(set(mapping[aid]))
+            return mapping
+    return {k: list(v) for k, v in store.operator_asset_assignments.items()}
+
+
+def _allowed_asset_ids_for_operator(current_user: AuthUser, store: WorkspaceStore) -> set:
+    op_email = current_user.email.strip().lower()
+    assignments_map = _get_asset_assignments_map(store)
+    assets = _list_assets_raw(store, None, True)
+    allowed: set = set()
+    for a in assets:
+        aid = str(a.get("asset_id") or "")
+        if not aid or (a.get("tenant_id") or "metro_porto") != current_user.tenant_id:
+            continue
+        assigned = [e.strip().lower() for e in assignments_map.get(aid, [])]
+        if op_email in assigned:
+            allowed.add(aid)
+            if aid == "APU-TRN-01":
+                allowed.add("APU-01")
+    return allowed
+
+
 def _filter_assets_for_user(assets: List[Dict[str, Any]], current_user: AuthUser, store: WorkspaceStore) -> List[Dict[str, Any]]:
     if current_user.role == "admin":
         return assets
     if current_user.role == "insurer":
         allowed = _allowed_asset_ids_for_insurer(current_user, store)
+        return [a for a in assets if a.get("asset_id") in allowed]
+    if current_user.role == "operator":
+        allowed = _allowed_asset_ids_for_operator(current_user, store)
         return [a for a in assets if a.get("asset_id") in allowed]
     return [
         a for a in assets
@@ -406,10 +452,17 @@ def _assert_asset_access(current_user: AuthUser, asset_id: str, store: Workspace
     matched = next((a for a in assets if a.get("asset_id") in (asset_id, resolved)), None)
     if matched and (matched.get("tenant_id") or "metro_porto") != current_user.tenant_id:
         raise HTTPException(status_code=403, detail=f"Cross-tenant access denied for asset '{asset_id}'.")
+    if current_user.role == "operator":
+        allowed = _allowed_asset_ids_for_operator(current_user, store)
+        if asset_id not in allowed and resolved not in allowed:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Access denied: asset '{asset_id}' is not assigned to your operator account.",
+            )
 
 
 @router.get("/admin/overview")
-async def admin_overview(
+def admin_overview(
     store: WorkspaceStore = Depends(get_workspace_store),
     pipeline: IndustrialPipelineService = Depends(get_pipeline_service),
     _user: AuthUser = Depends(require_roles("admin")),
@@ -434,7 +487,7 @@ async def admin_overview(
 
 
 @router.get("/tenants")
-async def list_tenants(
+def list_tenants(
     customer_only: bool = Query(False, description="Exclude internal platform, insurer org, legacy, and optional standby tenants"),
     include_deferred: bool = Query(False, description="Include standby dataset benchmark tenants when customer_only=true"),
     store: WorkspaceStore = Depends(get_workspace_store),
@@ -449,7 +502,7 @@ async def list_tenants(
 
 
 @router.post("/tenants")
-async def create_tenant(
+def create_tenant(
     req: TenantCreate,
     store: WorkspaceStore = Depends(get_workspace_store),
     current_user: AuthUser = Depends(require_roles("admin")),
@@ -476,7 +529,7 @@ async def create_tenant(
 
 
 @router.get("/datasets")
-async def list_datasets(store: WorkspaceStore = Depends(get_workspace_store)) -> Dict[str, Any]:
+def list_datasets(store: WorkspaceStore = Depends(get_workspace_store)) -> Dict[str, Any]:
     prof_svc = get_dataset_profile_service()
     profiles = prof_svc.list_profiles(include_deferred=True)
     active = prof_svc.get_active_profile()
@@ -527,7 +580,7 @@ async def list_datasets(store: WorkspaceStore = Depends(get_workspace_store)) ->
 
 
 @router.post("/datasets/{profile_id}/activate")
-async def activate_dataset_profile(
+def activate_dataset_profile(
     profile_id: str,
     _user: AuthUser = Depends(require_roles("admin")),
 ) -> Dict[str, Any]:
@@ -556,7 +609,7 @@ async def preview_custom_csv(
 
 
 @router.post("/datasets/profiles")
-async def save_custom_dataset_profile(
+def save_custom_dataset_profile(
     req: CustomDatasetProfileCreate,
     current_user: AuthUser = Depends(require_roles("admin")),
 ) -> Dict[str, Any]:
@@ -737,31 +790,36 @@ async def ingest_custom_csv_for_profile(
 
 
 @router.get("/assets")
-async def list_assets(
+def list_assets(
     tenant_name: Optional[str] = Query(None),
     include_deferred: bool = Query(False),
     store: WorkspaceStore = Depends(get_workspace_store),
     current_user: AuthUser = Depends(get_current_user),
 ) -> List[Dict[str, Any]]:
     assets = _list_assets_raw(store, tenant_name=tenant_name, include_deferred=include_deferred)
-    return _filter_assets_for_user(assets, current_user, store)
+    filtered = _filter_assets_for_user(assets, current_user, store)
+    assignments_map = _get_asset_assignments_map(store)
+    return [
+        {**a, "assigned_operators": list(assignments_map.get(str(a.get("asset_id") or ""), []))}
+        for a in filtered
+    ]
 
 
 @router.post("/assets")
-async def create_asset(
+def create_asset(
     req: AssetCreate,
     store: WorkspaceStore = Depends(get_workspace_store),
-    current_user: AuthUser = Depends(require_roles("admin", "yard")),
+    current_user: AuthUser = Depends(require_roles("admin")),
 ) -> Dict[str, Any]:
     prof_svc = get_dataset_profile_service()
     profile = prof_svc.get_profile(req.profile_id) if req.profile_id else prof_svc.get_active_profile()
     if profile is None:
         profile = prof_svc.get_active_profile()
 
-    scoped_tenant_name = current_user.tenant_id if current_user.role == "yard" else req.tenant_name.strip()
+    scoped_tenant_name = req.tenant_name.strip()
     a = {
         "asset_id": req.asset_id.strip(),
-        "tenant_id": current_user.tenant_id if current_user.role == "yard" else store.sb.ensure_tenant(scoped_tenant_name),
+        "tenant_id": store.sb.ensure_tenant(scoped_tenant_name),
         "tenant": scoped_tenant_name,
         "type": req.asset_type.strip() or profile.display_name,
         "profile_id": profile.profile_id,
@@ -769,6 +827,7 @@ async def create_asset(
         "components": [c.strip() for c in req.components if c.strip()] or ["Air Compressor", "Dryer Towers"],
         "status": "Active",
         "last": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        "assigned_operators": [],
     }
     store.assets.insert(0, a)
     store.sb.upsert_asset(
@@ -802,7 +861,7 @@ async def create_asset(
 
 
 @router.get("/assets/{asset_id}/baseline")
-async def get_asset_baseline(
+def get_asset_baseline(
     asset_id: str,
     version: Optional[str] = Query(None, description="Optional baseline version e.g. v2 or BL-APU01-v2"),
     store: WorkspaceStore = Depends(get_workspace_store),
@@ -862,7 +921,7 @@ async def get_asset_baseline(
 
 
 @router.post("/assets/{asset_id}/baseline")
-async def create_or_update_baseline(
+def create_or_update_baseline(
     asset_id: str,
     req: BaselineCreate,
     store: WorkspaceStore = Depends(get_workspace_store),
@@ -882,8 +941,75 @@ async def create_or_update_baseline(
     return bl
 
 
+@router.get("/assets/{asset_id}/assignments")
+def get_asset_assignments(
+    asset_id: str,
+    store: WorkspaceStore = Depends(get_workspace_store),
+    current_user: AuthUser = Depends(require_roles("admin", "yard")),
+) -> Dict[str, Any]:
+    _assert_asset_access(current_user, asset_id, store)
+    resolved_asset = "APU-TRN-01" if asset_id == "APU-01" else asset_id
+    assets = _list_assets_raw(store, None, True)
+    matched = next((a for a in assets if a.get("asset_id") in (asset_id, resolved_asset)), None)
+    if not matched:
+        raise HTTPException(status_code=404, detail=f"Asset '{asset_id}' not found.")
+    assignments_map = _get_asset_assignments_map(store)
+    return {
+        "asset_id": str(matched["asset_id"]),
+        "tenant_id": str(matched.get("tenant_id") or "metro_porto"),
+        "operator_emails": list(assignments_map.get(str(matched["asset_id"]), [])),
+    }
+
+
+@router.put("/assets/{asset_id}/assignments")
+def update_asset_assignments(
+    asset_id: str,
+    req: AssetAssignmentsUpdate,
+    store: WorkspaceStore = Depends(get_workspace_store),
+    current_user: AuthUser = Depends(require_roles("admin", "yard")),
+) -> Dict[str, Any]:
+    _assert_asset_access(current_user, asset_id, store)
+    resolved_asset = "APU-TRN-01" if asset_id == "APU-01" else asset_id
+    assets = _list_assets_raw(store, None, True)
+    matched = next((a for a in assets if a.get("asset_id") in (asset_id, resolved_asset)), None)
+    if not matched:
+        raise HTTPException(status_code=404, detail=f"Asset '{asset_id}' not found.")
+    asset_tenant = str(matched.get("tenant_id") or "metro_porto")
+    canonical_asset_id = str(matched["asset_id"])
+
+    users = _list_users_raw(store)
+    by_email = {str(u.get("email") or "").strip().lower(): u for u in users}
+    normalized = sorted({e.strip().lower() for e in req.operator_emails if e and e.strip()})
+    for op_email in normalized:
+        u = by_email.get(op_email)
+        if not u or str(u.get("role") or "").lower() != "operator":
+            raise HTTPException(
+                status_code=400,
+                detail=f"User '{op_email}' is not an active Fleet Operator account.",
+            )
+        u_tenant = str(u.get("tenant_id") or "")
+        if u_tenant and u_tenant != asset_tenant:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Cannot assign cross-tenant operator '{op_email}' to asset '{canonical_asset_id}'.",
+            )
+
+    store.operator_asset_assignments[canonical_asset_id] = normalized
+    store.sb.replace_asset_operator_assignments(
+        tenant_id=asset_tenant,
+        asset_id=canonical_asset_id,
+        operator_emails=normalized,
+        assigned_by=current_user.email,
+    )
+    return {
+        "asset_id": canonical_asset_id,
+        "tenant_id": asset_tenant,
+        "operator_emails": normalized,
+    }
+
+
 @router.post("/assets/{asset_id}/baseline/verify-signoff", response_model=PostRepairSignoffResponse)
-async def verify_baseline_signoff(
+def verify_baseline_signoff(
     asset_id: str,
     req: PostRepairSignoffRequest,
     store: WorkspaceStore = Depends(get_workspace_store),
@@ -939,8 +1065,17 @@ async def verify_baseline_signoff(
     )
 
 
+_METROPT_CACHE_LOCK = threading.Lock()
+_METROPT_TELEMETRY_CACHE: Dict[tuple, Dict[str, Any]] = {}
+
+
 def _metropt_episode_telemetry(asset_id: str, episode: str = "APR_18") -> Dict[str, Any]:
     """Extracts genuine UCI MetroPT-3 telemetry channels & ~10s replay trend for live operator display."""
+    cache_key = (asset_id, episode or "APR_18")
+    with _METROPT_CACHE_LOCK:
+        cached = _METROPT_TELEMETRY_CACHE.get(cache_key)
+    if cached is not None:
+        return copy.deepcopy(cached)
     settings = get_settings()
     adapter = MetroPTAdapter(settings.get_metropt_data_path())
     profile = get_dataset_profile_service().get_profile_for_asset(asset_id)
@@ -1019,7 +1154,7 @@ def _metropt_episode_telemetry(asset_id: str, episode: str = "APR_18") -> Dict[s
             for ch in ("TP2", "TP3", "Oil_temperature", "Motor_current", "DV_pressure", "COMP", "LPS", "Oil_level")
             if ch in latest_vals
         ]
-        return {
+        result_payload = {
             "asset_id": asset_id,
             "profile_id": profile.profile_id,
             "episode_id": ep_key,
@@ -1034,9 +1169,12 @@ def _metropt_episode_telemetry(asset_id: str, episode: str = "APR_18") -> Dict[s
             "channels": out_channels,
             "history_series": history_series,
         }
+        with _METROPT_CACHE_LOCK:
+            _METROPT_TELEMETRY_CACHE[cache_key] = copy.deepcopy(result_payload)
+        return result_payload
 
     # Clean non-file fallback derived from APU-01 episode specs
-    return {
+    fallback_payload = {
         "asset_id": asset_id,
         "profile_id": "metropt3_air_compressor",
         "episode_id": ep_key,
@@ -1061,10 +1199,13 @@ def _metropt_episode_telemetry(asset_id: str, episode: str = "APR_18") -> Dict[s
             {"cycle": 4, "timestamp": "2020-04-18T00:20:00Z", "operating_context": "LOADED", "values": {"TP2": 7.38, "TP3": 8.78, "Oil_temperature": 76.1, "Motor_current": 5.71}},
         ],
     }
+    with _METROPT_CACHE_LOCK:
+        _METROPT_TELEMETRY_CACHE[cache_key] = copy.deepcopy(fallback_payload)
+    return fallback_payload
 
 
 @router.get("/assets/{asset_id}/telemetry")
-async def get_asset_telemetry(
+def get_asset_telemetry(
     asset_id: str,
     episode: Optional[str] = Query(None, description="Optional MetroPT-3 episode filter"),
     store: WorkspaceStore = Depends(get_workspace_store),
@@ -1106,7 +1247,7 @@ async def get_asset_telemetry(
 
 
 @router.get("/operations/expiry-status", response_model=ExpiryStatusResponse)
-async def get_operations_expiry_status(
+def get_operations_expiry_status(
     asset_id: str = Query("APU-TRN-01"),
     trigger_sweep: bool = Query(False, description="Optionally execute one idempotent append-only sweep check"),
     store: WorkspaceStore = Depends(get_workspace_store),
@@ -1127,7 +1268,7 @@ async def get_operations_expiry_status(
 
 
 @router.get("/insurers")
-async def list_insurers(
+def list_insurers(
     store: WorkspaceStore = Depends(get_workspace_store),
     _user: AuthUser = Depends(require_roles("admin", "yard")),
 ) -> List[Dict[str, Any]]:
@@ -1138,8 +1279,28 @@ async def list_insurers(
     return store.insurers
 
 
+@router.get("/insurers/accounts")
+def list_insurer_accounts(
+    store: WorkspaceStore = Depends(get_workspace_store),
+    _user: AuthUser = Depends(require_roles("admin", "yard")),
+) -> List[Dict[str, Any]]:
+    """Read-only list of active Insurer user accounts so Rental Tenant Managers can assign claims."""
+    users = _list_users_raw(store)
+    return [
+        {
+            "email": str(u["email"]),
+            "name": str(u.get("name") or u["email"]),
+            "insurer_org_id": str(u.get("insurer_org_id") or u.get("tenant_id") or "INS-METRO-01"),
+            "status": str(u.get("status") or "ACTIVE"),
+        }
+        for u in users
+        if str(u.get("role") or "").lower() == "insurer"
+        and str(u.get("status") or "ACTIVE").upper() in {"ACTIVE", "PENDING"}
+    ]
+
+
 @router.post("/insurers")
-async def create_insurer(
+def create_insurer(
     req: InsurerOrgCreate,
     store: WorkspaceStore = Depends(get_workspace_store),
     _user: AuthUser = Depends(require_roles("admin")),
@@ -1156,41 +1317,22 @@ async def create_insurer(
     return row
 
 
-def _allowed_insurer_orgs_for_tenant(tenant_id: str, store: WorkspaceStore) -> set:
-    claims = _list_claims_raw(store)
-    return {
-        str(c.get("assigned_insurer_id"))
-        for c in claims
-        if c.get("tenant_id") == tenant_id and c.get("assigned_insurer_id")
-    }
-
-
-def _is_yard_visible_user(u: Dict[str, Any], yard_tenant_id: str, allowed_insurer_orgs: set) -> bool:
+def _is_yard_visible_user(u: Dict[str, Any], yard_tenant_id: str) -> bool:
     u_scope = str(u.get("user_scope") or ("PLATFORM_INTERNAL" if str(u.get("role")).lower() == "admin" else "TENANT_SCOPED"))
     u_role = str(u.get("role") or "").lower()
-    if u_scope == "PLATFORM_INTERNAL" or u_role in {"admin", "yard", "inspector"}:
+    if u_scope == "PLATFORM_INTERNAL" or u_role != "operator":
         return False
     u_tenant = str(u.get("tenant_id") or "")
-    if u_role == "operator":
-        return not u_tenant or u_tenant == yard_tenant_id
-    if u_role == "insurer":
-        u_ins = str(u.get("insurer_org_id") or u.get("tenant_id") or "")
-        return u_tenant == yard_tenant_id or (bool(u_ins) and u_ins in allowed_insurer_orgs)
-    return False
+    return not u_tenant or u_tenant == yard_tenant_id
 
 
 @router.get("/users")
-async def list_users(
+def list_users(
     scope: Optional[str] = Query(None, description="Optional filter: tenant | insurer | platform"),
     store: WorkspaceStore = Depends(get_workspace_store),
     current_user: AuthUser = Depends(require_roles("admin", "yard")),
 ) -> List[Dict[str, Any]]:
     all_users = _list_users_raw(store)
-    allowed_insurer_orgs = (
-        _allowed_insurer_orgs_for_tenant(current_user.tenant_id, store)
-        if current_user.role != "admin"
-        else set()
-    )
     out: List[Dict[str, Any]] = []
     for u in all_users:
         u_scope = str(u.get("user_scope") or ("PLATFORM_INTERNAL" if str(u.get("role")).lower() == "admin" else "TENANT_SCOPED"))
@@ -1198,12 +1340,8 @@ async def list_users(
         # Inspector role commented out until client requests it
         if u_role == "inspector":
             continue
-        if current_user.role == "admin":
-            # Admin manages Tenant Fleet Managers (yard) and Insurers, not tenant operators
-            if u_role == "operator" and scope != "platform":
-                continue
-        else:
-            if not _is_yard_visible_user(u, current_user.tenant_id, allowed_insurer_orgs):
+        if current_user.role != "admin":
+            if not _is_yard_visible_user(u, current_user.tenant_id):
                 continue
         if scope == "platform":
             if current_user.role != "admin" or u_scope != "PLATFORM_INTERNAL":
@@ -1219,7 +1357,7 @@ async def list_users(
 
 
 @router.post("/users")
-async def create_user(
+def create_user(
     req: UserCreate,
     store: WorkspaceStore = Depends(get_workspace_store),
     current_user: AuthUser = Depends(require_roles("admin", "yard")),
@@ -1254,7 +1392,7 @@ async def create_user(
 
 
 @router.patch("/users/{user_id}")
-async def update_user(
+def update_user(
     user_id: int,
     req: UserUpdate,
     store: WorkspaceStore = Depends(get_workspace_store),
@@ -1262,61 +1400,33 @@ async def update_user(
 ) -> Dict[str, Any]:
     users = _list_users_raw(store)
     all_tenants = _list_tenants_raw(store)
-    allowed_insurer_orgs = (
-        _allowed_insurer_orgs_for_tenant(current_user.tenant_id, store)
-        if current_user.role != "admin"
-        else set()
-    )
     for u in users:
         if u["id"] == user_id:
             existing_role = str(u.get("role", "")).lower()
             if existing_role == "inspector":
                 raise HTTPException(status_code=403, detail="Inspector role is currently disabled.")
-            if current_user.role == "admin" and existing_role == "operator":
-                raise HTTPException(
-                    status_code=403,
-                    detail="Platform Admins cannot modify Operator accounts; Operators are managed by their Tenant Fleet Manager.",
-                )
-            if current_user.role != "admin" and not _is_yard_visible_user(u, current_user.tenant_id, allowed_insurer_orgs):
-                raise HTTPException(status_code=403, detail="Cannot modify platform, manager, or cross-tenant accounts.")
-            if current_user.role != "admin" and existing_role == "insurer" and str(u.get("tenant_id") or "") != current_user.tenant_id:
-                raise HTTPException(
-                    status_code=403,
-                    detail="External insurer organization reviewers can only be managed by a Platform Administrator.",
-                )
+            if current_user.role != "admin" and not _is_yard_visible_user(u, current_user.tenant_id):
+                raise HTTPException(status_code=403, detail="Cannot modify platform, manager, insurer, or cross-tenant accounts.")
             if str(u.get("email", "")).lower() == current_user.email.lower():
                 if req.role is not None and req.role.strip().lower() != existing_role:
                     raise HTTPException(status_code=400, detail="Cannot change your own active administrator role.")
-                if req.status is not None and req.status.strip().upper() in {"SUSPENDED", "DISABLED", "INACTIVE"}:
-                    raise HTTPException(status_code=400, detail="Cannot suspend your own active account.")
+                if req.status is not None and req.status.strip().upper() in {"SUSPENDED", "DISABLED", "INACTIVE", "DEACTIVATED"}:
+                    raise HTTPException(status_code=400, detail="Cannot suspend or deactivate your own active account.")
             if req.role is not None:
                 req_role = req.role.strip().lower()
                 if req_role == "inspector":
                     raise HTTPException(status_code=403, detail="Inspector role is currently disabled.")
-                if current_user.role == "admin" and req_role == "operator":
-                    raise HTTPException(
-                        status_code=403,
-                        detail="Platform Admins cannot assign Operator role; Operators are managed by their Tenant Fleet Manager.",
-                    )
                 if current_user.role != "admin" and req_role != existing_role:
                     raise HTTPException(status_code=403, detail="Fleet Managers cannot promote or change user roles.")
                 u["role"] = req_role
             if req.scope is not None:
                 req_scope = req.scope.strip()
                 allowed_scopes = {current_user.tenant_id}
-                if existing_role == "insurer":
-                    allowed_scopes.update(
-                        {
-                            str(u.get("insurer_org_id") or ""),
-                            str(u.get("tenant_id") or ""),
-                            str(u.get("scope") or ""),
-                        }
-                    )
                 if current_user.role != "admin" and req_scope not in allowed_scopes:
                     raise HTTPException(status_code=403, detail="Fleet Managers cannot reassign users across tenants.")
                 u["scope"] = req_scope
             if req.status is not None:
-                u["status"] = req.status.strip()
+                u["status"] = req.status.strip().upper()
 
             role_clean = str(u.get("role", "")).strip().lower()
             scope_clean = str(u.get("scope", "")).strip()
@@ -1373,22 +1483,26 @@ async def update_user(
                 user_scope=user_scope,
                 insurer_org_id=insurer_org_id,
             )
+            from ...services.auth_service import get_auth_service
+
+            auth_rec = get_auth_service()._users.get(str(u["email"]).strip().lower())
+            if auth_rec is not None:
+                auth_rec["status"] = str(u["status"]).upper()
+                auth_rec["role"] = u["role"]
+                auth_rec["tenant_id"] = u["tenant_id"]
+                auth_rec["user_scope"] = user_scope
+                auth_rec["insurer_org_id"] = insurer_org_id
             return u
     raise HTTPException(status_code=404, detail="User not found")
 
 
 @router.delete("/users/{user_id}")
-async def delete_user(
+def delete_user(
     user_id: int,
     store: WorkspaceStore = Depends(get_workspace_store),
     current_user: AuthUser = Depends(require_roles("admin", "yard")),
 ) -> Dict[str, str]:
     users = _list_users_raw(store)
-    allowed_insurer_orgs = (
-        _allowed_insurer_orgs_for_tenant(current_user.tenant_id, store)
-        if current_user.role != "admin"
-        else set()
-    )
     for u in users:
         if u["id"] == user_id:
             existing_role = str(u.get("role", "")).lower()
@@ -1396,18 +1510,8 @@ async def delete_user(
                 raise HTTPException(status_code=400, detail="Cannot delete your own active account.")
             if existing_role == "inspector":
                 raise HTTPException(status_code=403, detail="Inspector role is currently disabled.")
-            if current_user.role == "admin" and existing_role == "operator":
-                raise HTTPException(
-                    status_code=403,
-                    detail="Platform Admins cannot delete Operator accounts; Operators are managed by their Tenant Fleet Manager.",
-                )
-            if current_user.role != "admin" and not _is_yard_visible_user(u, current_user.tenant_id, allowed_insurer_orgs):
-                raise HTTPException(status_code=403, detail="Cannot delete platform, manager, or cross-tenant accounts.")
-            if current_user.role != "admin" and existing_role == "insurer" and str(u.get("tenant_id") or "") != current_user.tenant_id:
-                raise HTTPException(
-                    status_code=403,
-                    detail="External insurer organization reviewers can only be managed by a Platform Administrator.",
-                )
+            if current_user.role != "admin" and not _is_yard_visible_user(u, current_user.tenant_id):
+                raise HTTPException(status_code=403, detail="Cannot delete platform, manager, insurer, or cross-tenant accounts.")
             if u["email"] == "admin@lotew.io":
                 raise HTTPException(status_code=400, detail="Cannot delete primary Platform Administrator")
             from ...services.auth_service import get_auth_service
@@ -1420,7 +1524,7 @@ async def delete_user(
 
 
 @router.get("/claims")
-async def list_claims(
+def list_claims(
     store: WorkspaceStore = Depends(get_workspace_store),
     current_user: AuthUser = Depends(get_current_user),
 ) -> List[Dict[str, Any]]:
@@ -1433,7 +1537,7 @@ async def list_claims(
 
 
 @router.post("/claims")
-async def create_claim(
+def create_claim(
     req: ClaimCreate,
     store: WorkspaceStore = Depends(get_workspace_store),
     current_user: AuthUser = Depends(require_roles("admin", "yard")),
@@ -1485,7 +1589,7 @@ async def create_claim(
 
 
 @router.post("/authority/standards")
-async def create_action_standard(
+def create_action_standard(
     req: ActionStandardCreate,
     store: WorkspaceStore = Depends(get_workspace_store),
     _user: AuthUser = Depends(require_roles("admin")),
@@ -1551,7 +1655,7 @@ def _resolve_claim_window(claim: Dict[str, Any]) -> Dict[str, Any]:
 
 
 @router.get("/claims/{claim_id}/timeline")
-async def get_claim_timeline(
+def get_claim_timeline(
     claim_id: str,
     store: WorkspaceStore = Depends(get_workspace_store),
     pipeline: IndustrialPipelineService = Depends(get_pipeline_service),
@@ -1624,7 +1728,7 @@ async def get_claim_timeline(
 
 
 @router.post("/replay/evaluate-claim")
-async def evaluate_claim_scoped_replay(
+def evaluate_claim_scoped_replay(
     req: ClaimReplayEvalRequest,
     store: WorkspaceStore = Depends(get_workspace_store),
     pipeline: IndustrialPipelineService = Depends(get_pipeline_service),
@@ -1656,7 +1760,7 @@ async def evaluate_claim_scoped_replay(
                 detail=f"Cutoff timestamp {cutoff_dt.isoformat()} is outside allowed claim window ({win['window_start']} to {win['window_end']}).",
             )
 
-    timeline = await get_claim_timeline(req.claim_id, store=store, pipeline=pipeline, current_user=current_user)
+    timeline = get_claim_timeline(req.claim_id, store=store, pipeline=pipeline, current_user=current_user)
     asset_id = str(claim.get("asset_id") or "APU-TRN-01")
     tenant_id = str(claim.get("tenant_id") or "metro_porto")
 
@@ -1721,7 +1825,7 @@ async def evaluate_claim_scoped_replay(
 
 
 @router.get("/records")
-async def list_records(
+def list_records(
     store: WorkspaceStore = Depends(get_workspace_store),
     pipeline: IndustrialPipelineService = Depends(get_pipeline_service),
     current_user: AuthUser = Depends(get_current_user),
@@ -1732,11 +1836,14 @@ async def list_records(
     if current_user.role == "insurer":
         allowed = _allowed_asset_ids_for_insurer(current_user, store)
         return [r.model_dump(mode="json") for r in recs if r.asset_id in allowed]
+    if current_user.role == "operator":
+        allowed = _allowed_asset_ids_for_operator(current_user, store)
+        return [r.model_dump(mode="json") for r in recs if r.asset_id in allowed]
     return [r.model_dump(mode="json") for r in recs if r.tenant_id == current_user.tenant_id]
 
 
 @router.get("/records/{record_id}")
-async def get_record(
+def get_record(
     record_id: str,
     store: WorkspaceStore = Depends(get_workspace_store),
     pipeline: IndustrialPipelineService = Depends(get_pipeline_service),
@@ -1749,13 +1856,16 @@ async def get_record(
         if current_user.role == "insurer":
             if rec.asset_id not in _allowed_asset_ids_for_insurer(current_user, store):
                 raise HTTPException(status_code=403, detail="Access denied for this decision record.")
+        elif current_user.role == "operator":
+            if rec.asset_id not in _allowed_asset_ids_for_operator(current_user, store):
+                raise HTTPException(status_code=403, detail="Access denied: asset not assigned to your operator account.")
         elif rec.tenant_id != current_user.tenant_id:
             raise HTTPException(status_code=403, detail="Cross-tenant access denied for this decision record.")
     return rec.model_dump(mode="json")
 
 
 @router.get("/operations/decisions")
-async def list_operator_decisions(
+def list_operator_decisions(
     store: WorkspaceStore = Depends(get_workspace_store),
     replay: ReplayService = Depends(get_replay_service),
     current_user: AuthUser = Depends(get_current_user),
@@ -1769,7 +1879,7 @@ async def list_operator_decisions(
 
 
 @router.get("/operations/history")
-async def list_operator_history(
+def list_operator_history(
     store: WorkspaceStore = Depends(get_workspace_store),
     replay: ReplayService = Depends(get_replay_service),
     current_user: AuthUser = Depends(get_current_user),

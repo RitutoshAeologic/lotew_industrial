@@ -24,7 +24,7 @@ from .supabase_store import get_supabase_workspace_client
 logger = logging.getLogger("lotew.industrial.auth_service")
 
 VALID_ROLES = ("admin", "yard", "operator", "insurer")  # "inspector" commented out until client requests it
-TENANT_INVITABLE_ROLES = ("operator", "insurer")  # "inspector" commented out until client requests it
+TENANT_INVITABLE_ROLES = ("operator",)  # Yard creates Fleet Operators only; Insurers are created by Admin
 _bearer_scheme = HTTPBearer(auto_error=False)
 
 
@@ -269,7 +269,7 @@ class AuthService:
         self._check_rate_limit(self._failed_attempts, norm_key, limit=10, window_seconds=300)
 
         record = self._find_user(email)
-        if not record or str(record.get("status", "ACTIVE")).upper() in {"DISABLED", "SUSPENDED", "REVOKED", "PENDING"}:
+        if not record or str(record.get("status", "ACTIVE")).upper() in {"DISABLED", "SUSPENDED", "REVOKED", "PENDING", "DEACTIVATED"}:
             self._record_attempt(self._failed_attempts, norm_key)
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
         if not verify_password(password, record.get("password_hash")):
@@ -351,7 +351,7 @@ class AuthService:
             if norm_role not in TENANT_INVITABLE_ROLES:
                 raise HTTPException(
                     status_code=403,
-                    detail="Fleet Managers may only invite Control Room Operators and Assigned Insurers for their tenant.",
+                    detail="Fleet Managers may only invite Fleet Operators for their tenant.",
                 )
             resolved_tenant_id = actor.tenant_id
             resolved_scope = "TENANT_SCOPED"
@@ -373,10 +373,13 @@ class AuthService:
                 resolved_insurer_id = None
                 resolved_insurer_name = None
             elif norm_role == "insurer":
-                resolved_insurer_id = (insurer_org_id or tenant_id or "INS-METRO-01").strip()
+                resolved_insurer_id = (
+                    (insurer_org_id or tenant_id or "").strip()
+                    or f"INS-{uuid4().hex[:8].upper()}"
+                )
                 resolved_tenant_id = resolved_insurer_id
                 resolved_scope = "TENANT_SCOPED"
-                resolved_insurer_name = (insurer_org_name or resolved_insurer_id).strip()
+                resolved_insurer_name = (insurer_org_name or full_name or email or resolved_insurer_id).strip()
             else:
                 resolved_tenant_id = (tenant_id or "metro_porto").strip()
                 resolved_scope = "TENANT_SCOPED"
@@ -684,10 +687,10 @@ def get_current_user(
     svc = get_auth_service()
     decoded = svc.decode_access_token(credentials.credentials)
     rec = svc._find_user(decoded.email)
-    if rec and str(rec.get("status", "ACTIVE")).upper() in {"DISABLED", "SUSPENDED", "REVOKED"}:
+    if rec and str(rec.get("status", "ACTIVE")).upper() in {"DISABLED", "SUSPENDED", "REVOKED", "DEACTIVATED"}:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Account is suspended or disabled. Contact your administrator.",
+            detail="Account is suspended, deactivated, or disabled. Contact your administrator.",
         )
     return decoded
 

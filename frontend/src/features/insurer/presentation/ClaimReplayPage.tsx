@@ -20,6 +20,7 @@ import { ActionEvaluationCard } from '../../../shared/components/ActionEvaluatio
 import { Callout } from '../../../shared/components/Callout';
 import { PageHeader } from '../../../shared/components/PageHeader';
 import { SectionCard } from '../../../shared/components/SectionCard';
+import { SelectField } from '../../../shared/components/SelectField';
 import { StatusTag } from '../../../shared/components/StatusTag';
 import { insurerRepository } from '../data/insurerRepository';
 
@@ -78,6 +79,61 @@ export const ClaimReplayPage: React.FC = () => {
   } | null>(null);
   const [claimCutoffDecision, setClaimCutoffDecision] = useState<DecisionRecord8Field | null>(null);
   const [claimScopeError, setClaimScopeError] = useState<string | null>(null);
+  const [assignedClaims, setAssignedClaims] = useState<ClaimItem[]>([]);
+  const [claimsLoaded, setClaimsLoaded] = useState<boolean>(authUser?.role !== 'insurer');
+
+  useEffect(() => {
+    if (authUser?.role !== 'insurer') {
+      setClaimsLoaded(true);
+      return;
+    }
+    let active = true;
+    setClaimsLoaded(false);
+    void insurerRepository
+      .getClaims()
+      .then((cs) => {
+        if (!active) return;
+        setAssignedClaims(cs);
+      })
+      .catch(() => {
+        if (!active) return;
+        setAssignedClaims([]);
+      })
+      .finally(() => {
+        if (active) setClaimsLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [authUser?.role, authUser?.email]);
+
+  const allowedScenarioIds = React.useMemo<ScenarioId[]>(() => {
+    if (authUser?.role !== 'insurer') return [...SCENARIO_ORDER];
+    if (assignedClaims.length === 0) return [];
+    if (assignedClaims.some((c) => c.replay_scope === 'FULL_ASSET_HISTORY')) {
+      return [...SCENARIO_ORDER];
+    }
+    const allowedSet = new Set<ScenarioId>();
+    for (const c of assignedClaims) {
+      const inc = `${c.incident_start_time || ''} ${c.claim_id}`;
+      if (inc.includes('2020-07') || inc.includes('2020-05')) {
+        allowedSet.add('B');
+      } else if (inc.includes('2020-06')) {
+        allowedSet.add('C');
+      } else {
+        allowedSet.add('A');
+        allowedSet.add('A2');
+      }
+    }
+    return SCENARIO_ORDER.filter((id) => allowedSet.has(id));
+  }, [authUser?.role, assignedClaims]);
+
+  useEffect(() => {
+    if (claimIdParam || authUser?.role !== 'insurer' || !claimsLoaded) return;
+    if (allowedScenarioIds.length > 0 && !allowedScenarioIds.includes(scenarioId)) {
+      setScenarioId(allowedScenarioIds[0]);
+    }
+  }, [claimIdParam, authUser?.role, claimsLoaded, allowedScenarioIds, scenarioId, setScenarioId]);
 
   useEffect(() => {
     if (!claimIdParam) {
@@ -151,6 +207,11 @@ export const ClaimReplayPage: React.FC = () => {
   useEffect(() => {
     if (claimIdParam && !claimTimeline) return;
     if (claimScopeError) return;
+    if (!claimIdParam && authUser?.role === 'insurer') {
+      if (!claimsLoaded || allowedScenarioIds.length === 0 || !allowedScenarioIds.includes(scenarioId)) {
+        return;
+      }
+    }
     const resolvedTenantId =
       claimTimeline?.claim?.tenant_id ||
       (authUser?.role === 'insurer'
@@ -173,6 +234,8 @@ export const ClaimReplayPage: React.FC = () => {
     claimIdParam,
     claimTimeline,
     claimScopeError,
+    claimsLoaded,
+    allowedScenarioIds,
     scenarioId,
     currentStep.cycle,
     scenario.asset,
@@ -202,9 +265,20 @@ export const ClaimReplayPage: React.FC = () => {
 
   const handleSaveNote = async () => {
     const decisionId = `DR-${scenarioId}-${evalStep.cycle}-INSP`;
+    const activeAssignedClaim = assignedClaims.find((c) => {
+      const inc = `${c.incident_start_time || ''} ${c.claim_id}`;
+      if (scenarioId === 'B') return inc.includes('2020-07') || inc.includes('2020-05');
+      if (scenarioId === 'C') return inc.includes('2020-06');
+      return inc.includes('2020-04');
+    });
     try {
       const res = await insurerRepository.saveDetermination({
-        claim_id: claimIdParam || claimTimeline?.claim?.claim_id || DEMO_IDENTITIES.DEFAULT_CASE_ID,
+        claim_id:
+          claimIdParam ||
+          claimTimeline?.claim?.claim_id ||
+          activeAssignedClaim?.claim_id ||
+          assignedClaims[0]?.claim_id ||
+          DEMO_IDENTITIES.DEFAULT_CASE_ID,
         decision_id: decisionId,
         determination: noteStatus,
         notes: noteText,
@@ -261,10 +335,21 @@ export const ClaimReplayPage: React.FC = () => {
     return Object.keys(mapped).length ? mapped : undefined;
   }, [apiReplayResult]);
 
+  const noAssignedClaims =
+    !claimIdParam && authUser?.role === 'insurer' && claimsLoaded && allowedScenarioIds.length === 0;
+  const waitingForInsurerClaims =
+    !claimIdParam && authUser?.role === 'insurer' && !claimsLoaded;
+
   return (
     <>
       <PageHeader
-        eyebrow={claimTimeline ? `CLAIM REPLAY · ${claimTimeline.claim.claim_id}` : 'RETROSPECTIVE EVIDENCE REVIEW'}
+        eyebrow={
+          claimTimeline
+            ? `CLAIM REPLAY · ${claimTimeline.claim.claim_id}`
+            : claimIdParam
+              ? `CLAIM REPLAY · ${claimIdParam}`
+              : 'RETROSPECTIVE EVIDENCE REVIEW'
+        }
         title="Episode & Claim replay"
         subtitle={
           claimTimeline
@@ -288,6 +373,18 @@ export const ClaimReplayPage: React.FC = () => {
           <b>Claim Replay Access Restricted:</b> {claimScopeError}
         </Callout>
       ) : null}
+
+      {noAssignedClaims ? (
+        <Callout variant="warn">
+          <b>No Assigned Claims Yet:</b> No claims are currently assigned to your insurer account. Ask a Rental Tenant
+          Manager to assign a claim before inspecting retrospective replay.
+        </Callout>
+      ) : waitingForInsurerClaims ? (
+        <SectionCard title="Loading assigned claims...">
+          <p className="small muted">Checking claims assigned to your insurer account.</p>
+        </SectionCard>
+      ) : (
+        <>
 
       {claimTimeline && claimTimeline.frames.length > 0 ? (
         <SectionCard
@@ -326,21 +423,31 @@ export const ClaimReplayPage: React.FC = () => {
       <SectionCard
         title={`${claimTimeline ? `${claimTimeline.claim.claim_id} · ` : ''}Asset ${claimTimeline?.claim?.asset_id || scenario.asset}`}
       >
-        {!claimTimeline ? (
+        {!claimIdParam && !claimTimeline ? (
           <div className="field" style={{ margin: '0 0 10px' }}>
             <label htmlFor="scenarioSelect">EPISODE TIMELINE</label>
-            <select
+            <SelectField
               id="scenarioSelect"
               value={scenarioId}
-              onChange={(e) => setScenarioId(e.target.value as ScenarioId)}
-              style={{ fontWeight: 700 }}
-            >
-              {SCENARIO_ORDER.map((id) => (
-                <option key={id} value={id}>
-                  {REPLAY_SCENARIOS[id].label}
-                </option>
-              ))}
-            </select>
+              disabled={allowedScenarioIds.length === 0}
+              style={{
+                fontWeight: 700,
+                border: '1px solid #dfe5ed',
+                padding: '9px 34px 9px 12px',
+                fontSize: '12px',
+                color: '#34445b',
+              }}
+              options={allowedScenarioIds.map((id) => ({
+                value: id,
+                label: REPLAY_SCENARIOS[id].label,
+              }))}
+              placeholder={
+                claimsLoaded
+                  ? 'No episodes assigned to your insurer account'
+                  : 'Loading assigned episodes...'
+              }
+              onChange={(val) => setScenarioId(val as ScenarioId)}
+            />
           </div>
         ) : null}
 
@@ -563,15 +670,22 @@ export const ClaimReplayPage: React.FC = () => {
             </p>
             <div className="field">
               <label htmlFor="insStatus">Status</label>
-              <select
+              <SelectField
                 id="insStatus"
                 value={noteStatus}
-                onChange={(e) => setNoteStatus(e.target.value)}
-              >
-                <option>Under review</option>
-                <option>Evidence requested</option>
-                <option>Insurer determination recorded</option>
-              </select>
+                style={{
+                  border: '1px solid #dfe5ed',
+                  padding: '9px 34px 9px 12px',
+                  fontSize: '12px',
+                  color: '#34445b',
+                }}
+                options={[
+                  { value: 'Under review', label: 'Under review' },
+                  { value: 'Evidence requested', label: 'Evidence requested' },
+                  { value: 'Insurer determination recorded', label: 'Insurer determination recorded' },
+                ]}
+                onChange={(val) => setNoteStatus(val)}
+              />
             </div>
             <div className="field">
               <label htmlFor="insText">Note (your own words)</label>
@@ -597,6 +711,8 @@ export const ClaimReplayPage: React.FC = () => {
           </SectionCard>
         </div>
       </div>
+        </>
+      )}
     </>
   );
 };
