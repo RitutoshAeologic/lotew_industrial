@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { useAuthStore } from '../core/store/useAuthStore';
@@ -7,6 +7,8 @@ import { TopBar } from '../shared/components/TopBar';
 import { SidebarNav } from '../shared/components/SidebarNav';
 import { TrendChartSvg } from '../shared/components/TrendChartSvg';
 import { ActionEvaluationCard } from '../shared/components/ActionEvaluationCard';
+import { YardClaimsPage } from '../features/yard/presentation/YardClaimsPage';
+import { yardRepository } from '../features/yard/data/yardRepository';
 import type { TelemetryHistoryPoint } from '../core/models/workspace';
 
 describe('Day 2 UI Refinements & Layout Guards', () => {
@@ -141,5 +143,80 @@ describe('Day 2 UI Refinements & Layout Guards', () => {
     expect(container.querySelector('.eval-grid-2')).toBeTruthy();
     expect(screen.getByText('Inspect Compressor')).toBeTruthy();
     expect(screen.getByText('Continue Operation')).toBeTruthy();
+  });
+
+  it('blocks future dates and end-before-start in Submit Damage Claim UTC inputs', async () => {
+    vi.spyOn(yardRepository, 'getClaims').mockResolvedValue([]);
+    vi.spyOn(yardRepository, 'getYardAssets').mockResolvedValue([
+      {
+        asset_id: 'APU-TRN-01',
+        tenant_id: 'metro_porto',
+        tenant: 'Metro do Porto — Fleet Engineering',
+        type: 'Rotary Screw Air Compressor (APU)',
+        components: ['Air Compressor'],
+        status: 'Active',
+      },
+    ]);
+    vi.spyOn(yardRepository, 'getInsurerAccounts').mockResolvedValue([
+      {
+        email: 'claims@metro-insurer.example.test',
+        name: 'Beatriz Costa',
+        insurer_org_id: 'INS-METRO-01',
+        status: 'ACTIVE',
+      },
+    ]);
+    const createSpy = vi.spyOn(yardRepository, 'createClaim').mockResolvedValue({
+      claim_id: 'CLM-TEST-1',
+      asset_id: 'APU-TRN-01',
+      rental_party: 'Metro do Porto — Fleet Engineering',
+      component: 'Dryer Valve',
+      amount_demo_usd: 4500,
+      status: 'Submitted · under insurer review',
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/yard/claims']}>
+        <YardClaimsPage />
+      </MemoryRouter>
+    );
+
+    const newBtn = await screen.findByRole('button', { name: /New claim/i });
+    fireEvent.click(newBtn);
+
+    const startInput = screen.getByLabelText(/Incident Start \(UTC\)/i) as HTMLInputElement;
+    const endInput = screen.getByLabelText(/Incident End \(UTC\)/i) as HTMLInputElement;
+    expect(startInput.max).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
+    expect(endInput.max).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
+    expect(endInput.min).toBe('2020-04-18T00:00');
+
+    // Reject future date (e.g., 2027)
+    fireEvent.change(startInput, { target: { value: '2027-01-15T10:00' } });
+    fireEvent.change(endInput, { target: { value: '2027-01-15T12:00' } });
+    fireEvent.click(screen.getByRole('button', { name: /Submit claim/i }));
+    expect(screen.getByText(/cannot be in the future/i)).toBeTruthy();
+    expect(createSpy).not.toHaveBeenCalled();
+
+    // Reject Incident End earlier than Incident Start
+    fireEvent.change(startInput, { target: { value: '2020-04-18T12:00' } });
+    fireEvent.change(endInput, { target: { value: '2020-04-17T12:00' } });
+    fireEvent.click(screen.getByRole('button', { name: /Submit claim/i }));
+    expect(screen.getByText(/cannot be earlier than Incident Start/i)).toBeTruthy();
+    expect(createSpy).not.toHaveBeenCalled();
+
+    // Accept valid UTC incident window and serialize exact UTC Z timestamps
+    fireEvent.change(startInput, { target: { value: '2020-04-18T00:00' } });
+    fireEvent.change(endInput, { target: { value: '2020-04-18T23:59' } });
+    fireEvent.click(screen.getByRole('button', { name: /Submit claim/i }));
+
+    await waitFor(() => {
+      expect(createSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          incident_start_time: '2020-04-18T00:00:00.000Z',
+          incident_end_time: '2020-04-18T23:59:00.000Z',
+        })
+      );
+    });
+
+    vi.restoreAllMocks();
   });
 });

@@ -1103,3 +1103,73 @@ def test_create_invite_rejects_duplicate_existing_email(unauth_client, auth_head
     )
     assert res.status_code == 409
     assert "already exists" in res.json()["detail"].lower()
+
+
+def test_create_claim_incident_date_validation(unauth_client, auth_headers_for):
+    yard_hdrs = auth_headers_for(
+        role="yard",
+        email="yard@metro-porto.example.test",
+        tenant_id="metro_porto",
+        user_scope="TENANT_SCOPED",
+    )
+
+    future_start = unauth_client.post(
+        "/api/v1/industrial/claims",
+        headers=yard_hdrs,
+        json={
+            "asset_id": "APU-TRN-01",
+            "component_name": "Dryer Valve",
+            "amount_demo_usd": 1200,
+            "incident_start_time": "2027-01-10T00:00:00Z",
+            "incident_end_time": "2027-01-10T12:00:00Z",
+            "assigned_insurer_id": "INS-METRO-01",
+        },
+    )
+    assert future_start.status_code == 400
+    assert "future" in future_start.json()["detail"].lower()
+
+    future_end = unauth_client.post(
+        "/api/v1/industrial/claims",
+        headers=yard_hdrs,
+        json={
+            "asset_id": "APU-TRN-01",
+            "component_name": "Dryer Valve",
+            "amount_demo_usd": 1200,
+            "incident_start_time": "2020-04-18T00:00:00Z",
+            "incident_end_time": "2027-05-01T00:00:00Z",
+            "assigned_insurer_id": "INS-METRO-01",
+        },
+    )
+    assert future_end.status_code == 400
+    assert "future" in future_end.json()["detail"].lower()
+
+    end_before_start = unauth_client.post(
+        "/api/v1/industrial/claims",
+        headers=yard_hdrs,
+        json={
+            "asset_id": "APU-TRN-01",
+            "component_name": "Dryer Valve",
+            "amount_demo_usd": 1200,
+            "incident_start_time": "2020-04-18T12:00:00Z",
+            "incident_end_time": "2020-04-17T12:00:00Z",
+            "assigned_insurer_id": "INS-METRO-01",
+        },
+    )
+    assert end_before_start.status_code == 400
+    assert "earlier than incident start" in end_before_start.json()["detail"].lower()
+
+    valid_res = unauth_client.post(
+        "/api/v1/industrial/claims",
+        headers=yard_hdrs,
+        json={
+            "asset_id": "APU-TRN-01",
+            "component_name": "Dryer Valve",
+            "amount_demo_usd": 1200,
+            "incident_start_time": "2020-04-18T00:00:00Z",
+            "incident_end_time": "2020-04-18T23:59:59Z",
+            "assigned_insurer_id": "INS-METRO-01",
+        },
+    )
+    assert valid_res.status_code == 200
+    assert valid_res.json()["incident_start_time"].startswith("2020-04-18T00:00:00")
+    assert valid_res.json()["incident_end_time"].startswith("2020-04-18T23:59:59")

@@ -9,6 +9,16 @@ import { SelectField } from '../../../shared/components/SelectField';
 import { StatusTag } from '../../../shared/components/StatusTag';
 import { yardRepository } from '../data/yardRepository';
 
+const parseUtcDatetimeLocal = (value: string): Date | null => {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const isoCandidate = /(?:Z|[+-]\d{2}:\d{2})$/i.test(trimmed) ? trimmed : `${trimmed}Z`;
+  const parsed = new Date(isoCandidate);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+};
+
+const getMaxUtcDateTimeLocal = (): string => new Date().toISOString().slice(0, 16);
+
 export const YardClaimsPage: React.FC = () => {
   const showToast = useUiStore((s) => s.showToast);
   const registryVersion = useUiStore((s) => s.registryVersion);
@@ -86,6 +96,22 @@ export const YardClaimsPage: React.FC = () => {
       return;
     }
 
+    const startDt = parseUtcDatetimeLocal(incidentStart);
+    const endDt = parseUtcDatetimeLocal(incidentEnd);
+    if (!startDt || !endDt) {
+      setFormError('Select valid Incident Start (UTC) and Incident End (UTC) timestamps.');
+      return;
+    }
+    const maxAllowedMs = Date.now() + 60_000;
+    if (startDt.getTime() > maxAllowedMs || endDt.getTime() > maxAllowedMs) {
+      setFormError('Incident Start (UTC) and Incident End (UTC) cannot be in the future.');
+      return;
+    }
+    if (endDt.getTime() < startDt.getTime()) {
+      setFormError('Incident End (UTC) cannot be earlier than Incident Start (UTC).');
+      return;
+    }
+
     setSubmitting(true);
     try {
       const selectedAsset = assets.find((a) => a.asset_id === assetId.trim());
@@ -94,8 +120,8 @@ export const YardClaimsPage: React.FC = () => {
         rental_party: selectedAsset?.tenant || selectedAsset?.tenant_id || 'Metro do Porto — Fleet Engineering',
         component_name: componentName.trim(),
         amount_demo_usd: parsedAmount,
-        incident_start_time: new Date(incidentStart).toISOString(),
-        incident_end_time: new Date(incidentEnd).toISOString(),
+        incident_start_time: startDt.toISOString(),
+        incident_end_time: endDt.toISOString(),
         lead_in_hours: 24,
         assigned_insurer_id: acct.insurer_org_id,
         assigned_insurer_name: acct.name,
@@ -112,6 +138,8 @@ export const YardClaimsPage: React.FC = () => {
       setSubmitting(false);
     }
   };
+
+  const maxUtcDateTime = getMaxUtcDateTimeLocal();
 
   return (
     <>
@@ -256,7 +284,11 @@ export const YardClaimsPage: React.FC = () => {
               type="datetime-local"
               className="modal-input"
               value={incidentStart}
-              onChange={(e) => setIncidentStart(e.target.value)}
+              max={incidentEnd && incidentEnd < maxUtcDateTime ? incidentEnd : maxUtcDateTime}
+              onChange={(e) => {
+                setIncidentStart(e.target.value);
+                if (formError) setFormError(null);
+              }}
             />
           </div>
           <div>
@@ -268,7 +300,12 @@ export const YardClaimsPage: React.FC = () => {
               type="datetime-local"
               className="modal-input"
               value={incidentEnd}
-              onChange={(e) => setIncidentEnd(e.target.value)}
+              min={incidentStart || undefined}
+              max={maxUtcDateTime}
+              onChange={(e) => {
+                setIncidentEnd(e.target.value);
+                if (formError) setFormError(null);
+              }}
             />
           </div>
           {formError ? <div className="form-error">{formError}</div> : null}

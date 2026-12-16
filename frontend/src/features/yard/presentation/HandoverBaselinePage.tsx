@@ -6,6 +6,7 @@ import { DataTable } from '../../../shared/components/DataTable';
 import { ModalDialog } from '../../../shared/components/ModalDialog';
 import { PageHeader } from '../../../shared/components/PageHeader';
 import { SectionCard } from '../../../shared/components/SectionCard';
+import { SelectField } from '../../../shared/components/SelectField';
 import { StatCard } from '../../../shared/components/StatCard';
 import { StatusTag } from '../../../shared/components/StatusTag';
 import { yardRepository } from '../data/yardRepository';
@@ -132,33 +133,35 @@ export const HandoverBaselinePage: React.FC = () => {
         style={{
           display: 'flex',
           flexDirection: 'row',
-          alignItems: 'center',
+          alignItems: 'flex-end',
           gap: '12px',
           flexWrap: 'wrap',
           marginBottom: '16px',
         }}
       >
-        <div style={{ minWidth: '340px', flex: '0 1 460px' }}>
-          <label htmlFor="baselineSelect" style={{ display: 'block', marginBottom: '4px' }}>
+        <div style={{ minWidth: '340px', flex: '1 1 420px', maxWidth: '540px' }}>
+          <label htmlFor="baselineSelect" style={{ display: 'block', marginBottom: '6px' }}>
             SELECT REGISTERED COMPRESSOR ASSET:
           </label>
-          <select
+          <SelectField
             id="baselineSelect"
+            ariaLabel="Select registered compressor asset"
             value={selectedAsset}
-            onChange={(e) => setSelectedAsset(e.target.value)}
+            options={assets.map((opt) => ({
+              value: opt.asset_id,
+              label: `${opt.asset_id} · ${opt.type} (${opt.tenant})`,
+            }))}
+            onChange={setSelectedAsset}
+            placeholder="Select compressor asset"
             style={{ fontWeight: 700, width: '100%' }}
-          >
-            {assets.map((opt) => (
-              <option key={opt.asset_id} value={opt.asset_id}>
-                {opt.asset_id} · {opt.type} ({opt.tenant})
-              </option>
-            ))}
-          </select>
+          />
         </div>
-        <StatusTag
-          label={`${selectedAsset} · ${baseline?.baseline_version ?? 'BL-v1'} · ${baseline?.validity_status ?? 'PENDING'}`}
-          tone="blue"
-        />
+        <div style={{ paddingBottom: '6px' }}>
+          <StatusTag
+            label={`${selectedAsset} · ${baseline?.baseline_version ?? 'BL-v1'} · ${baseline?.validity_status ?? 'PENDING'}`}
+            tone="blue"
+          />
+        </div>
       </div>
 
       <div className="stats">

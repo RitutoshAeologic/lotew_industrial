@@ -1542,6 +1542,27 @@ def create_claim(
     store: WorkspaceStore = Depends(get_workspace_store),
     current_user: AuthUser = Depends(require_roles("admin", "yard")),
 ) -> Dict[str, Any]:
+    raw_start = (req.incident_start_time or "").strip() or "2020-04-18T00:00:00Z"
+    raw_end = (req.incident_end_time or "").strip() or "2020-04-18T23:59:59Z"
+    start_dt = _parse_iso_dt(raw_start)
+    end_dt = _parse_iso_dt(raw_end)
+    if not start_dt or not end_dt:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid ISO-8601 Incident Start (UTC) or Incident End (UTC) timestamp.",
+        )
+    max_allowed = datetime.now(timezone.utc) + timedelta(minutes=1)
+    if start_dt > max_allowed or end_dt > max_allowed:
+        raise HTTPException(
+            status_code=400,
+            detail="Incident Start (UTC) and Incident End (UTC) cannot be in the future.",
+        )
+    if end_dt < start_dt:
+        raise HTTPException(
+            status_code=400,
+            detail="Incident End (UTC) cannot be earlier than Incident Start (UTC).",
+        )
+
     current = _list_claims_raw(store)
     ins_id = (req.assigned_insurer_id or "INS-METRO-01").strip()
     ins_name = req.assigned_insurer_name
@@ -1558,8 +1579,8 @@ def create_claim(
         "component": req.component_name.strip(),
         "amount_demo_usd": req.amount_demo_usd,
         "status": "Submitted · under insurer review",
-        "incident_start_time": req.incident_start_time or "2020-04-18T00:00:00Z",
-        "incident_end_time": req.incident_end_time or "2020-04-18T23:59:59Z",
+        "incident_start_time": start_dt.isoformat(),
+        "incident_end_time": end_dt.isoformat(),
         "lead_in_hours": req.lead_in_hours,
         "assigned_insurer_id": ins_id,
         "assigned_insurer_name": ins_name or ins_id,
