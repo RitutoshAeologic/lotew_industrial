@@ -1,0 +1,397 @@
+{
+  "info": {
+    "_postman_id": "7f3c2b10-4b88-4e67-a1e9-001122334455",
+    "name": "Lotew Industrial (MetroPT-3) — 4-Role + Guardrail API Pack",
+    "description": "Complete Postman v2.1 collection covering Auth & Invites, Admin Governance, Yard Assets/Baselines/Claims, Operator Live Telemetry & Outcomes, Insurer Claim Replay & Verification, and Negative RBAC/Security Guardrail checks. Note: inspector role is currently disabled (403) until client re-enables.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://127.0.0.1:8000" },
+    { "key": "admin_token", "value": "" },
+    { "key": "yard_token", "value": "" },
+    { "key": "operator_token", "value": "" },
+    { "key": "insurer_token", "value": "" },
+    { "key": "inspector_token", "value": "" },
+    { "key": "claim_id", "value": "CLM-APUTRN01-2020-04" },
+    { "key": "record_id", "value": "DR-APUTRN01-APR18-INSP" }
+  ],
+  "item": [
+    {
+      "name": "1. Auth & Invites",
+      "item": [
+        {
+          "name": "Login — Platform Admin",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Admin login 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.collectionVariables.set('admin_token', j.access_token);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"admin@lotew.io\",\n  \"password\": \"LotewAdmin!2026\"\n}" },
+            "url": "{{base_url}}/api/v1/industrial/auth/login"
+          }
+        },
+        {
+          "name": "Login — Fleet Manager (yard)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Yard login 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('yard_token', pm.response.json().access_token);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"yard@metro-porto.example.test\",\n  \"password\": \"LotewYard!2026\"\n}" },
+            "url": "{{base_url}}/api/v1/industrial/auth/login"
+          }
+        },
+        {
+          "name": "Login — Control Room Operator",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Operator login 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('operator_token', pm.response.json().access_token);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"operator@metro-ops.example.test\",\n  \"password\": \"LotewOper!2026\"\n}" },
+            "url": "{{base_url}}/api/v1/industrial/auth/login"
+          }
+        },
+        {
+          "name": "Login — Assigned Insurer 1 (INS-METRO-01)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Insurer login 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('insurer_token', pm.response.json().access_token);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"claims@metro-insurer.example.test\",\n  \"password\": \"LotewIns1!2026\"\n}" },
+            "url": "{{base_url}}/api/v1/industrial/auth/login"
+          }
+        },
+        {
+          "name": "Get Current User (/auth/me)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": "{{base_url}}/api/v1/industrial/auth/me"
+          }
+        },
+        {
+          "name": "Create Invite (Admin -> Yard)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"new.manager@example.test\",\n  \"full_name\": \"New Fleet Manager\",\n  \"role\": \"yard\",\n  \"tenant_id\": \"metro_porto\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/industrial/auth/invites"
+          }
+        },
+        {
+          "name": "Forgot Password",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"yard@metro-porto.example.test\"\n}" },
+            "url": "{{base_url}}/api/v1/industrial/auth/forgot-password"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Admin Governance",
+      "item": [
+        {
+          "name": "Admin Overview",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": "{{base_url}}/api/v1/industrial/admin/overview"
+          }
+        },
+        {
+          "name": "List Customer Tenants",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": "{{base_url}}/api/v1/industrial/tenants?customer_only=true"
+          }
+        },
+        {
+          "name": "List Datasets & Active Profile",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": "{{base_url}}/api/v1/industrial/datasets"
+          }
+        },
+        {
+          "name": "List All Managed Users (Managers & Insurers)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": "{{base_url}}/api/v1/industrial/users"
+          }
+        },
+        {
+          "name": "List Action Standards",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": "{{base_url}}/api/v1/industrial/authority/standards"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Yard Assets, Baselines & Claims",
+      "item": [
+        {
+          "name": "List Yard Assets",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{yard_token}}" }],
+            "url": "{{base_url}}/api/v1/industrial/assets"
+          }
+        },
+        {
+          "name": "Get Asset Baseline (APU-TRN-01)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{yard_token}}" }],
+            "url": "{{base_url}}/api/v1/industrial/assets/APU-TRN-01/baseline"
+          }
+        },
+        {
+          "name": "List Yard Claims",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{yard_token}}" }],
+            "url": "{{base_url}}/api/v1/industrial/claims"
+          }
+        },
+        {
+          "name": "Create Claim (With Optional Specific Reviewer)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{yard_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"asset_id\": \"APU-TRN-01\",\n  \"rental_party\": \"Metro do Porto — Line 3 Fleet\",\n  \"component_name\": \"Dryer Valve Assembly\",\n  \"amount_demo_usd\": 4500,\n  \"incident_start_time\": \"2020-04-18T00:00:00Z\",\n  \"incident_end_time\": \"2020-04-18T23:59:59Z\",\n  \"lead_in_hours\": 24,\n  \"assigned_insurer_id\": \"INS-METRO-01\",\n  \"assigned_reviewer_email\": \"claims@metro-insurer.example.test\",\n  \"replay_scope\": \"CLAIM_WINDOW_ONLY\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/industrial/claims"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Operator Live Telemetry & Outcomes",
+      "item": [
+        {
+          "name": "Get Live Telemetry Feed (APR_18)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{operator_token}}" }],
+            "url": "{{base_url}}/api/v1/industrial/assets/APU-TRN-01/telemetry?episode=APR_18"
+          }
+        },
+        {
+          "name": "Get Expiry Status (900s TTL)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{operator_token}}" }],
+            "url": "{{base_url}}/api/v1/industrial/operations/expiry-status"
+          }
+        },
+        {
+          "name": "Authority Evaluate (INSPECT_COMPRESSOR -> ACT)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{operator_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tenant_id\": \"metro_porto\",\n  \"asset_id\": \"APU-TRN-01\",\n  \"profile_id\": \"metropt3_air_compressor\",\n  \"proposed_action\": \"INSPECT_COMPRESSOR\",\n  \"cutoff_time\": \"2020-04-18T14:25:00Z\",\n  \"cutoff_cycle\": 1085,\n  \"ttl_seconds\": 900,\n  \"observations\": [\n    {\n      \"observation_id\": \"OBS-APUTRN01-1085\",\n      \"tenant_id\": \"metro_porto\",\n      \"asset_id\": \"APU-TRN-01\",\n      \"profile_id\": \"metropt3_air_compressor\",\n      \"operating_context\": \"LOADED\",\n      \"cycle_id\": 1085,\n      \"event_time\": \"2020-04-18T14:22:00Z\",\n      \"documented_time\": \"2020-04-18T14:22:02Z\",\n      \"ingestion_time\": \"2020-04-18T14:22:04Z\",\n      \"available_time\": \"2020-04-18T14:22:05Z\",\n      \"channels\": [\n        { \"channel\": \"TP2\", \"value\": 7.12, \"unit\": \"bar\", \"provenance_group\": \"APU_PLC_01\", \"is_fault\": false },\n        { \"channel\": \"TP3\", \"value\": 8.45, \"unit\": \"bar\", \"provenance_group\": \"APU_PLC_01\", \"is_fault\": false },\n        { \"channel\": \"Oil_temperature\", \"value\": 76.8, \"unit\": \"C\", \"provenance_group\": \"APU_PLC_01\", \"is_fault\": false },\n        { \"channel\": \"Motor_current\", \"value\": 7.25, \"unit\": \"A\", \"provenance_group\": \"APU_PLC_01\", \"is_fault\": false },\n        { \"channel\": \"DV_pressure\", \"value\": 1.35, \"unit\": \"bar\", \"provenance_group\": \"APU_PLC_01\", \"is_fault\": false },\n        { \"channel\": \"COMP\", \"value\": 0.0, \"unit\": \"bool\", \"provenance_group\": \"APU_PLC_01\", \"is_fault\": false },\n        { \"channel\": \"LPS\", \"value\": 0.0, \"unit\": \"bool\", \"provenance_group\": \"APU_PLC_01\", \"is_fault\": false },\n        { \"channel\": \"Oil_level\", \"value\": 1.0, \"unit\": \"bool\", \"provenance_group\": \"APU_PLC_01\", \"is_fault\": false }\n      ]\n    }\n  ]\n}"
+            },
+            "url": "{{base_url}}/api/v1/industrial/authority/evaluate"
+          }
+        },
+        {
+          "name": "Append Linked Outcome (Does Not Mutate SHA-256)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{operator_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event_type\": \"execution\",\n  \"detail\": \"Technician inspected dryer valve assembly.\",\n  \"recorded_by\": \"operator@metro-ops.example.test\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/industrial/records/{{record_id}}/outcomes"
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Insurer Claim Replay & Verification",
+      "item": [
+        {
+          "name": "List Assigned Claims",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{insurer_token}}" }],
+            "url": "{{base_url}}/api/v1/industrial/claims"
+          }
+        },
+        {
+          "name": "Get Claim Scoped Timeline",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{insurer_token}}" }],
+            "url": "{{base_url}}/api/v1/industrial/claims/{{claim_id}}/timeline"
+          }
+        },
+        {
+          "name": "Evaluate Claim at Cutoff (No-Look-Ahead)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{insurer_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"claim_id\": \"{{claim_id}}\",\n  \"cutoff_time\": \"2020-04-18T14:25:00Z\",\n  \"proposed_action\": \"INSPECT_COMPRESSOR\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/industrial/replay/evaluate-claim"
+          }
+        },
+        {
+          "name": "List Sealed Decision Records",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{insurer_token}}" }],
+            "url": "{{base_url}}/api/v1/industrial/records"
+          }
+        },
+        {
+          "name": "Download Claim Dossier (.zip)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{insurer_token}}" }],
+            "url": "{{base_url}}/api/v1/industrial/claims/{{claim_id}}/dossier"
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Negative Security & Guardrail Checks",
+      "item": [
+        {
+          "name": "401 — Unauthenticated GET /tenants",
+          "event": [
+            { "listen": "test", "script": { "exec": ["pm.test('Expect 401', () => pm.response.to.have.status(401));"], "type": "text/javascript" } }
+          ],
+          "request": { "method": "GET", "url": "{{base_url}}/api/v1/industrial/tenants" }
+        },
+        {
+          "name": "403 — Operator Accessing /users",
+          "event": [
+            { "listen": "test", "script": { "exec": ["pm.test('Expect 403', () => pm.response.to.have.status(403));"], "type": "text/javascript" } }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{operator_token}}" }],
+            "url": "{{base_url}}/api/v1/industrial/users"
+          }
+        },
+        {
+          "name": "403 — Cross-Insurer Claim Access (INS-METRO-01 -> MAY_29 Claim)",
+          "event": [
+            { "listen": "test", "script": { "exec": ["pm.test('Expect 403', () => pm.response.to.have.status(403));"], "type": "text/javascript" } }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{insurer_token}}" }],
+            "url": "{{base_url}}/api/v1/industrial/claims/CLM-APUTRN01-2020-05/timeline"
+          }
+        },
+        {
+          "name": "409 — Duplicate Active User Invite Blocked",
+          "event": [
+            { "listen": "test", "script": { "exec": ["pm.test('Expect 409', () => pm.response.to.have.status(409));"], "type": "text/javascript" } }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"yard@metro-porto.example.test\",\n  \"full_name\": \"Duplicate Yard\",\n  \"role\": \"yard\",\n  \"tenant_id\": \"metro_porto\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/industrial/auth/invites"
+          }
+        },
+        {
+          "name": "400 — Self-Deletion Guardrail (Admin -> id=1)",
+          "event": [
+            { "listen": "test", "script": { "exec": ["pm.test('Expect 400', () => pm.response.to.have.status(400));"], "type": "text/javascript" } }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": "{{base_url}}/api/v1/industrial/users/1"
+          }
+        }
+      ]
+    }
+  ]
+}

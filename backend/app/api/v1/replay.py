@@ -90,11 +90,20 @@ def _assert_tenant_match(user: AuthUser, tenant_id: str) -> None:
         raise HTTPException(status_code=403, detail=f"Access denied for tenant '{tenant_id}'.")
 
 
+def _insurer_can_access_claim(claim: Dict[str, Any], user: AuthUser) -> bool:
+    if not user.insurer_org_id or claim.get("assigned_insurer_id") != user.insurer_org_id:
+        return False
+    reviewer = str(claim.get("assigned_reviewer_email") or "").strip().lower()
+    if reviewer and reviewer != user.email.strip().lower():
+        return False
+    return True
+
+
 def _get_insurer_claims(user: AuthUser) -> list[Dict[str, Any]]:
     sb = get_supabase_workspace_client()
     fetched = sb.fetch_claims() if sb.connected else None
     claims = _FALLBACK_CLAIMS if fetched is None else fetched
-    return [c for c in claims if c.get("assigned_insurer_id") == user.insurer_org_id]
+    return [c for c in claims if _insurer_can_access_claim(c, user)]
 
 
 @lru_cache()
@@ -326,10 +335,10 @@ async def download_dossier(
     matched = next((c for c in claims if c.get("claim_id") == claim_id), None)
 
     if current_user.role == "insurer":
-        if not matched or matched.get("assigned_insurer_id") != current_user.insurer_org_id:
+        if not matched or not _insurer_can_access_claim(matched, current_user):
             raise HTTPException(
                 status_code=403,
-                detail="Access denied: claim is not assigned to your insurer organization.",
+                detail="Access denied: claim is not assigned to you or your insurer organization.",
             )
     elif current_user.role != "admin":
         claim_tenant = str((matched or {}).get("tenant_id") or "metro_porto")

@@ -29,6 +29,15 @@ const ADMIN_INVITABLE_ROLE_OPTIONS: Array<{ value: RoleId; label: string }> = [
   // { value: 'admin', label: 'Lotew Platform Admin (admin)' },
 ];
 
+const ROLE_LABELS: Record<string, string> = {
+  yard: 'Fleet Manager',
+  insurer: 'Assigned Insurer',
+  operator: 'Control Room Operator',
+  admin: 'Platform Admin',
+};
+
+const formatRoleLabel = (role: string): string => ROLE_LABELS[role.trim().toLowerCase()] ?? role;
+
 export const UserManagementPage: React.FC = () => {
   const currentUser = useAuthStore((s) => s.user);
   const showToast = useUiStore((s) => s.showToast);
@@ -104,9 +113,9 @@ export const UserManagementPage: React.FC = () => {
     if (scope === 'PLATFORM_INTERNAL' || u.role === 'admin' || u.role === 'inspector') {
       return false;
     }
-    // Admin manages Tenant Fleet Managers (yard); Yard manages Operators & Assigned Insurers
+    // Admin sees Tenant Fleet Managers (yard) & Assigned Insurers (insurer); Yard sees Operators & Assigned Insurers
     return isPlatformAdmin
-      ? u.role === 'yard'
+      ? u.role === 'yard' || u.role === 'insurer'
       : u.role === 'operator' || u.role === 'insurer';
   });
 
@@ -181,6 +190,38 @@ export const UserManagementPage: React.FC = () => {
     }
   };
 
+  const handleResendInvite = async (u: UserItem) => {
+    setBusy(true);
+    try {
+      const insObj = insurers.find((i) => i.insurer_org_id === u.insurer_org_id);
+      const { data } = await apiClient.post<InviteCreateResponse>(API_ENDPOINTS.authInvites, {
+        email: u.email,
+        full_name: u.name || u.email.split('@')[0],
+        role: u.role,
+        tenant_id: u.tenant_id || u.scope || 'metro_porto',
+        insurer_org_id: u.role === 'insurer' ? u.insurer_org_id || 'INS-METRO-01' : null,
+        insurer_org_name: u.role === 'insurer' ? insObj?.name || u.insurer_org_id || 'INS-METRO-01' : null,
+      });
+      setInviteName(u.name);
+      setInviteEmail(u.email);
+      setInviteRole(u.role as RoleId);
+      setInviteResult(data);
+      setInviteError(null);
+      setInviteOpen(true);
+      showToast(
+        data.delivery_status === 'SENT'
+          ? `Invitation resent to ${data.email}.`
+          : `Fresh invite link generated for ${data.email} (SMTP status: ${data.delivery_status}).`,
+        'success'
+      );
+      load();
+    } catch (err) {
+      showToast(getErrorMessage(err), 'alert');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   /* Commented out while Insurer Org creation button/modal is hidden
   const handleAddInsurerOrg = async () => {
     if (!insNameInput.trim()) {
@@ -199,6 +240,38 @@ export const UserManagementPage: React.FC = () => {
       setInsIdInput('');
       setInsNameInput('');
       showToast('Insurer organization added.', 'success');
+      load();
+    } catch (err) {
+      showToast(getErrorMessage(err), 'alert');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResendInvite = async (u: UserItem) => {
+    setBusy(true);
+    try {
+      const insObj = insurers.find((i) => i.insurer_org_id === u.insurer_org_id);
+      const { data } = await apiClient.post<InviteCreateResponse>(API_ENDPOINTS.authInvites, {
+        email: u.email,
+        full_name: u.name || u.email.split('@')[0],
+        role: u.role,
+        tenant_id: u.tenant_id || u.scope || 'metro_porto',
+        insurer_org_id: u.role === 'insurer' ? u.insurer_org_id || 'INS-METRO-01' : null,
+        insurer_org_name: u.role === 'insurer' ? insObj?.name || u.insurer_org_id || 'INS-METRO-01' : null,
+      });
+      setInviteName(u.name);
+      setInviteEmail(u.email);
+      setInviteRole(u.role as RoleId);
+      setInviteResult(data);
+      setInviteError(null);
+      setInviteOpen(true);
+      showToast(
+        data.delivery_status === 'SENT'
+          ? `Invitation resent to ${data.email}.`
+          : `Fresh invite link generated for ${data.email} (SMTP status: ${data.delivery_status}).`,
+        'success'
+      );
       load();
     } catch (err) {
       showToast(getErrorMessage(err), 'alert');
@@ -292,7 +365,7 @@ export const UserManagementPage: React.FC = () => {
     ) {
       return false;
     }
-    if (!isPlatformAdmin && filterRole !== 'ALL' && u.role !== filterRole) return false;
+    if (filterRole !== 'ALL' && u.role !== filterRole) return false;
     if (filterStatus !== 'ALL' && u.status.toUpperCase() !== filterStatus) return false;
     return true;
   });
@@ -350,7 +423,7 @@ export const UserManagementPage: React.FC = () => {
           className={`tab-btn ${activeTab === 'tenant' ? 'active' : ''}`}
           onClick={() => setActiveTab('tenant')}
         >
-          {isPlatformAdmin ? `Tenant Fleet Managers (${tenantUsers.length})` : `Operators & Insurers (${tenantUsers.length})`}
+          {isPlatformAdmin ? `Fleet Managers & Insurers (${tenantUsers.length})` : `Operators & Insurers (${tenantUsers.length})`}
         </button>
         {/* Commented out Insurer Orgs & Reviewers tab per requirements
         {isPlatformAdmin ? (
@@ -409,7 +482,7 @@ export const UserManagementPage: React.FC = () => {
         title={
           activeTab === 'tenant'
             ? isPlatformAdmin
-              ? `Tenant Fleet Managers (${displayedUsers.length})`
+              ? `Fleet Managers & Insurers (${displayedUsers.length})`
               : `Operators & Assigned Insurers (${displayedUsers.length})`
             : activeTab === 'insurer'
               ? `Assigned Insurer Reviewer Accounts (${displayedUsers.length})`
@@ -419,20 +492,33 @@ export const UserManagementPage: React.FC = () => {
           activeTab === 'tenant' ? (
             <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
               {isPlatformAdmin ? (
-                <select
-                  aria-label="Filter by tenant workspace"
-                  className="modal-select"
-                  style={{ width: 'auto', minWidth: '150px', padding: '5px 10px', fontSize: '12px' }}
-                  value={filterTenantId}
-                  onChange={(e) => setFilterTenantId(e.target.value)}
-                >
-                  <option value="ALL">All tenants</option>
-                  {tenants.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
+                <>
+                  <select
+                    aria-label="Filter by tenant workspace"
+                    className="modal-select"
+                    style={{ width: 'auto', minWidth: '150px', padding: '5px 10px', fontSize: '12px' }}
+                    value={filterTenantId}
+                    onChange={(e) => setFilterTenantId(e.target.value)}
+                  >
+                    <option value="ALL">All tenants</option>
+                    {tenants.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Filter by role"
+                    className="modal-select"
+                    style={{ width: 'auto', minWidth: '115px', padding: '5px 10px', fontSize: '12px' }}
+                    value={filterRole}
+                    onChange={(e) => setFilterRole(e.target.value)}
+                  >
+                    <option value="ALL">All roles</option>
+                    <option value="yard">{formatRoleLabel('yard')}</option>
+                    <option value="insurer">{formatRoleLabel('insurer')}</option>
+                  </select>
+                </>
               ) : (
                 <select
                   aria-label="Filter by role"
@@ -442,8 +528,8 @@ export const UserManagementPage: React.FC = () => {
                   onChange={(e) => setFilterRole(e.target.value)}
                 >
                   <option value="ALL">All roles</option>
-                  <option value="operator">operator</option>
-                  <option value="insurer">insurer</option>
+                  <option value="operator">{formatRoleLabel('operator')}</option>
+                  <option value="insurer">{formatRoleLabel('insurer')}</option>
                 </select>
               )}
               <select
@@ -455,6 +541,7 @@ export const UserManagementPage: React.FC = () => {
               >
                 <option value="ALL">All statuses</option>
                 <option value="ACTIVE">ACTIVE</option>
+                <option value="PENDING">PENDING</option>
                 <option value="SUSPENDED">SUSPENDED</option>
               </select>
             </div>
@@ -467,9 +554,7 @@ export const UserManagementPage: React.FC = () => {
           rows={displayedUsers.map((u) => [
             <b key={`${u.id}-n`}>{u.name}</b>,
             u.email,
-            <span key={`${u.id}-r`} className="mono">
-              {u.role}
-            </span>,
+            <span key={`${u.id}-r`}>{formatRoleLabel(u.role)}</span>,
             u.insurer_org_id || u.tenant_id || u.scope,
             <StatusTag
               key={`${u.id}-sc`}
@@ -488,6 +573,16 @@ export const UserManagementPage: React.FC = () => {
               <button type="button" className="btn red sm" onClick={() => requestDelete(u)}>
                 Delete
               </button>
+              {u.status.toUpperCase() === 'PENDING' ? (
+                <button
+                  type="button"
+                  className="btn sm primary"
+                  disabled={busy}
+                  onClick={() => void handleResendInvite(u)}
+                >
+                  Resend invite
+                </button>
+              ) : null}
             </div>,
           ])}
         />
@@ -617,7 +712,8 @@ export const UserManagementPage: React.FC = () => {
                   }
                 />
               </div>
-            ) : inviteRole === 'insurer' ? (
+            ) : null}
+            {inviteRole === 'insurer' ? (
               <div>
                 <label className="plabel" htmlFor="inviteInsurerOrgSelect">
                   Insurer Organization *
@@ -635,7 +731,7 @@ export const UserManagementPage: React.FC = () => {
                   ))}
                 </select>
               </div>
-            ) : inviteRole === 'admin' ? (
+            ) : !isPlatformAdmin ? null : inviteRole === 'admin' ? (
               <div>
                 <label className="plabel" htmlFor="invitePlatformScopeReadonly">
                   Platform Scope

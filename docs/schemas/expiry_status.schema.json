@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lotew.io/schemas/expiry_status.schema.json",
+  "title": "Lotew Authority TTL Expiry Status",
+  "type": "object",
+  "required": [
+    "asset_id",
+    "checked_at",
+    "ttl_seconds",
+    "is_expired",
+    "sweeper_enabled"
+  ],
+  "properties": {
+    "asset_id": { "type": "string", "minLength": 1 },
+    "checked_at": { "type": "string", "minLength": 1 },
+    "ttl_seconds": { "type": "integer", "minimum": 1 },
+    "last_telemetry_at": { "type": ["string", "null"] },
+    "active_decision_id": { "type": ["string", "null"] },
+    "active_verdict": { "type": ["string", "null"] },
+    "expires_at": { "type": ["string", "null"] },
+    "remaining_seconds": { "type": ["integer", "number", "null"] },
+    "is_expired": { "type": "boolean" },
+    "superseded_by_decision_id": { "type": ["string", "null"] },
+    "sweeper_enabled": { "type": "boolean" }
+  }
+}

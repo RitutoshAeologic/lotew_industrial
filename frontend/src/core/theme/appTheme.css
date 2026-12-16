@@ -126,10 +126,40 @@ body {
 
 .sidefoot {
   margin-top: auto;
-  padding: 14px 10px 0;
+  padding: 14px 4px 2px;
   border-top: 1px solid var(--line);
   font-size: 10px;
   color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sidebar-signout-btn {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid #f2d5d5;
+  background: #fff8f8;
+  color: #b42318;
+  font-size: 12px;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.sidebar-signout-btn:hover {
+  background: #fef2f2;
+  border-color: #f5b8b8;
+}
+
+.sidefoot-meta {
+  padding: 0 6px;
+  line-height: 1.45;
 }
 
 .main {
@@ -528,11 +558,25 @@ tr:last-child td {
 .field select {
   border: 1px solid #dfe5ed;
   border-radius: 8px;
-  padding: 9px;
+  padding: 9px 12px;
   font-size: 12px;
   color: #34445b;
   background: var(--white);
   font-family: inherit;
+  box-sizing: border-box;
+}
+
+.field select,
+.stream-selector-bar select,
+.modal-select,
+.role {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 11px center;
+  padding-right: 34px !important;
+  cursor: pointer;
 }
 
 .actions {
@@ -673,12 +717,12 @@ tr:last-child td {
 }
 
 .stream-selector-bar select {
-  padding: 5px 10px;
+  padding: 7px 34px 7px 12px;
   border-radius: 6px;
   border: 1px solid var(--border);
   font-size: 12px;
   font-weight: 600;
-  background: var(--white);
+  background-color: var(--white);
 }
 
 .stream-preview {
@@ -920,9 +964,13 @@ tr:last-child td {
   border-radius: 8px;
   font-size: 13px;
   box-sizing: border-box;
-  background: var(--white);
+  background-color: var(--white);
   color: var(--text);
   font-family: inherit;
+}
+
+.modal-select {
+  padding: 10px 36px 10px 12px;
 }
 
 .dropzone {
@@ -1090,9 +1138,12 @@ a.link-action {
     padding: 0 8px 10px;
   }
   .tenant,
-  .sidefoot,
   .navlabel {
     display: none;
+  }
+  .sidefoot {
+    margin-top: 8px;
+    padding: 8px 0 0;
   }
   .nav {
     display: flex;

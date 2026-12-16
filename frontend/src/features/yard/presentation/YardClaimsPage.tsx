@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import type { InsurerOrg } from '../../../core/models/authority';
-import type { AssetItem, ClaimItem } from '../../../core/models/workspace';
+import type { AssetItem, ClaimItem, UserItem } from '../../../core/models/workspace';
 import { apiClient } from '../../../core/network/apiClient';
 import { API_ENDPOINTS } from '../../../core/network/apiEndpoints';
 import { useUiStore } from '../../../core/store/useUiStore';
@@ -18,6 +18,7 @@ export const YardClaimsPage: React.FC = () => {
   const [claims, setClaims] = useState<ClaimItem[]>([]);
   const [assets, setAssets] = useState<AssetItem[]>([]);
   const [insurers, setInsurers] = useState<InsurerOrg[]>([]);
+  const [insurerUsers, setInsurerUsers] = useState<UserItem[]>([]);
 
   // Modal state for submitting a damage claim
   const [isModalOpen, setModalOpen] = useState(false);
@@ -28,6 +29,7 @@ export const YardClaimsPage: React.FC = () => {
   const [incidentStart, setIncidentStart] = useState('2020-04-18T00:00');
   const [incidentEnd, setIncidentEnd] = useState('2020-04-18T23:59');
   const [assignedInsurerId, setAssignedInsurerId] = useState('INS-METRO-01');
+  const [assignedReviewerEmail, setAssignedReviewerEmail] = useState('');
   const [replayScope, setReplayScope] = useState('CLAIM_WINDOW_ONLY');
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -39,11 +41,13 @@ export const YardClaimsPage: React.FC = () => {
       yardRepository.getClaims(),
       yardRepository.getYardAssets(),
       apiClient.get<InsurerOrg[]>(API_ENDPOINTS.insurers).then((r) => r.data).catch(() => []),
+      apiClient.get<UserItem[]>(API_ENDPOINTS.users).then((r) => r.data).catch(() => []),
     ])
-      .then(([cs, as, insList]) => {
+      .then(([cs, as, insList, userList]) => {
         setClaims(cs);
         setAssets(as);
         setInsurers(insList);
+        setInsurerUsers(userList.filter((u) => u.role === 'insurer'));
         if (as.length > 0 && !as.some((a) => a.asset_id === assetId)) {
           setAssetId(as[0].asset_id);
         }
@@ -94,6 +98,7 @@ export const YardClaimsPage: React.FC = () => {
         lead_in_hours: 24,
         assigned_insurer_id: assignedInsurerId,
         assigned_insurer_name: insObj?.name || assignedInsurerId,
+        assigned_reviewer_email: assignedReviewerEmail || undefined,
         baseline_id: 'BL-APU01-v1',
         replay_scope: replayScope,
       });
@@ -245,7 +250,10 @@ export const YardClaimsPage: React.FC = () => {
               id="claimInsurerSelect"
               className="modal-select"
               value={assignedInsurerId}
-              onChange={(e) => setAssignedInsurerId(e.target.value)}
+              onChange={(e) => {
+                setAssignedInsurerId(e.target.value);
+                setAssignedReviewerEmail('');
+              }}
             >
               {(insurers.length > 0
                 ? insurers
@@ -259,6 +267,26 @@ export const YardClaimsPage: React.FC = () => {
                   {ins.name} ({ins.insurer_org_id})
                 </option>
               ))}
+            </select>
+          </div>
+          <div>
+            <label className="plabel" htmlFor="claimReviewerSelect">
+              Specific Reviewer (Optional)
+            </label>
+            <select
+              id="claimReviewerSelect"
+              className="modal-select"
+              value={assignedReviewerEmail}
+              onChange={(e) => setAssignedReviewerEmail(e.target.value)}
+            >
+              <option value="">All reviewers in {assignedInsurerId}</option>
+              {insurerUsers
+                .filter((u) => (u.insurer_org_id || u.tenant_id) === assignedInsurerId)
+                .map((u) => (
+                  <option key={u.email} value={u.email}>
+                    {u.name} ({u.email}) · {u.status}
+                  </option>
+                ))}
             </select>
           </div>
           <div>

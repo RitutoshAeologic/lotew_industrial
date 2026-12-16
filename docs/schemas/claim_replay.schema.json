@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lotew.io/schemas/claim_replay.schema.json",
+  "title": "Lotew Claim-Scoped Replay Evaluation Response",
+  "type": "object",
+  "required": [
+    "claim_id",
+    "cutoff_time",
+    "causal_observations_used",
+    "allowed_window",
+    "decision"
+  ],
+  "properties": {
+    "claim_id": { "type": "string", "minLength": 1 },
+    "cutoff_time": { "type": "string", "minLength": 1 },
+    "causal_observations_used": { "type": "integer", "minimum": 0 },
+    "allowed_window": { "type": "object" },
+    "decision": { "$ref": "decision_record.schema.json" }
+  }
+}

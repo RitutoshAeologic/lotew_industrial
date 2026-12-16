@@ -146,7 +146,14 @@ class SupabaseWorkspaceClient:
         if cached is not None:
             return cached
         try:
-            rows = self._table("platform", "users_roles").select("*").order("created_at").execute().data or []
+            rows = (
+                self._table("platform", "users_roles")
+                .select("id,tenant_id,user_id,email,full_name,role,user_scope,insurer_org_id,status,last_login_at,permissions")
+                .order("created_at")
+                .execute()
+                .data
+                or []
+            )
             out: List[Dict[str, Any]] = []
             for idx, r in enumerate(rows, start=1):
                 perms = r.get("permissions")
@@ -169,6 +176,43 @@ class SupabaseWorkspaceClient:
                     "active": meta.get("active") or "Supabase synced",
                     "last_login_at": r.get("last_login_at"),
                 })
+            seen_emails = {str(u.get("email") or "").strip().lower() for u in out}
+            try:
+                inv_rows = (
+                    self._table("platform", "user_invites")
+                    .select("invite_id,email,full_name,role,tenant_id,user_scope,insurer_org_id,status,created_at")
+                    .eq("status", "PENDING")
+                    .order("created_at", desc=True)
+                    .execute()
+                    .data
+                    or []
+                )
+                next_id = max((int(u.get("id") or 0) for u in out), default=0) + 1
+                for inv in inv_rows:
+                    inv_email = str(inv.get("email") or "").strip().lower()
+                    if not inv_email or inv_email in seen_emails:
+                        continue
+                    seen_emails.add(inv_email)
+                    inv_role = str(inv.get("role") or "yard")
+                    inv_scope = str(inv.get("user_scope") or ("PLATFORM_INTERNAL" if inv_role == "admin" else "TENANT_SCOPED"))
+                    inv_tid = str(inv.get("tenant_id") or "metro_porto")
+                    out.append({
+                        "id": next_id,
+                        "uuid": inv.get("invite_id") or inv.get("id"),
+                        "name": inv.get("full_name") or inv_email.split("@")[0],
+                        "email": inv_email,
+                        "role": inv_role,
+                        "tenant_id": inv_tid,
+                        "scope": "All Tenants" if inv_scope == "PLATFORM_INTERNAL" else inv_tid,
+                        "user_scope": inv_scope,
+                        "insurer_org_id": inv.get("insurer_org_id"),
+                        "status": "PENDING",
+                        "active": "Pending invite",
+                        "last_login_at": None,
+                    })
+                    next_id += 1
+            except Exception as inv_exc:
+                logger.warning(f"fetch_users pending invites merge failed: {inv_exc}")
             return self._cache_set("users", out)
         except Exception as exc:
             logger.warning(f"fetch_users failed: {exc}")
@@ -236,7 +280,7 @@ class SupabaseWorkspaceClient:
                 self._table("platform", "users_roles").update(payload).eq("id", existing[0]["id"]).execute()
             else:
                 self._table("platform", "users_roles").insert(payload).execute()
-            self.invalidate_cache("users")
+            self.invalidate_cache("users", f"user_auth:{norm_email}")
             return True
         except Exception as exc:
             logger.warning(f"upsert_user failed: {exc}")
@@ -245,9 +289,14 @@ class SupabaseWorkspaceClient:
     def delete_user_by_email(self, email: str) -> bool:
         if not self._client:
             return False
+        norm_email = email.strip().lower()
         try:
-            self._table("platform", "users_roles").delete().eq("user_id", email).execute()
-            self.invalidate_cache("users")
+            self._table("platform", "users_roles").delete().eq("user_id", norm_email).execute()
+            try:
+                self._table("platform", "user_invites").update({"status": "REVOKED"}).eq("email", norm_email).eq("status", "PENDING").execute()
+            except Exception as inv_exc:
+                logger.warning(f"revoke pending invites failed for {norm_email}: {inv_exc}")
+            self.invalidate_cache("users", f"user_auth:{norm_email}")
             return True
         except Exception as exc:
             logger.warning(f"delete_user_by_email failed: {exc}")
@@ -578,8 +627,17 @@ class SupabaseWorkspaceClient:
             return cached
         try:
             rows = self._table("industrial", "claims").select("*").order("created_at", desc=True).execute().data or []
-            out = [
-                {
+            out = []
+            for r in rows:
+                raw_ins_name = str(r.get("assigned_insurer_name") or "")
+                reviewer_email = r.get("assigned_reviewer_email")
+                clean_ins_name = raw_ins_name
+                if not reviewer_email and " · " in raw_ins_name:
+                    parts = raw_ins_name.rsplit(" · ", 1)
+                    if "@" in parts[1]:
+                        clean_ins_name = parts[0].strip()
+                        reviewer_email = parts[1].strip().lower()
+                out.append({
                     "claim_id": r["claim_id"],
                     "tenant_id": r.get("tenant_id"),
                     "asset_id": r["asset_id"],
@@ -591,12 +649,11 @@ class SupabaseWorkspaceClient:
                     "incident_end_time": r.get("incident_end_time"),
                     "lead_in_hours": int(r.get("lead_in_hours") or 24),
                     "assigned_insurer_id": r.get("assigned_insurer_id"),
-                    "assigned_insurer_name": r.get("assigned_insurer_name"),
+                    "assigned_insurer_name": clean_ins_name or r.get("assigned_insurer_name"),
+                    "assigned_reviewer_email": reviewer_email,
                     "baseline_id": r.get("baseline_id"),
                     "replay_scope": r.get("replay_scope") or "CLAIM_WINDOW_ONLY",
-                }
-                for r in rows
-            ]
+                })
             return self._cache_set("claims", out)
         except Exception as exc:
             logger.warning(f"fetch_claims failed: {exc}")
@@ -616,12 +673,14 @@ class SupabaseWorkspaceClient:
         lead_in_hours: int = 24,
         assigned_insurer_id: Optional[str] = None,
         assigned_insurer_name: Optional[str] = None,
+        assigned_reviewer_email: Optional[str] = None,
         baseline_id: Optional[str] = None,
         replay_scope: str = "CLAIM_WINDOW_ONLY",
     ) -> bool:
         if not self._client:
             return False
         try:
+            clean_reviewer = assigned_reviewer_email.strip().lower() if assigned_reviewer_email and "@" in assigned_reviewer_email else None
             self._table("industrial", "claims").upsert({
                 "claim_id": claim_id,
                 "tenant_id": tenant_id,
@@ -634,7 +693,8 @@ class SupabaseWorkspaceClient:
                 "incident_end_time": incident_end_time,
                 "lead_in_hours": lead_in_hours,
                 "assigned_insurer_id": assigned_insurer_id,
-                "assigned_insurer_name": assigned_insurer_name,
+                "assigned_insurer_name": assigned_insurer_name or assigned_insurer_id,
+                "assigned_reviewer_email": clean_reviewer,
                 "baseline_id": baseline_id,
                 "replay_scope": replay_scope,
             }).execute()
@@ -773,28 +833,36 @@ class SupabaseWorkspaceClient:
     def fetch_user_by_email(self, email: str) -> Optional[Dict[str, Any]]:
         if not self._client:
             return None
+        target = email.strip().lower()
+        cache_key = f"user_auth:{target}"
+        cached = self._cache_get(cache_key)
+        if cached is not None:
+            return cached
         try:
-            target = email.strip().lower()
-            rows = self._table("platform", "users_roles").select("*").execute().data or []
-            for r in rows:
-                perms = r.get("permissions") if isinstance(r.get("permissions"), dict) else {}
-                row_email = str(r.get("email") or perms.get("email") or r.get("user_id") or "").strip().lower()
-                if row_email == target:
-                    role = str(r.get("role") or "operator")
-                    return {
-                        "id": str(r.get("id") or ""),
-                        "user_id": r.get("user_id"),
-                        "email": row_email,
-                        "full_name": r.get("full_name") or perms.get("name") or row_email.split("@")[0],
-                        "role": role,
-                        "tenant_id": r.get("tenant_id"),
-                        "user_scope": r.get("user_scope") or ("PLATFORM_INTERNAL" if role == "admin" else "TENANT_SCOPED"),
-                        "insurer_org_id": r.get("insurer_org_id") or perms.get("insurer_org_id"),
-                        "password_hash": r.get("password_hash"),
-                        "status": str(r.get("status") or perms.get("status") or "ACTIVE").upper(),
-                        "last_login_at": r.get("last_login_at"),
-                    }
-            return None
+            cols = "id,user_id,email,full_name,role,tenant_id,user_scope,insurer_org_id,password_hash,status,last_login_at,permissions"
+            rows = self._table("platform", "users_roles").select(cols).eq("user_id", target).limit(1).execute().data or []
+            if not rows:
+                rows = self._table("platform", "users_roles").select(cols).eq("email", target).limit(1).execute().data or []
+            if not rows:
+                return None
+            r = rows[0]
+            perms = r.get("permissions") if isinstance(r.get("permissions"), dict) else {}
+            row_email = str(r.get("email") or perms.get("email") or r.get("user_id") or "").strip().lower()
+            role = str(r.get("role") or "operator")
+            out = {
+                "id": str(r.get("id") or ""),
+                "user_id": r.get("user_id"),
+                "email": row_email,
+                "full_name": r.get("full_name") or perms.get("name") or row_email.split("@")[0],
+                "role": role,
+                "tenant_id": r.get("tenant_id"),
+                "user_scope": r.get("user_scope") or ("PLATFORM_INTERNAL" if role == "admin" else "TENANT_SCOPED"),
+                "insurer_org_id": r.get("insurer_org_id") or perms.get("insurer_org_id"),
+                "password_hash": r.get("password_hash"),
+                "status": str(r.get("status") or perms.get("status") or "ACTIVE").upper(),
+                "last_login_at": r.get("last_login_at"),
+            }
+            return self._cache_set(cache_key, out)
         except Exception as exc:
             logger.warning(f"fetch_user_by_email failed: {exc}")
             return None
@@ -808,7 +876,7 @@ class SupabaseWorkspaceClient:
                 "status": "ACTIVE",
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             }).eq("user_id", email.strip().lower()).execute()
-            self.invalidate_cache("users")
+            self.invalidate_cache("users", f"user_auth:{email.strip().lower()}")
             return True
         except Exception as exc:
             logger.warning(f"update_user_password failed: {exc}")
@@ -821,7 +889,7 @@ class SupabaseWorkspaceClient:
             self._table("platform", "users_roles").update({
                 "last_login_at": datetime.now(timezone.utc).isoformat(),
             }).eq("user_id", email.strip().lower()).execute()
-            self.invalidate_cache("users")
+            self.invalidate_cache("users", f"user_auth:{email.strip().lower()}")
         except Exception as exc:
             logger.warning(f"touch_user_login failed: {exc}")
 
@@ -829,7 +897,14 @@ class SupabaseWorkspaceClient:
         if not self._client:
             return False
         try:
+            norm_email = str(row.get("email") or "").strip().lower()
+            if norm_email:
+                try:
+                    self._table("platform", "user_invites").update({"status": "REVOKED"}).eq("email", norm_email).eq("status", "PENDING").execute()
+                except Exception as rev_exc:
+                    logger.warning(f"revoke prior invites failed for {norm_email}: {rev_exc}")
             self._table("platform", "user_invites").insert(row).execute()
+            self.invalidate_cache("users", f"user_auth:{norm_email}")
             return True
         except Exception as exc:
             logger.warning(f"create_invite failed: {exc}")

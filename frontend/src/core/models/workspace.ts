@@ -246,6 +246,7 @@ export interface ClaimItem {
   lead_in_hours?: number;
   assigned_insurer_id?: string | null;
   assigned_insurer_name?: string | null;
+  assigned_reviewer_email?: string | null;
   baseline_id?: string | null;
   replay_scope?: string;
 }
@@ -260,6 +261,7 @@ export interface ClaimCreateRequest {
   lead_in_hours?: number;
   assigned_insurer_id?: string;
   assigned_insurer_name?: string;
+  assigned_reviewer_email?: string;
   baseline_id?: string;
   replay_scope?: string;
 }

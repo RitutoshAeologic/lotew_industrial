@@ -80,6 +80,7 @@ class ClaimCreate(BaseModel):
     lead_in_hours: int = 24
     assigned_insurer_id: Optional[str] = "INS-METRO-01"
     assigned_insurer_name: Optional[str] = None
+    assigned_reviewer_email: Optional[str] = None
     baseline_id: Optional[str] = "BL-APU01-v1"
     replay_scope: str = "CLAIM_WINDOW_ONLY"
 
@@ -300,6 +301,28 @@ def _list_users_raw(store: WorkspaceStore) -> List[Dict[str, Any]]:
     if db_users:
         store.users = db_users
         return db_users
+    from ...services.auth_service import get_auth_service
+
+    auth_users = get_auth_service()._users
+    by_email = {str(u.get("email", "")).lower(): u for u in store.users}
+    next_id = max((int(u.get("id") or 0) for u in store.users), default=0) + 1
+    for email_key, au in auth_users.items():
+        if email_key in by_email:
+            by_email[email_key]["status"] = au.get("status", by_email[email_key].get("status", "ACTIVE"))
+            continue
+        store.users.append({
+            "id": next_id,
+            "name": au.get("full_name") or email_key,
+            "email": email_key,
+            "role": au.get("role", "yard"),
+            "scope": au.get("tenant_id", "metro_porto"),
+            "tenant_id": au.get("tenant_id", "metro_porto"),
+            "user_scope": au.get("user_scope", "TENANT_SCOPED"),
+            "insurer_org_id": au.get("insurer_org_id"),
+            "status": au.get("status", "ACTIVE"),
+            "active": "Pending invite" if str(au.get("status", "")).upper() == "PENDING" else "Active",
+        })
+        next_id += 1
     return store.users
 
 
@@ -338,6 +361,15 @@ def _list_assets_raw(
     return assets
 
 
+def _insurer_can_access_claim(claim: Dict[str, Any], user: AuthUser) -> bool:
+    if not user.insurer_org_id or claim.get("assigned_insurer_id") != user.insurer_org_id:
+        return False
+    reviewer = str(claim.get("assigned_reviewer_email") or "").strip().lower()
+    if reviewer and reviewer != user.email.strip().lower():
+        return False
+    return True
+
+
 def _allowed_asset_ids_for_insurer(current_user: AuthUser, store: WorkspaceStore) -> set:
     if not current_user.insurer_org_id:
         return set()
@@ -345,7 +377,7 @@ def _allowed_asset_ids_for_insurer(current_user: AuthUser, store: WorkspaceStore
     return {
         str(c.get("asset_id"))
         for c in claims
-        if c.get("assigned_insurer_id") == current_user.insurer_org_id and c.get("asset_id")
+        if _insurer_can_access_claim(c, current_user) and c.get("asset_id")
     }
 
 
@@ -1234,6 +1266,11 @@ async def update_user(
                 )
             if current_user.role != "admin" and not _is_yard_visible_user(u, current_user.tenant_id, allowed_insurer_orgs):
                 raise HTTPException(status_code=403, detail="Cannot modify platform, manager, or cross-tenant accounts.")
+            if current_user.role != "admin" and existing_role == "insurer" and str(u.get("tenant_id") or "") != current_user.tenant_id:
+                raise HTTPException(
+                    status_code=403,
+                    detail="External insurer organization reviewers can only be managed by a Platform Administrator.",
+                )
             if str(u.get("email", "")).lower() == current_user.email.lower():
                 if req.role is not None and req.role.strip().lower() != existing_role:
                     raise HTTPException(status_code=400, detail="Cannot change your own active administrator role.")
@@ -1353,8 +1390,16 @@ async def delete_user(
                 )
             if current_user.role != "admin" and not _is_yard_visible_user(u, current_user.tenant_id, allowed_insurer_orgs):
                 raise HTTPException(status_code=403, detail="Cannot delete platform, manager, or cross-tenant accounts.")
+            if current_user.role != "admin" and existing_role == "insurer" and str(u.get("tenant_id") or "") != current_user.tenant_id:
+                raise HTTPException(
+                    status_code=403,
+                    detail="External insurer organization reviewers can only be managed by a Platform Administrator.",
+                )
             if u["email"] == "admin@lotew.io":
                 raise HTTPException(status_code=400, detail="Cannot delete primary Platform Administrator")
+            from ...services.auth_service import get_auth_service
+
+            get_auth_service().revoke_pending_invites(u["email"])
             store.sb.delete_user_by_email(u["email"])
             store.users = [x for x in users if x["id"] != user_id]
             return {"status": "DELETED"}
@@ -1368,9 +1413,7 @@ async def list_claims(
 ) -> List[Dict[str, Any]]:
     claims = _list_claims_raw(store)
     if current_user.role == "insurer":
-        if not current_user.insurer_org_id:
-            return []
-        return [c for c in claims if c.get("assigned_insurer_id") == current_user.insurer_org_id]
+        return [c for c in claims if _insurer_can_access_claim(c, current_user)]
     if current_user.role != "admin":
         return [c for c in claims if (c.get("tenant_id") or "metro_porto") == current_user.tenant_id]
     return claims
@@ -1403,6 +1446,7 @@ async def create_claim(
         "lead_in_hours": req.lead_in_hours,
         "assigned_insurer_id": ins_id,
         "assigned_insurer_name": ins_name or ins_id,
+        "assigned_reviewer_email": (req.assigned_reviewer_email or "").strip().lower() or None,
         "baseline_id": req.baseline_id or "BL-APU01-v1",
         "replay_scope": req.replay_scope or "CLAIM_WINDOW_ONLY",
     }
@@ -1420,6 +1464,7 @@ async def create_claim(
         lead_in_hours=c["lead_in_hours"],
         assigned_insurer_id=c["assigned_insurer_id"],
         assigned_insurer_name=c["assigned_insurer_name"],
+        assigned_reviewer_email=c["assigned_reviewer_email"],
         baseline_id=c["baseline_id"],
         replay_scope=c["replay_scope"],
     )
@@ -1503,7 +1548,7 @@ async def get_claim_timeline(
     claim = next((c for c in claims if c.get("claim_id") == claim_id), None)
     if not claim:
         raise HTTPException(status_code=404, detail=f"Claim '{claim_id}' not found.")
-    if current_user.role == "insurer" and claim.get("assigned_insurer_id") != current_user.insurer_org_id:
+    if current_user.role == "insurer" and not _insurer_can_access_claim(claim, current_user):
         raise HTTPException(status_code=403, detail="Access denied: claim belongs to a different insurer organization.")
     if current_user.role not in {"admin", "insurer"} and (claim.get("tenant_id") or "metro_porto") != current_user.tenant_id:
         raise HTTPException(status_code=403, detail=f"Cross-tenant access denied for claim '{claim_id}'.")
@@ -1579,7 +1624,7 @@ async def evaluate_claim_scoped_replay(
     claim = next((c for c in claims if c.get("claim_id") == req.claim_id), None)
     if not claim:
         raise HTTPException(status_code=404, detail=f"Claim '{req.claim_id}' not found.")
-    if current_user.role == "insurer" and claim.get("assigned_insurer_id") != current_user.insurer_org_id:
+    if current_user.role == "insurer" and not _insurer_can_access_claim(claim, current_user):
         raise HTTPException(status_code=403, detail="Access denied: claim belongs to a different insurer organization.")
     if current_user.role not in {"admin", "insurer"} and (claim.get("tenant_id") or "metro_porto") != current_user.tenant_id:
         raise HTTPException(status_code=403, detail=f"Cross-tenant access denied for claim '{req.claim_id}'.")

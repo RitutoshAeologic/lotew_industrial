@@ -878,3 +878,24 @@ def test_admin_crud_restricted_from_operators_and_disabled_inspector(unauth_clie
     )
     assert yard_patch.status_code == 200
     assert yard_patch.json()["role"] == "yard"
+
+
+def test_create_invite_rejects_duplicate_existing_email(unauth_client, auth_headers_for):
+    admin_hdrs = auth_headers_for(
+        role="admin",
+        email="admin@lotew.io",
+        tenant_id="lotew_platform",
+        user_scope="PLATFORM_INTERNAL",
+    )
+    res = unauth_client.post(
+        "/api/v1/industrial/auth/invites",
+        headers=admin_hdrs,
+        json={
+            "email": "yard@metro-porto.example.test",
+            "full_name": "Duplicate Yard",
+            "role": "yard",
+            "tenant_id": "metro_porto",
+        },
+    )
+    assert res.status_code == 409
+    assert "already exists" in res.json()["detail"].lower()

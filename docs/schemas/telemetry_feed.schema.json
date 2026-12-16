@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lotew.io/schemas/telemetry_feed.schema.json",
+  "title": "MetroPT-3 Telemetry Feed Response",
+  "type": "object",
+  "required": [
+    "asset_id",
+    "profile_id",
+    "episode_id",
+    "operating_context",
+    "wait_restrictions",
+    "cycle",
+    "provenance_group",
+    "channels",
+    "history_series",
+    "expiry_status"
+  ],
+  "properties": {
+    "asset_id": { "type": "string", "minLength": 1 },
+    "profile_id": { "type": "string", "minLength": 1 },
+    "episode_id": { "type": "string", "minLength": 1 },
+    "operating_context": { "type": "object" },
+    "wait_restrictions": { "type": "object" },
+    "cycle": { "type": "integer" },
+    "provenance_group": { "type": "string" },
+    "source_count": { "type": "integer", "minimum": 0 },
+    "chart_channels": { "type": "array" },
+    "channels": {
+      "type": ["array", "object"]
+    },
+    "history_series": { "type": "array" },
+    "expiry_status": { "type": "object" }
+  }
+}

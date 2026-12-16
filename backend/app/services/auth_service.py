@@ -189,6 +189,13 @@ class AuthService:
                     "password_hash": hash_password(row["default_password"]),
                 }
 
+    def revoke_pending_invites(self, email: str) -> None:
+        norm = email.strip().lower()
+        for inv in self._invites_by_hash.values():
+            if str(inv.get("email", "")).strip().lower() == norm and str(inv.get("status")) == "PENDING":
+                inv["status"] = "REVOKED"
+        self._users.pop(norm, None)
+
     def clear_rate_limits(self) -> None:
         self._failed_attempts.clear()
         self._reset_attempts.clear()
@@ -262,7 +269,7 @@ class AuthService:
         self._check_rate_limit(self._failed_attempts, norm_key, limit=10, window_seconds=300)
 
         record = self._find_user(email)
-        if not record or str(record.get("status", "ACTIVE")).upper() in {"DISABLED", "SUSPENDED", "REVOKED"}:
+        if not record or str(record.get("status", "ACTIVE")).upper() in {"DISABLED", "SUSPENDED", "REVOKED", "PENDING"}:
             self._record_attempt(self._failed_attempts, norm_key)
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
         if not verify_password(password, record.get("password_hash")):
@@ -379,6 +386,14 @@ class AuthService:
             raise HTTPException(status_code=403, detail="Only Platform Admins and Fleet Managers can issue invites.")
 
         norm_email = email.strip().lower()
+        existing_user = self._find_user(norm_email)
+        if existing_user:
+            existing_status = str(existing_user.get("status") or "ACTIVE").upper()
+            if existing_status != "PENDING":
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"An account for '{norm_email}' already exists (status: {existing_status}). Manage it from User Management instead of sending a duplicate invite.",
+                )
         raw_token = secrets.token_urlsafe(32)
         token_hash = _hash_token(raw_token)
         settings = get_settings()
@@ -412,9 +427,33 @@ class AuthService:
             "expires_at": expires_at.isoformat(),
             "created_at": now.isoformat(),
         }
+        self.revoke_pending_invites(norm_email)
         self._invites_by_hash[token_hash] = invite_row
+        self._users[norm_email] = {
+            "id": str(uuid4()),
+            "user_id": norm_email,
+            "email": norm_email,
+            "full_name": full_name.strip(),
+            "role": norm_role,
+            "tenant_id": resolved_tenant_id,
+            "user_scope": resolved_scope,
+            "insurer_org_id": resolved_insurer_id,
+            "status": "PENDING",
+            "password_hash": None,
+        }
         if sb.connected:
             sb.create_invite(invite_row)
+            sb.upsert_user(
+                numeric_id=int(now.timestamp() % 100000),
+                name=full_name.strip(),
+                email=norm_email,
+                role=norm_role,
+                scope="All Tenants" if resolved_scope == "PLATFORM_INTERNAL" else resolved_tenant_id,
+                status="PENDING",
+                password_hash=None,
+                user_scope=resolved_scope,
+                insurer_org_id=resolved_insurer_id,
+            )
 
         invite_url = f"{settings.APP_PUBLIC_URL.rstrip('/')}/accept-invite?token={raw_token}"
         rendered = render_invite_email(

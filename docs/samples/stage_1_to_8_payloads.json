@@ -1,0 +1,2136 @@
+{
+  "meta": {
+    "dataset": "metropt3_air_compressor",
+    "asset_id": "APU-TRN-01",
+    "tenant_id": "metro_porto",
+    "captured_via": "FastAPI TestClient (offline in-memory mode)"
+  },
+  "stages": {
+    "stage_1_ingestion_and_telemetry": {
+      "telemetry_get_status": 200,
+      "telemetry_get_response": {
+        "asset_id": "APU-TRN-01",
+        "profile_id": "metropt3_air_compressor",
+        "episode_id": "APR_18",
+        "operating_context": "LOADED",
+        "wait_restrictions": [],
+        "cycle": 84,
+        "timestamp": "2020-04-18T06:59:59+00:00",
+        "provenance_group": "APU_PLC_GATEWAY",
+        "source_count": 1,
+        "source_backed_by": "uci-metropt3:APR_18",
+        "chart_channels": [
+          "TP2",
+          "TP3",
+          "Oil_temperature",
+          "Motor_current"
+        ],
+        "channels": [
+          {
+            "channel": "TP2",
+            "value": 9.056,
+            "unit": "bar",
+            "delta_pct": -0.7
+          },
+          {
+            "channel": "TP3",
+            "value": 8.902,
+            "unit": "bar",
+            "delta_pct": -1.6
+          },
+          {
+            "channel": "Oil_temperature",
+            "value": 72.85,
+            "unit": "degC",
+            "delta_pct": 29.6
+          },
+          {
+            "channel": "Motor_current",
+            "value": 5.81,
+            "unit": "A",
+            "delta_pct": -3.5
+          },
+          {
+            "channel": "DV_pressure",
+            "value": 2.014,
+            "unit": "bar",
+            "delta_pct": 10170.0
+          },
+          {
+            "channel": "COMP",
+            "value": 0.0,
+            "unit": "bool",
+            "delta_pct": 0.0
+          },
+          {
+            "channel": "LPS",
+            "value": 0.0,
+            "unit": "bool",
+            "delta_pct": 0.0
+          },
+          {
+            "channel": "Oil_level",
+            "value": 1.0,
+            "unit": "bool",
+            "delta_pct": 0.0
+          }
+        ],
+        "history_series": [
+          {
+            "cycle": 73,
+            "timestamp": "2020-04-18T06:04:59+00:00",
+            "operating_context": "LOADED",
+            "values": {
+              "TP2": 8.706,
+              "TP3": 8.548,
+              "DV_pressure": 1.926,
+              "Reservoirs": 8.55,
+              "Oil_temperature": 71.85,
+              "Motor_current": 5.655,
+              "COMP": 0.0,
+              "LPS": 0.0,
+              "Oil_level": 1.0,
+              "DV_eletric": 1.0
+            }
+          },
+          {
+            "cycle": 74,
+            "timestamp": "2020-04-18T06:09:56+00:00",
+            "operating_context": "LOADED",
+            "values": {
+              "TP2": 8.94,
+              "TP3": 8.754,
+              "DV_pressure": 1.992,
+              "Reservoirs": 8.754,
+              "Oil_temperature": 72.125,
+              "Motor_current": 5.83,
+              "COMP": 0.0,
+              "LPS": 0.0,
+              "Oil_level": 1.0,
+              "DV_eletric": 1.0
+            }
+          },
+          {
+            "cycle": 75,
+            "timestamp": "2020-04-18T06:14:54+00:00",
+            "operating_context": "LOADED",
+            "values": {
+              "TP2": 8.944,
+              "TP3": 8.796,
+              "DV_pressure": 1.994,
+              "Reservoirs": 8.796,
+              "Oil_temperature": 71.75,
+              "Motor_current": 5.662,
+              "COMP": 0.0,
+              "LPS": 0.0,
+              "Oil_level": 1.0,
+              "DV_eletric": 1.0
+            }
+          },
+          {
+            "cycle": 76,
+            "timestamp": "2020-04-18T06:19:51+00:00",
+            "operating_context": "LOADED",
+            "values": {
+              "TP2": 8.944,
+              "TP3": 8.756,
+              "DV_pressure": 1.988,
+              "Reservoirs": 8.758,
+              "Oil_temperature": 72.25,
+              "Motor_current": 5.82,
+              "COMP": 0.0,
+              "LPS": 0.0,
+              "Oil_level": 1.0,
+              "DV_eletric": 1.0
+            }
+          },
+          {
+            "cycle": 77,
+            "timestamp": "2020-04-18T06:24:58+00:00",
+            "operating_context": "LOADED",
+            "values": {
+              "TP2": 7.97,
+              "TP3": 8.688,
+              "DV_pressure": 1.708,
+              "Reservoirs": 8.686,
+              "Oil_temperature": 71.95,
+              "Motor_current": 5.58,
+              "COMP": 0.0,
+              "LPS": 0.0,
+              "Oil_level": 1.0,
+              "DV_eletric": 1.0
+            }
+          },
+          {
+            "cycle": 78,
+            "timestamp": "2020-04-18T06:29:56+00:00",
+            "operating_context": "LOADED",
+            "values": {
+              "TP2": 7.574,
+              "TP3": 8.254,
+              "DV_pressure": 1.584,
+              "Reservoirs": 8.256,
+              "Oil_temperature": 72.05,
+              "Motor_current": 5.37,
+              "COMP": 0.0,
+              "LPS": 0.0,
+              "Oil_level": 1.0,
+              "DV_eletric": 1.0
+            }
+          },
+          {
+            "cycle": 79,
+            "timestamp": "2020-04-18T06:34:53+00:00",
+            "operating_context": "LOADED",
+            "values": {
+              "TP2": 8.198,
+              "TP3": 8.566,
+              "DV_pressure": 1.766,
+              "Reservoirs": 8.566,
+              "Oil_temperature": 73.075,
+              "Motor_current": 5.605,
+              "COMP": 0.0,
+              "LPS": 0.0,
+              "Oil_level": 1.0,
+              "DV_eletric": 1.0
+            }
+          },
+          {
+            "cycle": 80,
+            "timestamp": "2020-04-18T06:40:00+00:00",
+            "operating_context": "LOADED",
+            "values": {
+              "TP2": 8.802,
+              "TP3": 8.63,
+              "DV_pressure": 1.944,
+              "Reservoirs": 8.63,
+              "Oil_temperature": 72.25,
+              "Motor_current": 5.678,
+              "COMP": 0.0,
+              "LPS": 0.0,
+              "Oil_level": 1.0,
+              "DV_eletric": 1.0
+            }
+          },
+          {
+            "cycle": 81,
+            "timestamp": "2020-04-18T06:44:57+00:00",
+            "operating_context": "LOADED",
+            "values": {
+              "TP2": 8.986,
+              "TP3": 8.786,
+              "DV_pressure": 1.996,
+              "Reservoirs": 8.786,
+              "Oil_temperature": 72.45,
+              "Motor_current": 5.695,
+              "COMP": 0.0,
+              "LPS": 0.0,
+              "Oil_level": 1.0,
+              "DV_eletric": 1.0
+            }
+          },
+          {
+            "cycle": 82,
+            "timestamp": "2020-04-18T06:49:55+00:00",
+            "operating_context": "LOADED",
+            "values": {
+              "TP2": 9.01,
+              "TP3": 8.85,
+              "DV_pressure": 2.004,
+              "Reservoirs": 8.852,
+              "Oil_temperature": 72.45,
+              "Motor_current": 5.865,
+              "COMP": 0.0,
+              "LPS": 0.0,
+              "Oil_level": 1.0,
+              "DV_eletric": 1.0
+            }
+          },
+          {
+            "cycle": 83,
+            "timestamp": "2020-04-18T06:54:52+00:00",
+            "operating_context": "LOADED",
+            "values": {
+              "TP2": 9.064,
+              "TP3": 8.868,
+              "DV_pressure": 2.018,
+              "Reservoirs": 8.866,
+              "Oil_temperature": 72.525,
+              "Motor_current": 5.825,
+              "COMP": 0.0,
+              "LPS": 0.0,
+              "Oil_level": 1.0,
+              "DV_eletric": 1.0
+            }
+          },
+          {
+            "cycle": 84,
+            "timestamp": "2020-04-18T06:59:59+00:00",
+            "operating_context": "LOADED",
+            "values": {
+              "TP2": 9.056,
+              "TP3": 8.902,
+              "DV_pressure": 2.014,
+              "Reservoirs": 8.904,
+              "Oil_temperature": 72.85,
+              "Motor_current": 5.81,
+              "COMP": 0.0,
+              "LPS": 0.0,
+              "Oil_level": 1.0,
+              "DV_eletric": 1.0
+            }
+          }
+        ],
+        "expiry_status": {
+          "asset_id": "APU-TRN-01",
+          "checked_at": "2026-12-14T08:11:25.182805Z",
+          "ttl_seconds": 900,
+          "last_telemetry_at": "2026-12-14T08:11:24.705061Z",
+          "active_decision_id": "DR-APU-TRN-01-CONT-1",
+          "active_verdict": "ACT",
+          "expires_at": "2026-12-14T08:26:24.705061Z",
+          "remaining_seconds": 899,
+          "is_expired": false,
+          "superseded_by_decision_id": null,
+          "sweeper_enabled": false
+        }
+      },
+      "ingest_cycle_request": {
+        "cycle_id": 1,
+        "tenant_id": "metro_porto",
+        "asset_id": "APU-TRN-01",
+        "profile_id": "metropt3_air_compressor",
+        "episode_id": "APR_18",
+        "simulate_packet_loss_pct": 0.0,
+        "simulate_distortion": null
+      },
+      "ingest_cycle_status": 200,
+      "ingest_cycle_response": {
+        "id": "6be18018-305e-476a-ad76-bd1931951151",
+        "tenant_id": "metro_porto",
+        "asset_id": "APU-TRN-01",
+        "profile_id": "metropt3_air_compressor",
+        "operating_context": "OFFLINE",
+        "component_id": "compressor",
+        "evidence_type": "TELEMETRY_CYCLE",
+        "cycle_id": 1,
+        "raw_file_name": "metropt3_apr_18_w1.parquet",
+        "raw_storage_path": "telemetry/metro_porto/APU-TRN-01/metropt3_apr_18_w1.parquet",
+        "raw_file_sha256": "8b58f85c4bdc4f09f09508c1c8194493d8430ffd87901b1688a917d6c870169e",
+        "documented_time": null,
+        "event_time": "2020-04-18T00:04:50Z",
+        "ingestion_time": "2026-12-14T08:11:24.003007Z",
+        "available_time": "2026-12-14T08:11:24.705061Z",
+        "causal_replay_time": "2020-04-18T00:04:55Z",
+        "availability_basis": "DECLARED_HISTORICAL_ASSUMPTION_5S",
+        "ingestion_latency_ms": 702.05,
+        "processing_latency_ms": 702.06,
+        "quality_flag": "NOMINAL",
+        "extracted_text": null,
+        "canonical_data": {
+          "schema": {
+            "name": "lotew.canonical_observation",
+            "version": "1.0.0"
+          },
+          "tenant_id": "metro_porto",
+          "source": {
+            "adapter": "MetroPTAdapter",
+            "dataset": "UCI_MetroPT3_791",
+            "episode_id": "APR_18",
+            "window_index": 1,
+            "window_seconds": 300,
+            "rows_in_window": 25
+          },
+          "asset": {
+            "asset_id": "APU-TRN-01",
+            "asset_type": "Rotary Screw Air Compressor (APU)",
+            "profile_id": "metropt3_air_compressor"
+          },
+          "timestamps": {
+            "documented_time": null,
+            "event_time": "2020-04-18T00:04:50Z",
+            "ingestion_time": "2026-12-14T08:11:24.003007Z",
+            "available_time": "2026-12-14T08:11:24.705061Z",
+            "causal_replay_time": "2020-04-18T00:04:55Z",
+            "availability_basis": "DECLARED_HISTORICAL_ASSUMPTION_5S",
+            "ingestion_latency_ms": 702.05,
+            "processing_latency_ms": 702.06
+          },
+          "measurements": {
+            "components": {
+              "compressor": {
+                "TP2": {
+                  "latest": -0.018,
+                  "median": -0.018,
+                  "mad": 0.0,
+                  "min": -0.018,
+                  "max": -0.018,
+                  "samples_count": 25,
+                  "unit": "bar",
+                  "rate_hz": 0.1
+                },
+                "LPS": {
+                  "latest": 0.0,
+                  "median": 0.0,
+                  "mad": 0.0,
+                  "min": 0.0,
+                  "max": 0.0,
+                  "samples_count": 25,
+                  "unit": "bool",
+                  "rate_hz": 0.1
+                },
+                "Caudal_impulses": {
+                  "latest": 1.0,
+                  "median": 1.0,
+                  "mad": 0.0,
+                  "min": 0.0,
+                  "max": 1.0,
+                  "samples_count": 25,
+                  "unit": "pulses",
+                  "rate_hz": 0.1
+                }
+              },
+              "pneumatic_panel": {
+                "TP3": {
+                  "latest": 8.248,
+                  "median": 8.248,
+                  "mad": 0.0,
+                  "min": 8.248,
+                  "max": 8.248,
+                  "samples_count": 25,
+                  "unit": "bar",
+                  "rate_hz": 0.1
+                }
+              },
+              "separator": {
+                "H1": {
+                  "latest": 8.238,
+                  "median": 8.238,
+                  "mad": 0.0,
+                  "min": 8.238,
+                  "max": 8.238,
+                  "samples_count": 25,
+                  "unit": "bar",
+                  "rate_hz": 0.1
+                }
+              },
+              "dryer": {
+                "DV_pressure": {
+                  "latest": -0.024,
+                  "median": -0.024,
+                  "mad": 0.0,
+                  "min": -0.024,
+                  "max": -0.024,
+                  "samples_count": 25,
+                  "unit": "bar",
+                  "rate_hz": 0.1
+                },
+                "DV_eletric": {
+                  "latest": 0.0,
+                  "median": 0.0,
+                  "mad": 0.0,
+                  "min": 0.0,
+                  "max": 0.0,
+                  "samples_count": 25,
+                  "unit": "bool",
+                  "rate_hz": 0.1
+                },
+                "Towers": {
+                  "latest": 1.0,
+                  "median": 1.0,
+                  "mad": 0.0,
+                  "min": 0.0,
+                  "max": 1.0,
+                  "samples_count": 25,
+                  "unit": "bool",
+                  "rate_hz": 0.1
+                },
+                "Pressure_switch": {
+                  "latest": 1.0,
+                  "median": 1.0,
+                  "mad": 0.0,
+                  "min": 0.0,
+                  "max": 1.0,
+                  "samples_count": 25,
+                  "unit": "bool",
+                  "rate_hz": 0.1
+                }
+              },
+              "reservoir": {
+                "Reservoirs": {
+                  "latest": 8.248,
+                  "median": 8.248,
+                  "mad": 0.0,
+                  "min": 8.248,
+                  "max": 8.248,
+                  "samples_count": 25,
+                  "unit": "bar",
+                  "rate_hz": 0.1
+                }
+              },
+              "oil_circuit": {
+                "Oil_temperature": {
+                  "latest": 49.45,
+                  "median": 49.45,
+                  "mad": 0.0,
+                  "min": 49.45,
+                  "max": 49.45,
+                  "samples_count": 25,
+                  "unit": "degC",
+                  "rate_hz": 0.1
+                },
+                "Oil_level": {
+                  "latest": 1.0,
+                  "median": 1.0,
+                  "mad": 0.0,
+                  "min": 0.0,
+                  "max": 1.0,
+                  "samples_count": 25,
+                  "unit": "bool",
+                  "rate_hz": 0.1
+                }
+              },
+              "motor": {
+                "Motor_current": {
+                  "latest": 0.04,
+                  "median": 0.04,
+                  "mad": 0.0,
+                  "min": 0.04,
+                  "max": 0.04,
+                  "samples_count": 25,
+                  "unit": "A",
+                  "rate_hz": 0.1
+                }
+              },
+              "intake": {
+                "COMP": {
+                  "latest": 1.0,
+                  "median": 1.0,
+                  "mad": 0.0,
+                  "min": 0.0,
+                  "max": 1.0,
+                  "samples_count": 25,
+                  "unit": "bool",
+                  "rate_hz": 0.1
+                },
+                "MPG": {
+                  "latest": 1.0,
+                  "median": 1.0,
+                  "mad": 0.0,
+                  "min": 0.0,
+                  "max": 1.0,
+                  "samples_count": 25,
+                  "unit": "bool",
+                  "rate_hz": 0.1
+                }
+              }
+            },
+            "operating_context": {
+              "operating_context": "OFFLINE",
+              "provenance": "INFERRED",
+              "is_active_loaded": false,
+              "is_healthy_for_maturation": false,
+              "wait_restrictions": [],
+              "missing_or_faulty_channels": [],
+              "gap_seconds": null,
+              "rationale": "OFFLINE (Motor_current=0.04 A < 1.0 A)."
+            },
+            "replay_points_10s": [
+              {
+                "timestamp": "2020-04-18 00:00:01",
+                "TP2": -0.018,
+                "TP3": 8.248,
+                "Oil_temperature": 49.45,
+                "Motor_current": 0.04,
+                "COMP": 1.0,
+                "LPS": 0.0,
+                "Oil_level": 1.0
+              },
+              {
+                "timestamp": "2020-04-18 00:00:13",
+                "TP2": -0.018,
+                "TP3": 8.248,
+                "Oil_temperature": 49.45,
+                "Motor_current": 0.04,
+                "COMP": 1.0,
+                "LPS": 0.0,
+                "Oil_level": 1.0
+              },
+              {
+                "timestamp": "2020-04-18 00:00:24",
+                "TP2": -0.018,
+                "TP3": 8.248,
+                "Oil_temperature": 49.45,
+                "Motor_current": 0.04,
+                "COMP": 1.0,
+                "LPS": 0.0,
+                "Oil_level": 1.0
+              },
+              {
+                "timestamp": "2020-04-18 00:00:36",
+                "TP2": -0.018,
+                "TP3": 8.248,
+                "Oil_temperature": 49.45,
+                "Motor_current": 0.04,
+                "COMP": 0.0,
+                "LPS": 0.0,
+                "Oil_level": 0.0
+              },
+              {
+                "timestamp": "2020-04-18 00:00:49",
+                "TP2": -0.018,
+                "TP3": 8.248,
+                "Oil_temperature": 49.45,
+                "Motor_current": 0.04,
+                "COMP": 1.0,
+                "LPS": 0.0,
+                "Oil_level": 1.0
+              },
+              {
+                "timestamp": "2020-04-18 00:01:01",
+                "TP2": -0.018,
+                "TP3": 8.248,
+                "Oil_temperature": 49.45,
+                "Motor_current": 0.04,
+                "COMP": 1.0,
+                "LPS": 0.0,
+                "Oil_level": 1.0
+              },
+              {
+                "timestamp": "2020-04-18 00:01:13",
+                "TP2": -0.018,
+                "TP3": 8.248,
+                "Oil_temperature": 49.45,
+                "Motor_current": 0.04,
+                "COMP": 1.0,
+                "LPS": 0.0,
+                "Oil_level": 1.0
+              },
+              {
+                "timestamp": "2020-04-18 00:01:25",
+                "TP2": -0.018,
+                "TP3": 8.248,
+                "Oil_temperature": 49.45,
+                "Motor_current": 0.04,
+                "COMP": 1.0,
+                "LPS": 0.0,
+                "Oil_level": 1.0
+              },
+              {
+                "timestamp": "2020-04-18 00:01:37",
+                "TP2": -0.018,
+                "TP3": 8.248,
+                "Oil_temperature": 49.45,
+                "Motor_current": 0.04,
+                "COMP": 1.0,
+                "LPS": 0.0,
+                "Oil_level": 1.0
+              },
+              {
+                "timestamp": "2020-04-18 00:01:49",
+                "TP2": -0.018,
+                "TP3": 8.248,
+                "Oil_temperature": 49.45,
+                "Motor_current": 0.04,
+                "COMP": 0.0,
+                "LPS": 0.0,
+                "Oil_level": 0.0
+              },
+              {
+                "timestamp": "2020-04-18 00:02:01",
+                "TP2": -0.018,
+                "TP3": 8.248,
+                "Oil_temperature": 49.45,
+                "Motor_current": 0.04,
+                "COMP": 0.0,
+                "LPS": 0.0,
+                "Oil_level": 0.0
+              },
+              {
+                "timestamp": "2020-04-18 00:02:13",
+                "TP2": -0.018,
+                "TP3": 8.248,
+                "Oil_temperature": 49.45,
+                "Motor_current": 0.04,
+                "COMP": 1.0,
+                "LPS": 0.0,
+                "Oil_level": 1.0
+              },
+              {
+                "timestamp": "2020-04-18 00:02:25",
+                "TP2": -0.018,
+                "TP3": 8.248,
+                "Oil_temperature": 49.45,
+                "Motor_current": 0.04,
+                "COMP": 1.0,
+                "LPS": 0.0,
+                "Oil_level": 1.0
+              },
+              {
+                "timestamp": "2020-04-18 00:02:37",
+                "TP2": -0.018,
+                "TP3": 8.248,
+                "Oil_temperature": 49.45,
+                "Motor_current": 0.04,
+                "COMP": 1.0,
+                "LPS": 0.0,
+                "Oil_level": 1.0
+              },
+              {
+                "timestamp": "2020-04-18 00:02:49",
+                "TP2": -0.018,
+                "TP3": 8.248,
+                "Oil_temperature": 49.45,
+                "Motor_current": 0.04,
+                "COMP": 1.0,
+                "LPS": 0.0,
+                "Oil_level": 1.0
+              },
+              {
+                "timestamp": "2020-04-18 00:03:01",
+                "TP2": -0.018,
+                "TP3": 8.248,
+                "Oil_temperature": 49.45,
+                "Motor_current": 0.04,
+                "COMP": 0.0,
+                "LPS": 0.0,
+                "Oil_level": 0.0
+              },
+              {
+                "timestamp": "2020-04-18 00:03:14",
+                "TP2": -0.018,
+                "TP3": 8.248,
+                "Oil_temperature": 49.45,
+                "Motor_current": 0.04,
+                "COMP": 1.0,
+                "LPS": 0.0,
+                "Oil_level": 1.0
+              },
+              {
+                "timestamp": "2020-04-18 00:03:26",
+                "TP2": -0.018,
+                "TP3": 8.248,
+                "Oil_temperature": 49.45,
+                "Motor_current": 0.04,
+                "COMP": 1.0,
+                "LPS": 0.0,
+                "Oil_level": 1.0
+              },
+              {
+                "timestamp": "2020-04-18 00:03:38",
+                "TP2": -0.018,
+                "TP3": 8.248,
+                "Oil_temperature": 49.45,
+                "Motor_current": 0.04,
+                "COMP": 1.0,
+                "LPS": 0.0,
+                "Oil_level": 1.0
+              },
+              {
+                "timestamp": "2020-04-18 00:03:50",
+                "TP2": -0.018,
+                "TP3": 8.248,
+                "Oil_temperature": 49.45,
+                "Motor_current": 0.04,
+                "COMP": 1.0,
+                "LPS": 0.0,
+                "Oil_level": 1.0
+              },
+              {
+                "timestamp": "2020-04-18 00:04:01",
+                "TP2": -0.018,
+                "TP3": 8.248,
+                "Oil_temperature": 49.45,
+                "Motor_current": 0.04,
+                "COMP": 0.0,
+                "LPS": 0.0,
+                "Oil_level": 0.0
+              },
+              {
+                "timestamp": "2020-04-18 00:04:14",
+                "TP2": -0.018,
+                "TP3": 8.248,
+                "Oil_temperature": 49.45,
+                "Motor_current": 0.04,
+                "COMP": 1.0,
+                "LPS": 0.0,
+                "Oil_level": 1.0
+              },
+              {
+                "timestamp": "2020-04-18 00:04:26",
+                "TP2": -0.018,
+                "TP3": 8.248,
+                "Oil_temperature": 49.45,
+                "Motor_current": 0.04,
+                "COMP": 1.0,
+                "LPS": 0.0,
+                "Oil_level": 1.0
+              },
+              {
+                "timestamp": "2020-04-18 00:04:38",
+                "TP2": -0.018,
+                "TP3": 8.248,
+                "Oil_temperature": 49.45,
+                "Motor_current": 0.04,
+                "COMP": 1.0,
+                "LPS": 0.0,
+                "Oil_level": 1.0
+              },
+              {
+                "timestamp": "2020-04-18 00:04:50",
+                "TP2": -0.018,
+                "TP3": 8.248,
+                "Oil_temperature": 49.45,
+                "Motor_current": 0.04,
+                "COMP": 1.0,
+                "LPS": 0.0,
+                "Oil_level": 1.0
+              }
+            ],
+            "anomalies": []
+          },
+          "profile_id": "metropt3_air_compressor",
+          "operating_context": "OFFLINE",
+          "metadata": {
+            "operating_context": "OFFLINE",
+            "wait_restrictions": [],
+            "episode_id": "APR_18",
+            "causal_replay_time": "2020-04-18T00:04:55+00:00",
+            "availability_basis": "DECLARED_HISTORICAL_ASSUMPTION_5S"
+          }
+        }
+      }
+    },
+    "stage_2_to_6_pipeline_execute": {
+      "request": {
+        "tenant_id": "metro_porto",
+        "asset_id": "APU-TRN-01",
+        "profile_id": "metropt3_air_compressor",
+        "proposed_action": "INSPECT_COMPRESSOR",
+        "cutoff_time": "2020-04-18T14:25:00Z",
+        "cutoff_cycle": 1085,
+        "ttl_seconds": 900,
+        "observations": [
+          {
+            "observation_id": "OBS-APUTRN01-1085",
+            "tenant_id": "metro_porto",
+            "asset_id": "APU-TRN-01",
+            "profile_id": "metropt3_air_compressor",
+            "operating_context": "LOADED",
+            "cycle_id": 1085,
+            "event_time": "2020-04-18T14:22:00Z",
+            "documented_time": "2020-04-18T14:22:02Z",
+            "ingestion_time": "2020-04-18T14:22:04Z",
+            "available_time": "2020-04-18T14:22:05Z",
+            "channels": [
+              {
+                "channel": "TP2",
+                "value": 7.12,
+                "unit": "bar",
+                "provenance_group": "APU_PLC_01",
+                "is_fault": false
+              },
+              {
+                "channel": "TP3",
+                "value": 8.45,
+                "unit": "bar",
+                "provenance_group": "APU_PLC_01",
+                "is_fault": false
+              },
+              {
+                "channel": "Oil_temperature",
+                "value": 76.8,
+                "unit": "C",
+                "provenance_group": "APU_PLC_01",
+                "is_fault": false
+              },
+              {
+                "channel": "Motor_current",
+                "value": 7.25,
+                "unit": "A",
+                "provenance_group": "APU_PLC_01",
+                "is_fault": false
+              },
+              {
+                "channel": "DV_pressure",
+                "value": 1.35,
+                "unit": "bar",
+                "provenance_group": "APU_PLC_01",
+                "is_fault": false
+              },
+              {
+                "channel": "COMP",
+                "value": 0.0,
+                "unit": "bool",
+                "provenance_group": "APU_PLC_01",
+                "is_fault": false
+              },
+              {
+                "channel": "LPS",
+                "value": 0.0,
+                "unit": "bool",
+                "provenance_group": "APU_PLC_01",
+                "is_fault": false
+              },
+              {
+                "channel": "Oil_level",
+                "value": 1.0,
+                "unit": "bool",
+                "provenance_group": "APU_PLC_01",
+                "is_fault": false
+              }
+            ],
+            "independent_inspection_present": false,
+            "is_simulated": false
+          }
+        ],
+        "observation": {
+          "observation_id": "OBS-APUTRN01-1085",
+          "tenant_id": "metro_porto",
+          "asset_id": "APU-TRN-01",
+          "profile_id": "metropt3_air_compressor",
+          "operating_context": "LOADED",
+          "cycle_id": 1085,
+          "event_time": "2020-04-18T14:22:00Z",
+          "documented_time": "2020-04-18T14:22:02Z",
+          "ingestion_time": "2020-04-18T14:22:04Z",
+          "available_time": "2020-04-18T14:22:05Z",
+          "channels": [
+            {
+              "channel": "TP2",
+              "value": 7.12,
+              "unit": "bar",
+              "provenance_group": "APU_PLC_01",
+              "is_fault": false
+            },
+            {
+              "channel": "TP3",
+              "value": 8.45,
+              "unit": "bar",
+              "provenance_group": "APU_PLC_01",
+              "is_fault": false
+            },
+            {
+              "channel": "Oil_temperature",
+              "value": 76.8,
+              "unit": "C",
+              "provenance_group": "APU_PLC_01",
+              "is_fault": false
+            },
+            {
+              "channel": "Motor_current",
+              "value": 7.25,
+              "unit": "A",
+              "provenance_group": "APU_PLC_01",
+              "is_fault": false
+            },
+            {
+              "channel": "DV_pressure",
+              "value": 1.35,
+              "unit": "bar",
+              "provenance_group": "APU_PLC_01",
+              "is_fault": false
+            },
+            {
+              "channel": "COMP",
+              "value": 0.0,
+              "unit": "bool",
+              "provenance_group": "APU_PLC_01",
+              "is_fault": false
+            },
+            {
+              "channel": "LPS",
+              "value": 0.0,
+              "unit": "bool",
+              "provenance_group": "APU_PLC_01",
+              "is_fault": false
+            },
+            {
+              "channel": "Oil_level",
+              "value": 1.0,
+              "unit": "bool",
+              "provenance_group": "APU_PLC_01",
+              "is_fault": false
+            }
+          ],
+          "independent_inspection_present": false,
+          "is_simulated": false
+        }
+      },
+      "status": 200,
+      "response": {
+        "quality_gate": {
+          "status": "ACCEPTED",
+          "http_status": 200,
+          "db_table": "accepted_artifacts",
+          "usable_channels": [
+            {
+              "channel": "TP2",
+              "value": 7.12,
+              "unit": "bar",
+              "provenance_group": "APU_PLC_01",
+              "is_fault": false,
+              "fault_code": null,
+              "corroboration_status": "UNCONFIRMED"
+            },
+            {
+              "channel": "TP3",
+              "value": 8.45,
+              "unit": "bar",
+              "provenance_group": "APU_PLC_01",
+              "is_fault": false,
+              "fault_code": null,
+              "corroboration_status": "UNCONFIRMED"
+            },
+            {
+              "channel": "Oil_temperature",
+              "value": 76.8,
+              "unit": "C",
+              "provenance_group": "APU_PLC_01",
+              "is_fault": false,
+              "fault_code": null,
+              "corroboration_status": "UNCONFIRMED"
+            },
+            {
+              "channel": "Motor_current",
+              "value": 7.25,
+              "unit": "A",
+              "provenance_group": "APU_PLC_01",
+              "is_fault": false,
+              "fault_code": null,
+              "corroboration_status": "UNCONFIRMED"
+            },
+            {
+              "channel": "DV_pressure",
+              "value": 1.35,
+              "unit": "bar",
+              "provenance_group": "APU_PLC_01",
+              "is_fault": false,
+              "fault_code": null,
+              "corroboration_status": "UNCONFIRMED"
+            },
+            {
+              "channel": "COMP",
+              "value": 0.0,
+              "unit": "bool",
+              "provenance_group": "APU_PLC_01",
+              "is_fault": false,
+              "fault_code": null,
+              "corroboration_status": "UNCONFIRMED"
+            },
+            {
+              "channel": "LPS",
+              "value": 0.0,
+              "unit": "bool",
+              "provenance_group": "APU_PLC_01",
+              "is_fault": false,
+              "fault_code": null,
+              "corroboration_status": "UNCONFIRMED"
+            },
+            {
+              "channel": "Oil_level",
+              "value": 1.0,
+              "unit": "bool",
+              "provenance_group": "APU_PLC_01",
+              "is_fault": false,
+              "fault_code": null,
+              "corroboration_status": "UNCONFIRMED"
+            }
+          ],
+          "fault_channels": [],
+          "reason": "All channels passed quality gate.",
+          "payload_sha256": "8f7e088ecc1b685e8a9758ff181c7414d9b973015678cc5055e43eeb62a06f72"
+        },
+        "cleanup_audit": {
+          "audit_id": "CLN-D489F686",
+          "cycle_id": 1085,
+          "clamped_channels": [],
+          "raw_transition_preserved": true,
+          "raw_deltas": {}
+        },
+        "backbone_event": {
+          "event_id": "BB-APU-TRN-01-1085-a9480c",
+          "prev_event_id": null,
+          "tenant_id": "metro_porto",
+          "asset_id": "APU-TRN-01",
+          "cycle_id": 1085,
+          "event_time": "2020-04-18T14:22:00Z",
+          "available_time": "2020-04-18T14:22:05Z",
+          "measurements": {
+            "TP2": 7.12,
+            "TP3": 8.45,
+            "Oil_temperature": 76.8,
+            "Motor_current": 7.25,
+            "DV_pressure": 1.35,
+            "COMP": 0.0,
+            "LPS": 0.0,
+            "Oil_level": 1.0
+          }
+        },
+        "transition_record": {
+          "transition_id": "TRN-C3A3B096",
+          "from_cycle": null,
+          "to_cycle": 1085,
+          "delta_vs_previous": {},
+          "slew_rate_per_sec": {}
+        },
+        "baseline": {
+          "baseline_id": "BL-NONE",
+          "asset_id": "UNKNOWN",
+          "tenant_id": "UNKNOWN",
+          "profile_id": "metropt3_air_compressor",
+          "baseline_origin": "UNSPECIFIED",
+          "operating_regime": "UNKNOWN",
+          "baseline_version": "BL-v1",
+          "validity_status": "UNVERIFIED_STABILITY",
+          "drift_status": "UNKNOWN",
+          "stable_cycles_observed": 0,
+          "clean_active_windows": 0,
+          "required_active_windows": 6,
+          "independently_verified": false,
+          "signoff_actor": null,
+          "signoff_at": null,
+          "maturation_stage": "NOT_STARTED",
+          "recorded_at": "2026-12-14T05:46:19.105205Z"
+        },
+        "spin_result": {
+          "measured_state": "STRAIN_LIKE",
+          "state_confidence": 0.72,
+          "independent_sources_count": 1,
+          "evaluator_outputs": [
+            {
+              "evaluator": "IntegrityEvaluator",
+              "status": "PASS",
+              "reason": "All channels clean."
+            },
+            {
+              "evaluator": "TransitionPlausibilityEvaluator",
+              "status": "PASS",
+              "reason": "Transition within expected physical slew rate."
+            },
+            {
+              "evaluator": "TemporalConsistencyEvaluator",
+              "status": "PASS",
+              "reason": "Trajectory stable."
+            },
+            {
+              "evaluator": "CrossSourceConsistencyEvaluator",
+              "status": "WARN",
+              "reason": "Compressor outlet drop (TP2=7.12 bar) corroborated with dryer valve pressure drop (DV_pressure=1.35 bar)."
+            }
+          ]
+        },
+        "decision_record": {
+          "evaluation_id": "EVAL-93D59A3AAAFA",
+          "record_id": "DR-APU-TRN-01-INSP-1085",
+          "tenant_id": "metro_porto",
+          "asset_id": "APU-TRN-01",
+          "cutoff_cycle": 1085,
+          "evaluated_at": "2020-04-18T14:25:00Z",
+          "engine_version": "lotew-core-2.0.0-realigned",
+          "proposed_action": "INSPECT_COMPRESSOR",
+          "evidence_available": [
+            "TP2=7.12 bar [group=APU_PLC_01, UNCONFIRMED]",
+            "TP3=8.45 bar [group=APU_PLC_01, UNCONFIRMED]",
+            "Oil_temperature=76.8 C [group=APU_PLC_01, UNCONFIRMED]",
+            "Motor_current=7.25 A [group=APU_PLC_01, UNCONFIRMED]",
+            "DV_pressure=1.35 bar [group=APU_PLC_01, UNCONFIRMED]",
+            "COMP=0.0 bool [group=APU_PLC_01, UNCONFIRMED]",
+            "LPS=0.0 bool [group=APU_PLC_01, UNCONFIRMED]",
+            "Oil_level=1.0 bool [group=APU_PLC_01, UNCONFIRMED]",
+            "OperatingContext=LOADED [DIRECTLY_SUPPLIED] (LOADED (Directly Supplied; TP2=7.12 bar, Motor_current=7.25 A).)",
+            "Descriptive state_confidence=0.72 (non-authoritative)"
+          ],
+          "missing_evidence": [],
+          "required_standard": "STD-COMP-INSP-v1 v1.0.0-provisional (PROVISIONAL_ILLUSTRATIVE (MetroPT-3 Compressor Inspection Standard))",
+          "verdict": "ACT",
+          "rationale": "Fresh LOADED compressor deviation (TP2=7.12 bar, Oil_temperature=76.8 degC, DV_pressure=1.35 bar) satisfies STD-COMP-INSP-v1 for technical inspection.",
+          "decision_owner": {
+            "lotew_evaluator": "Lotew Core Authority Engine v2.1",
+            "operational_owner": "Metro Fleet Supervisor (Pending operational decision)"
+          },
+          "later_outcome": "UNKNOWN",
+          "what_would_change_this": "Deviation clearing inside LOADED reference band or window expiry.",
+          "does_not_authorize_operation": false,
+          "independent_sources_count": 1,
+          "excluded_fault_channels": [],
+          "linked_events": [],
+          "profile_id": "metropt3_air_compressor",
+          "operating_context": "LOADED",
+          "documented_time": "2020-04-18T14:22:02Z",
+          "expires_at": "2020-04-18T14:37:05Z",
+          "supersedes_decision_id": null,
+          "superseded_by_expiry": false,
+          "provisional_status": "PROVISIONAL_ILLUSTRATIVE",
+          "canonical_data_sha256": "d84aed582f35663ddf8591193d86aed6637e2d0992d345aa78c0e92313f19aed",
+          "previous_hash": "adf9c86498b0c57b4e75fbd885e9176d24d2894b65ae0f50b6dfd9b39903a198",
+          "block_hash": "af2ed588463f62eec89b2c01f099480469cdf294f60b0fb065aa359e53f1caa6",
+          "block_index": 5
+        }
+      }
+    },
+    "stage_4_operating_context_modes": {
+      "LOADED": {
+        "operating_context": "LOADED",
+        "provenance": "INFERRED",
+        "is_active_loaded": true,
+        "is_healthy_for_maturation": true,
+        "wait_restrictions": [],
+        "missing_or_faulty_channels": [],
+        "gap_seconds": null,
+        "rationale": "LOADED compression (COMP=0, TP2=8.40 bar, Oil_temp=68.5 degC, Motor_current=7.10 A)."
+      },
+      "UNLOADED": {
+        "operating_context": "UNLOADED",
+        "provenance": "INFERRED",
+        "is_active_loaded": false,
+        "is_healthy_for_maturation": false,
+        "wait_restrictions": [],
+        "missing_or_faulty_channels": [],
+        "gap_seconds": null,
+        "rationale": "UNLOADED idling (COMP=1, TP2=0.20 bar, Motor_current=4.30 A). Near-zero TP2 is expected while unloaded and does NOT indicate an air leak."
+      },
+      "OFFLINE": {
+        "operating_context": "OFFLINE",
+        "provenance": "INFERRED",
+        "is_active_loaded": false,
+        "is_healthy_for_maturation": false,
+        "wait_restrictions": [],
+        "missing_or_faulty_channels": [],
+        "gap_seconds": null,
+        "rationale": "OFFLINE (Motor_current=0.00 A < 1.0 A)."
+      },
+      "SENSOR_GAP": {
+        "operating_context": "SENSOR_GAP",
+        "provenance": "INFERRED",
+        "is_active_loaded": false,
+        "is_healthy_for_maturation": false,
+        "wait_restrictions": [],
+        "missing_or_faulty_channels": [
+          "TP2",
+          "TP3",
+          "Oil_temperature",
+          "Motor_current",
+          "COMP"
+        ],
+        "gap_seconds": null,
+        "rationale": "SENSOR_GAP (missing/faulted channels: TP2, TP3, Oil_temperature, Motor_current, COMP)."
+      }
+    },
+    "stage_7_authority_verdicts": {
+      "ACT_inspect": {
+        "status": 200,
+        "request": {
+          "tenant_id": "metro_porto",
+          "asset_id": "APU-TRN-01",
+          "profile_id": "metropt3_air_compressor",
+          "proposed_action": "INSPECT_COMPRESSOR",
+          "cutoff_time": "2020-04-18T14:25:00Z",
+          "cutoff_cycle": 1085,
+          "ttl_seconds": 900,
+          "observations": [
+            {
+              "observation_id": "OBS-APUTRN01-1085",
+              "tenant_id": "metro_porto",
+              "asset_id": "APU-TRN-01",
+              "profile_id": "metropt3_air_compressor",
+              "operating_context": "LOADED",
+              "cycle_id": 1085,
+              "event_time": "2020-04-18T14:22:00Z",
+              "documented_time": "2020-04-18T14:22:02Z",
+              "ingestion_time": "2020-04-18T14:22:04Z",
+              "available_time": "2020-04-18T14:22:05Z",
+              "channels": [
+                {
+                  "channel": "TP2",
+                  "value": 7.12,
+                  "unit": "bar",
+                  "provenance_group": "APU_PLC_01",
+                  "is_fault": false
+                },
+                {
+                  "channel": "TP3",
+                  "value": 8.45,
+                  "unit": "bar",
+                  "provenance_group": "APU_PLC_01",
+                  "is_fault": false
+                },
+                {
+                  "channel": "Oil_temperature",
+                  "value": 76.8,
+                  "unit": "C",
+                  "provenance_group": "APU_PLC_01",
+                  "is_fault": false
+                },
+                {
+                  "channel": "Motor_current",
+                  "value": 7.25,
+                  "unit": "A",
+                  "provenance_group": "APU_PLC_01",
+                  "is_fault": false
+                },
+                {
+                  "channel": "DV_pressure",
+                  "value": 1.35,
+                  "unit": "bar",
+                  "provenance_group": "APU_PLC_01",
+                  "is_fault": false
+                },
+                {
+                  "channel": "COMP",
+                  "value": 0.0,
+                  "unit": "bool",
+                  "provenance_group": "APU_PLC_01",
+                  "is_fault": false
+                },
+                {
+                  "channel": "LPS",
+                  "value": 0.0,
+                  "unit": "bool",
+                  "provenance_group": "APU_PLC_01",
+                  "is_fault": false
+                },
+                {
+                  "channel": "Oil_level",
+                  "value": 1.0,
+                  "unit": "bool",
+                  "provenance_group": "APU_PLC_01",
+                  "is_fault": false
+                }
+              ],
+              "independent_inspection_present": false,
+              "is_simulated": false
+            }
+          ]
+        },
+        "response": {
+          "evaluation_id": "EVAL-EC1C077B8E2E",
+          "record_id": "DR-APU-TRN-01-INSP-1085-6",
+          "tenant_id": "metro_porto",
+          "asset_id": "APU-TRN-01",
+          "cutoff_cycle": 1085,
+          "evaluated_at": "2020-04-18T14:25:00Z",
+          "engine_version": "lotew-core-2.0.0-realigned",
+          "proposed_action": "INSPECT_COMPRESSOR",
+          "evidence_available": [
+            "TP2=7.12 bar [group=APU_PLC_01, UNCONFIRMED]",
+            "TP3=8.45 bar [group=APU_PLC_01, UNCONFIRMED]",
+            "Oil_temperature=76.8 C [group=APU_PLC_01, UNCONFIRMED]",
+            "Motor_current=7.25 A [group=APU_PLC_01, UNCONFIRMED]",
+            "DV_pressure=1.35 bar [group=APU_PLC_01, UNCONFIRMED]",
+            "COMP=0.0 bool [group=APU_PLC_01, UNCONFIRMED]",
+            "LPS=0.0 bool [group=APU_PLC_01, UNCONFIRMED]",
+            "Oil_level=1.0 bool [group=APU_PLC_01, UNCONFIRMED]",
+            "OperatingContext=LOADED [DIRECTLY_SUPPLIED] (LOADED (Directly Supplied; TP2=7.12 bar, Motor_current=7.25 A).)"
+          ],
+          "missing_evidence": [],
+          "required_standard": "STD-COMP-INSP-v1 v1.0.0-provisional (PROVISIONAL_ILLUSTRATIVE (MetroPT-3 Compressor Inspection Standard))",
+          "verdict": "ACT",
+          "rationale": "Fresh LOADED compressor deviation (TP2=7.12 bar, Oil_temperature=76.8 degC, DV_pressure=1.35 bar) satisfies STD-COMP-INSP-v1 for technical inspection.",
+          "decision_owner": {
+            "lotew_evaluator": "Lotew Core Authority Engine v2.1",
+            "operational_owner": "Metro Fleet Supervisor (Pending operational decision)"
+          },
+          "later_outcome": "UNKNOWN",
+          "what_would_change_this": "Deviation clearing inside LOADED reference band or window expiry.",
+          "does_not_authorize_operation": false,
+          "independent_sources_count": 1,
+          "excluded_fault_channels": [],
+          "linked_events": [],
+          "profile_id": "metropt3_air_compressor",
+          "operating_context": "LOADED",
+          "documented_time": "2020-04-18T14:22:02Z",
+          "expires_at": "2020-04-18T14:37:05Z",
+          "supersedes_decision_id": null,
+          "superseded_by_expiry": false,
+          "provisional_status": "PROVISIONAL_ILLUSTRATIVE",
+          "canonical_data_sha256": "9a1e1f56322edab9d94f4b2d083886e357ba46655f8d255ccb4b368f8898245a",
+          "previous_hash": "af2ed588463f62eec89b2c01f099480469cdf294f60b0fb065aa359e53f1caa6",
+          "block_hash": "fbf6522d62ecec0a44c9906fa18a7cd25845a51603466f1820d1a1d677918e7e",
+          "block_index": 6
+        }
+      },
+      "WAIT_lps_active": {
+        "status": 200,
+        "request": {
+          "tenant_id": "metro_porto",
+          "asset_id": "APU-TRN-01",
+          "profile_id": "metropt3_air_compressor",
+          "proposed_action": "CONTINUE_OPERATION",
+          "cutoff_time": "2020-06-06T12:00:00Z",
+          "cutoff_cycle": 2010,
+          "ttl_seconds": 900,
+          "observations": [
+            {
+              "observation_id": "OBS-APUTRN01-2010",
+              "tenant_id": "metro_porto",
+              "asset_id": "APU-TRN-01",
+              "profile_id": "metropt3_air_compressor",
+              "operating_context": "LOADED",
+              "cycle_id": 2010,
+              "event_time": "2020-06-06T11:55:00Z",
+              "documented_time": "2020-06-06T11:55:02Z",
+              "ingestion_time": "2020-06-06T11:55:04Z",
+              "available_time": "2020-06-06T11:55:05Z",
+              "channels": [
+                {
+                  "channel": "TP2",
+                  "value": 6.2,
+                  "unit": "bar",
+                  "provenance_group": "APU_PLC_01",
+                  "is_fault": false
+                },
+                {
+                  "channel": "TP3",
+                  "value": 7.1,
+                  "unit": "bar",
+                  "provenance_group": "APU_PLC_01",
+                  "is_fault": false
+                },
+                {
+                  "channel": "Oil_temperature",
+                  "value": 78.0,
+                  "unit": "C",
+                  "provenance_group": "APU_PLC_01",
+                  "is_fault": false
+                },
+                {
+                  "channel": "Motor_current",
+                  "value": 7.3,
+                  "unit": "A",
+                  "provenance_group": "APU_PLC_01",
+                  "is_fault": false
+                },
+                {
+                  "channel": "DV_pressure",
+                  "value": 1.4,
+                  "unit": "bar",
+                  "provenance_group": "APU_PLC_01",
+                  "is_fault": false
+                },
+                {
+                  "channel": "COMP",
+                  "value": 0.0,
+                  "unit": "bool",
+                  "provenance_group": "APU_PLC_01",
+                  "is_fault": false
+                },
+                {
+                  "channel": "LPS",
+                  "value": 1.0,
+                  "unit": "bool",
+                  "provenance_group": "APU_PLC_01",
+                  "is_fault": false
+                },
+                {
+                  "channel": "Oil_level",
+                  "value": 1.0,
+                  "unit": "bool",
+                  "provenance_group": "APU_PLC_01",
+                  "is_fault": false
+                }
+              ],
+              "independent_inspection_present": false,
+              "is_simulated": false
+            }
+          ],
+          "baseline": {
+            "baseline_id": "BL-APUTRN01-v1",
+            "asset_id": "APU-TRN-01",
+            "tenant_id": "metro_porto",
+            "profile_id": "metropt3_air_compressor",
+            "baseline_origin": "COMMISSIONING_HANDOVER",
+            "operating_regime": "LOADED",
+            "baseline_version": "v1",
+            "validity_status": "VERIFIED",
+            "drift_status": "NONE",
+            "stable_cycles_observed": 12,
+            "clean_active_windows": 6,
+            "required_active_windows": 6,
+            "independently_verified": true,
+            "maturation_stage": "STAGE_2_VERIFIED"
+          }
+        },
+        "response": {
+          "evaluation_id": "EVAL-392FF47AC701",
+          "record_id": "DR-APU-TRN-01-CONT-2010",
+          "tenant_id": "metro_porto",
+          "asset_id": "APU-TRN-01",
+          "cutoff_cycle": 2010,
+          "evaluated_at": "2020-06-06T12:00:00Z",
+          "engine_version": "lotew-core-2.0.0-realigned",
+          "proposed_action": "CONTINUE_OPERATION",
+          "evidence_available": [
+            "TP2=6.2 bar [group=APU_PLC_01, UNCONFIRMED]",
+            "TP3=7.1 bar [group=APU_PLC_01, UNCONFIRMED]",
+            "Oil_temperature=78.0 C [group=APU_PLC_01, UNCONFIRMED]",
+            "Motor_current=7.3 A [group=APU_PLC_01, UNCONFIRMED]",
+            "DV_pressure=1.4 bar [group=APU_PLC_01, UNCONFIRMED]",
+            "COMP=0.0 bool [group=APU_PLC_01, UNCONFIRMED]",
+            "LPS=1.0 bool [group=APU_PLC_01, UNCONFIRMED]",
+            "Oil_level=1.0 bool [group=APU_PLC_01, UNCONFIRMED]",
+            "OperatingContext=LOADED [DIRECTLY_SUPPLIED] (LOADED (Directly Supplied; TP2=6.20 bar, Motor_current=7.30 A).)"
+          ],
+          "missing_evidence": [],
+          "required_standard": "STD-COMP-CONT-v1 v1.0.0-provisional (PROVISIONAL_ILLUSTRATIVE (MetroPT-3 Compressor Continue Operation / 900s TTL))",
+          "verdict": "WAIT",
+          "rationale": "Active compressor safety restriction (LPS=1 (Low Pressure Switch alert active)) prohibits continued operation under STD-COMP-CONT-v1. WAIT does NOT authorize continued operation.",
+          "decision_owner": {
+            "lotew_evaluator": "Lotew Core Authority Engine v2.1",
+            "operational_owner": "Metro Fleet Supervisor (Pending operational decision)"
+          },
+          "later_outcome": "UNKNOWN",
+          "what_would_change_this": "Clear LPS=0, restore Oil_level=1, and ingest fresh qualified LOADED window.",
+          "does_not_authorize_operation": true,
+          "independent_sources_count": 1,
+          "excluded_fault_channels": [],
+          "linked_events": [],
+          "profile_id": "metropt3_air_compressor",
+          "operating_context": "LOADED",
+          "documented_time": "2020-06-06T11:55:02Z",
+          "expires_at": null,
+          "supersedes_decision_id": null,
+          "superseded_by_expiry": false,
+          "provisional_status": "PROVISIONAL_ILLUSTRATIVE",
+          "canonical_data_sha256": "fe8c22372b4bb6fddd5b04d0ad6396c13866eb4954ed6bc54c30d4a6a7ce430b",
+          "previous_hash": "adf9c86498b0c57b4e75fbd885e9176d24d2894b65ae0f50b6dfd9b39903a198",
+          "block_hash": "b98af101e3068e0f1d9c7ffea927672cc3de89e9d5bf4165b3266297680b922f",
+          "block_index": 5
+        }
+      },
+      "GET_MORE_EVIDENCE_ttl_expired": {
+        "status": 200,
+        "request": {
+          "tenant_id": "metro_porto",
+          "asset_id": "APU-TRN-01",
+          "profile_id": "metropt3_air_compressor",
+          "proposed_action": "CONTINUE_OPERATION",
+          "cutoff_time": "2020-05-29T23:55:00Z",
+          "cutoff_cycle": 1500,
+          "ttl_seconds": 900,
+          "observations": [
+            {
+              "observation_id": "OBS-APUTRN01-1500",
+              "tenant_id": "metro_porto",
+              "asset_id": "APU-TRN-01",
+              "profile_id": "metropt3_air_compressor",
+              "operating_context": "LOADED",
+              "cycle_id": 1500,
+              "event_time": "2020-05-29T23:30:00Z",
+              "documented_time": "2020-05-29T23:30:02Z",
+              "ingestion_time": "2020-05-29T23:30:04Z",
+              "available_time": "2020-05-29T23:30:05Z",
+              "channels": [
+                {
+                  "channel": "TP2",
+                  "value": 8.4,
+                  "unit": "bar",
+                  "provenance_group": "APU_PLC_01",
+                  "is_fault": false
+                },
+                {
+                  "channel": "TP3",
+                  "value": 8.9,
+                  "unit": "bar",
+                  "provenance_group": "APU_PLC_01",
+                  "is_fault": false
+                },
+                {
+                  "channel": "Oil_temperature",
+                  "value": 62.0,
+                  "unit": "C",
+                  "provenance_group": "APU_PLC_01",
+                  "is_fault": false
+                },
+                {
+                  "channel": "Motor_current",
+                  "value": 7.1,
+                  "unit": "A",
+                  "provenance_group": "APU_PLC_01",
+                  "is_fault": false
+                },
+                {
+                  "channel": "DV_pressure",
+                  "value": 0.1,
+                  "unit": "bar",
+                  "provenance_group": "APU_PLC_01",
+                  "is_fault": false
+                },
+                {
+                  "channel": "COMP",
+                  "value": 0.0,
+                  "unit": "bool",
+                  "provenance_group": "APU_PLC_01",
+                  "is_fault": false
+                },
+                {
+                  "channel": "LPS",
+                  "value": 0.0,
+                  "unit": "bool",
+                  "provenance_group": "APU_PLC_01",
+                  "is_fault": false
+                },
+                {
+                  "channel": "Oil_level",
+                  "value": 1.0,
+                  "unit": "bool",
+                  "provenance_group": "APU_PLC_01",
+                  "is_fault": false
+                }
+              ],
+              "independent_inspection_present": false,
+              "is_simulated": false
+            }
+          ]
+        },
+        "response": {
+          "evaluation_id": "EVAL-B01CEB44DD23",
+          "record_id": "DR-APU-TRN-01-CONT-1500",
+          "tenant_id": "metro_porto",
+          "asset_id": "APU-TRN-01",
+          "cutoff_cycle": 1500,
+          "evaluated_at": "2020-05-29T23:55:00Z",
+          "engine_version": "lotew-core-2.0.0-realigned",
+          "proposed_action": "CONTINUE_OPERATION",
+          "evidence_available": [
+            "TP2=8.4 bar [group=APU_PLC_01, UNCONFIRMED]",
+            "TP3=8.9 bar [group=APU_PLC_01, UNCONFIRMED]",
+            "Oil_temperature=62.0 C [group=APU_PLC_01, UNCONFIRMED]",
+            "Motor_current=7.1 A [group=APU_PLC_01, UNCONFIRMED]",
+            "DV_pressure=0.1 bar [group=APU_PLC_01, UNCONFIRMED]",
+            "COMP=0.0 bool [group=APU_PLC_01, UNCONFIRMED]",
+            "LPS=0.0 bool [group=APU_PLC_01, UNCONFIRMED]",
+            "Oil_level=1.0 bool [group=APU_PLC_01, UNCONFIRMED]",
+            "OperatingContext=LOADED [DIRECTLY_SUPPLIED] (LOADED (Directly Supplied; TP2=8.40 bar, Motor_current=7.10 A).)"
+          ],
+          "missing_evidence": [
+            "FRESH_OBSERVATION (latest cycle=1500, age=1495s exceeds TTL 900s)",
+            "VERIFIED_BASELINE (current=UNVERIFIED_STABILITY)"
+          ],
+          "required_standard": "STD-COMP-CONT-v1 v1.0.0-provisional (PROVISIONAL_ILLUSTRATIVE (MetroPT-3 Compressor Continue Operation / 900s TTL))",
+          "verdict": "GET_MORE_EVIDENCE",
+          "rationale": "Cannot establish CONTINUE_OPERATION under STD-COMP-CONT-v1 v1.0.0-provisional: missing FRESH_OBSERVATION (latest cycle=1500, age=1495s exceeds TTL 900s), VERIFIED_BASELINE (current=UNVERIFIED_STABILITY).",
+          "decision_owner": {
+            "lotew_evaluator": "Lotew Core Authority Engine v2.1",
+            "operational_owner": "Metro Fleet Supervisor (Pending operational decision)"
+          },
+          "later_outcome": "UNKNOWN",
+          "what_would_change_this": "Provide FRESH_OBSERVATION (latest cycle=1500, age=1495s exceeds TTL 900s), VERIFIED_BASELINE (current=UNVERIFIED_STABILITY).",
+          "does_not_authorize_operation": true,
+          "independent_sources_count": 1,
+          "excluded_fault_channels": [],
+          "linked_events": [],
+          "profile_id": "metropt3_air_compressor",
+          "operating_context": "LOADED",
+          "documented_time": "2020-05-29T23:30:02Z",
+          "expires_at": null,
+          "supersedes_decision_id": null,
+          "superseded_by_expiry": false,
+          "provisional_status": "PROVISIONAL_ILLUSTRATIVE",
+          "canonical_data_sha256": "aa17e4fc5da81afb29d3e6f0cd63a1f913e01cc39b626038f39726a950669bda",
+          "previous_hash": "d42f6bac1f66f1fa32dbeceb58adb94a42c1ff3126891e16867dbb93290d97a8",
+          "block_hash": "a0cdcd35cd9f44d15b43ac4e72179a37c75bad2dba3e1c81fe28b7eefc6c37d2",
+          "block_index": 8
+        }
+      }
+    },
+    "stage_8_outcomes_expiry_and_claim_replay": {
+      "expiry_status_code": 200,
+      "expiry_status_response": {
+        "asset_id": "APU-TRN-01",
+        "checked_at": "2026-12-14T05:46:19.113178Z",
+        "ttl_seconds": 900,
+        "last_telemetry_at": "2020-04-18T14:25:00Z",
+        "active_decision_id": "DR-APU-TRN-01-INSP-1085-6",
+        "active_verdict": "GET_MORE_EVIDENCE",
+        "expires_at": "2020-04-18T14:37:05Z",
+        "remaining_seconds": 0,
+        "is_expired": true,
+        "superseded_by_decision_id": null,
+        "sweeper_enabled": false
+      },
+      "claim_id_used": "CLM-APUTRN01-2020-04",
+      "claim_timeline_status": 200,
+      "claim_timeline_response": {
+        "claim": {
+          "claim_id": "CLM-APUTRN01-2020-04",
+          "tenant_id": "metro_porto",
+          "asset_id": "APU-TRN-01",
+          "rental_party": "Metro do Porto \u2014 Line 3 Fleet",
+          "component": "Air Leak / Pneumatic Pressure Loss (Apr 18, 2020)",
+          "amount_demo_usd": 14200.0,
+          "status": "Under Claim Replay Review \u00b7 Apr 18 Episode",
+          "incident_start_time": "2020-04-18T00:00:00Z",
+          "incident_end_time": "2020-04-18T23:59:59Z",
+          "lead_in_hours": 24,
+          "assigned_insurer_id": "INS-METRO-01",
+          "assigned_insurer_name": "Transit Equipment Insurer",
+          "baseline_id": "BL-APU01-v1",
+          "replay_scope": "CLAIM_WINDOW_ONLY"
+        },
+        "episode_key": "APR_18",
+        "allowed_window": {
+          "replay_scope": "CLAIM_WINDOW_ONLY",
+          "incident_start_time": "2020-04-18T00:00:00+00:00",
+          "incident_end_time": "2020-04-18T23:59:59+00:00",
+          "lead_in_hours": 24,
+          "window_start": "2020-04-17T00:00:00+00:00",
+          "window_end": "2020-04-18T23:59:59+00:00"
+        },
+        "frames": [
+          {
+            "cycle": 1,
+            "timestamp": "2020-04-18T00:05:00Z",
+            "operating_context": "LOADED",
+            "values": {
+              "TP2": 8.92,
+              "TP3": 8.85,
+              "Oil_temperature": 71.2,
+              "Motor_current": 5.82
+            },
+            "source": "profile-default:metropt3"
+          },
+          {
+            "cycle": 2,
+            "timestamp": "2020-04-18T00:10:00Z",
+            "operating_context": "LOADED",
+            "values": {
+              "TP2": 8.45,
+              "TP3": 8.82,
+              "Oil_temperature": 73.5,
+              "Motor_current": 5.78
+            },
+            "source": "profile-default:metropt3"
+          },
+          {
+            "cycle": 3,
+            "timestamp": "2020-04-18T00:15:00Z",
+            "operating_context": "LOADED",
+            "values": {
+              "TP2": 7.82,
+              "TP3": 8.8,
+              "Oil_temperature": 74.9,
+              "Motor_current": 5.75
+            },
+            "source": "profile-default:metropt3"
+          },
+          {
+            "cycle": 4,
+            "timestamp": "2020-04-18T00:20:00Z",
+            "operating_context": "LOADED",
+            "values": {
+              "TP2": 7.38,
+              "TP3": 8.78,
+              "Oil_temperature": 76.1,
+              "Motor_current": 5.71
+            },
+            "source": "profile-default:metropt3"
+          }
+        ],
+        "decisions": [
+          {
+            "evaluation_id": "EVAL-3760DEA21969",
+            "record_id": "DR-APUTRN01-APR18-INSP",
+            "tenant_id": "metro_porto",
+            "asset_id": "APU-TRN-01",
+            "cutoff_cycle": 4,
+            "evaluated_at": "2020-04-18T09:00:10Z",
+            "engine_version": "lotew-core-2.0.0-realigned",
+            "proposed_action": "INSPECT_COMPRESSOR",
+            "evidence_available": [
+              "TP2=7.22 bar [group=APU_PLC_GATEWAY, UNCONFIRMED]",
+              "TP3=8.65 bar [group=APU_PLC_GATEWAY, UNCONFIRMED]",
+              "DV_pressure=2.04 bar [group=APU_PLC_GATEWAY, UNCONFIRMED]",
+              "Oil_temperature=76.4 degC [group=APU_PLC_GATEWAY, UNCONFIRMED]",
+              "Motor_current=5.72 A [group=APU_PLC_GATEWAY, UNCONFIRMED]",
+              "COMP=0.0 bool [group=APU_PLC_GATEWAY, UNCONFIRMED]",
+              "LPS=0.0 bool [group=APU_PLC_GATEWAY, UNCONFIRMED]",
+              "Oil_level=1.0 bool [group=APU_PLC_GATEWAY, UNCONFIRMED]",
+              "OperatingContext=LOADED [DIRECTLY_SUPPLIED] (LOADED (Directly Supplied; TP2=7.22 bar, Motor_current=5.72 A).)"
+            ],
+            "missing_evidence": [],
+            "required_standard": "STD-COMP-INSP-v1 v1.0.0-provisional (PROVISIONAL_ILLUSTRATIVE (MetroPT-3 Compressor Inspection Standard))",
+            "verdict": "ACT",
+            "rationale": "Fresh LOADED compressor deviation (TP2=7.22 bar, Oil_temperature=76.4 degC, DV_pressure=2.04 bar) satisfies STD-COMP-INSP-v1 for technical inspection.",
+            "decision_owner": {
+              "lotew_evaluator": "Lotew Core Authority Engine v2.1",
+              "operational_owner": "Metro Fleet Supervisor (Pending operational decision)"
+            },
+            "later_outcome": "UNKNOWN",
+            "what_would_change_this": "Deviation clearing inside LOADED reference band or window expiry.",
+            "does_not_authorize_operation": false,
+            "independent_sources_count": 1,
+            "excluded_fault_channels": [],
+            "linked_events": [],
+            "profile_id": "metropt3_air_compressor",
+            "operating_context": "LOADED",
+            "documented_time": null,
+            "expires_at": "2020-04-18T09:15:05Z",
+            "supersedes_decision_id": null,
+            "superseded_by_expiry": false,
+            "provisional_status": "PROVISIONAL_ILLUSTRATIVE",
+            "canonical_data_sha256": "801b1fde1f9f7cf256c031e45a3e7cd8775b62577d3fd9eeb2333dbcae3da547",
+            "previous_hash": "7f8b92c48100ae981744bc7a10992381992014ff912a781994cba012a91284ba",
+            "block_hash": "48d415df5890c40f31df53e8b8c7671d2f92b41f2f671ee8709d3c5cf0de754b",
+            "block_index": 1
+          },
+          {
+            "evaluation_id": "EVAL-2A10D7B1C21D",
+            "record_id": "DR-APUTRN01-APR18-CONT",
+            "tenant_id": "metro_porto",
+            "asset_id": "APU-TRN-01",
+            "cutoff_cycle": 4,
+            "evaluated_at": "2020-04-18T09:00:10Z",
+            "engine_version": "lotew-core-2.0.0-realigned",
+            "proposed_action": "CONTINUE_OPERATION",
+            "evidence_available": [
+              "TP2=7.22 bar [group=APU_PLC_GATEWAY, UNCONFIRMED]",
+              "TP3=8.65 bar [group=APU_PLC_GATEWAY, UNCONFIRMED]",
+              "DV_pressure=2.04 bar [group=APU_PLC_GATEWAY, UNCONFIRMED]",
+              "Oil_temperature=76.4 degC [group=APU_PLC_GATEWAY, UNCONFIRMED]",
+              "Motor_current=5.72 A [group=APU_PLC_GATEWAY, UNCONFIRMED]",
+              "COMP=0.0 bool [group=APU_PLC_GATEWAY, UNCONFIRMED]",
+              "LPS=0.0 bool [group=APU_PLC_GATEWAY, UNCONFIRMED]",
+              "Oil_level=1.0 bool [group=APU_PLC_GATEWAY, UNCONFIRMED]",
+              "OperatingContext=LOADED [DIRECTLY_SUPPLIED] (LOADED (Directly Supplied; TP2=7.22 bar, Motor_current=5.72 A).)"
+            ],
+            "missing_evidence": [],
+            "required_standard": "STD-COMP-CONT-v1 v1.0.0-provisional (PROVISIONAL_ILLUSTRATIVE (MetroPT-3 Compressor Continue Operation / 900s TTL))",
+            "verdict": "WAIT",
+            "rationale": "Active LOADED anomaly (TP2=7.22 bar, Oil_temperature=76.4 degC, DV_pressure=2.04 bar) blocks continued operation under STD-COMP-CONT-v1.",
+            "decision_owner": {
+              "lotew_evaluator": "Lotew Core Authority Engine v2.1",
+              "operational_owner": "Metro Fleet Supervisor (Pending operational decision)"
+            },
+            "later_outcome": "UNKNOWN",
+            "what_would_change_this": "Maintenance inspection, repair, and BL-v2 maturation.",
+            "does_not_authorize_operation": true,
+            "independent_sources_count": 1,
+            "excluded_fault_channels": [],
+            "linked_events": [],
+            "profile_id": "metropt3_air_compressor",
+            "operating_context": "LOADED",
+            "documented_time": null,
+            "expires_at": null,
+            "supersedes_decision_id": null,
+            "superseded_by_expiry": false,
+            "provisional_status": "PROVISIONAL_ILLUSTRATIVE",
+            "canonical_data_sha256": "27cf6df54de4011f7d828c50d6918612f8f879af48ad4307bd1470fdd673be7b",
+            "previous_hash": "48d415df5890c40f31df53e8b8c7671d2f92b41f2f671ee8709d3c5cf0de754b",
+            "block_hash": "2968de9a512ae567dc2bf2acccf4592a8912c9159d272020c398326c684e2f41",
+            "block_index": 2
+          },
+          {
+            "evaluation_id": "EVAL-6214960BD435",
+            "record_id": "DR-APUTRN01-APR18-POST",
+            "tenant_id": "metro_porto",
+            "asset_id": "APU-TRN-01",
+            "cutoff_cycle": 4,
+            "evaluated_at": "2020-04-18T09:00:10Z",
+            "engine_version": "lotew-core-2.0.0-realigned",
+            "proposed_action": "POST_REPAIR_RESTART",
+            "evidence_available": [
+              "TP2=7.22 bar [group=APU_PLC_GATEWAY, UNCONFIRMED]",
+              "TP3=8.65 bar [group=APU_PLC_GATEWAY, UNCONFIRMED]",
+              "DV_pressure=2.04 bar [group=APU_PLC_GATEWAY, UNCONFIRMED]",
+              "Oil_temperature=76.4 degC [group=APU_PLC_GATEWAY, UNCONFIRMED]",
+              "Motor_current=5.72 A [group=APU_PLC_GATEWAY, UNCONFIRMED]",
+              "COMP=0.0 bool [group=APU_PLC_GATEWAY, UNCONFIRMED]",
+              "LPS=0.0 bool [group=APU_PLC_GATEWAY, UNCONFIRMED]",
+              "Oil_level=1.0 bool [group=APU_PLC_GATEWAY, UNCONFIRMED]",
+              "OperatingContext=LOADED [DIRECTLY_SUPPLIED] (LOADED (Directly Supplied; TP2=7.22 bar, Motor_current=5.72 A).)"
+            ],
+            "missing_evidence": [
+              "INDEPENDENT_PHYSICAL_INSPECTION (distinct provenance_group required)",
+              "BASELINE_V2_STAGE_1_WINDOWS (3/6 clean active LOADED windows)"
+            ],
+            "required_standard": "STD-COMP-RESTART-v1 v1.0.0-provisional (PROVISIONAL_ILLUSTRATIVE (Two-Stage BL-v2 Maturation: 6 Clean Windows + Sign-Off))",
+            "verdict": "GET_MORE_EVIDENCE",
+            "rationale": "Cannot establish POST_REPAIR_RESTART under STD-COMP-RESTART-v1 v1.0.0-provisional: missing INDEPENDENT_PHYSICAL_INSPECTION (distinct provenance_group required), BASELINE_V2_STAGE_1_WINDOWS (3/6 clean active LOADED windows).",
+            "decision_owner": {
+              "lotew_evaluator": "Lotew Core Authority Engine v2.1",
+              "operational_owner": "Metro Fleet Supervisor (Pending operational decision)"
+            },
+            "later_outcome": "UNKNOWN",
+            "what_would_change_this": "Provide INDEPENDENT_PHYSICAL_INSPECTION (distinct provenance_group required), BASELINE_V2_STAGE_1_WINDOWS (3/6 clean active LOADED windows).",
+            "does_not_authorize_operation": true,
+            "independent_sources_count": 1,
+            "excluded_fault_channels": [],
+            "linked_events": [],
+            "profile_id": "metropt3_air_compressor",
+            "operating_context": "LOADED",
+            "documented_time": null,
+            "expires_at": null,
+            "supersedes_decision_id": null,
+            "superseded_by_expiry": false,
+            "provisional_status": "PROVISIONAL_ILLUSTRATIVE",
+            "canonical_data_sha256": "161eae69751a4c6d410f692a88730006a72c6659579558ea7136211e8d6904b0",
+            "previous_hash": "2968de9a512ae567dc2bf2acccf4592a8912c9159d272020c398326c684e2f41",
+            "block_hash": "b77aae6bba4cff1967e172580025c9d640fba218b62fc37b2c52436af262379f",
+            "block_index": 3
+          },
+          {
+            "evaluation_id": "EVAL-7E4F539F83A6",
+            "record_id": "DR-APUTRN01-APR18-ISOL",
+            "tenant_id": "metro_porto",
+            "asset_id": "APU-TRN-01",
+            "cutoff_cycle": 4,
+            "evaluated_at": "2020-04-18T09:00:10Z",
+            "engine_version": "lotew-core-2.0.0-realigned",
+            "proposed_action": "ISOLATE_OR_REPAIR",
+            "evidence_available": [
+              "TP2=7.22 bar [group=APU_PLC_GATEWAY, UNCONFIRMED]",
+              "TP3=8.65 bar [group=APU_PLC_GATEWAY, UNCONFIRMED]",
+              "DV_pressure=2.04 bar [group=APU_PLC_GATEWAY, UNCONFIRMED]",
+              "Oil_temperature=76.4 degC [group=APU_PLC_GATEWAY, UNCONFIRMED]",
+              "Motor_current=5.72 A [group=APU_PLC_GATEWAY, UNCONFIRMED]",
+              "COMP=0.0 bool [group=APU_PLC_GATEWAY, UNCONFIRMED]",
+              "LPS=0.0 bool [group=APU_PLC_GATEWAY, UNCONFIRMED]",
+              "Oil_level=1.0 bool [group=APU_PLC_GATEWAY, UNCONFIRMED]",
+              "OperatingContext=LOADED [DIRECTLY_SUPPLIED] (LOADED (Directly Supplied; TP2=7.22 bar, Motor_current=5.72 A).)"
+            ],
+            "missing_evidence": [
+              "INDEPENDENT_PHYSICAL_INSPECTION (distinct provenance_group required)"
+            ],
+            "required_standard": "STD-COMP-REPAIR-v1 v1.0.0-provisional (PROVISIONAL_ILLUSTRATIVE (Corroborated Critical Fault Isolation Standard))",
+            "verdict": "GET_MORE_EVIDENCE",
+            "rationale": "Cannot establish ISOLATE_OR_REPAIR under STD-COMP-REPAIR-v1 v1.0.0-provisional: missing INDEPENDENT_PHYSICAL_INSPECTION (distinct provenance_group required).",
+            "decision_owner": {
+              "lotew_evaluator": "Lotew Core Authority Engine v2.1",
+              "operational_owner": "Metro Fleet Supervisor (Pending operational decision)"
+            },
+            "later_outcome": "UNKNOWN",
+            "what_would_change_this": "Provide INDEPENDENT_PHYSICAL_INSPECTION (distinct provenance_group required).",
+            "does_not_authorize_operation": true,
+            "independent_sources_count": 1,
+            "excluded_fault_channels": [],
+            "linked_events": [],
+            "profile_id": "metropt3_air_compressor",
+            "operating_context": "LOADED",
+            "documented_time": null,
+            "expires_at": null,
+            "supersedes_decision_id": null,
+            "superseded_by_expiry": false,
+            "provisional_status": "PROVISIONAL_ILLUSTRATIVE",
+            "canonical_data_sha256": "c6ff7543ec31ca92bcea1a8a178d9faa4fb3eb981b5688e23d356a97f0a54376",
+            "previous_hash": "b77aae6bba4cff1967e172580025c9d640fba218b62fc37b2c52436af262379f",
+            "block_hash": "adf9c86498b0c57b4e75fbd885e9176d24d2894b65ae0f50b6dfd9b39903a198",
+            "block_index": 4
+          },
+          {
+            "evaluation_id": "EVAL-93D59A3AAAFA",
+            "record_id": "DR-APU-TRN-01-INSP-1085",
+            "tenant_id": "metro_porto",
+            "asset_id": "APU-TRN-01",
+            "cutoff_cycle": 1085,
+            "evaluated_at": "2020-04-18T14:25:00Z",
+            "engine_version": "lotew-core-2.0.0-realigned",
+            "proposed_action": "INSPECT_COMPRESSOR",
+            "evidence_available": [
+              "TP2=7.12 bar [group=APU_PLC_01, UNCONFIRMED]",
+              "TP3=8.45 bar [group=APU_PLC_01, UNCONFIRMED]",
+              "Oil_temperature=76.8 C [group=APU_PLC_01, UNCONFIRMED]",
+              "Motor_current=7.25 A [group=APU_PLC_01, UNCONFIRMED]",
+              "DV_pressure=1.35 bar [group=APU_PLC_01, UNCONFIRMED]",
+              "COMP=0.0 bool [group=APU_PLC_01, UNCONFIRMED]",
+              "LPS=0.0 bool [group=APU_PLC_01, UNCONFIRMED]",
+              "Oil_level=1.0 bool [group=APU_PLC_01, UNCONFIRMED]",
+              "OperatingContext=LOADED [DIRECTLY_SUPPLIED] (LOADED (Directly Supplied; TP2=7.12 bar, Motor_current=7.25 A).)",
+              "Descriptive state_confidence=0.72 (non-authoritative)"
+            ],
+            "missing_evidence": [],
+            "required_standard": "STD-COMP-INSP-v1 v1.0.0-provisional (PROVISIONAL_ILLUSTRATIVE (MetroPT-3 Compressor Inspection Standard))",
+            "verdict": "ACT",
+            "rationale": "Fresh LOADED compressor deviation (TP2=7.12 bar, Oil_temperature=76.8 degC, DV_pressure=1.35 bar) satisfies STD-COMP-INSP-v1 for technical inspection.",
+            "decision_owner": {
+              "lotew_evaluator": "Lotew Core Authority Engine v2.1",
+              "operational_owner": "Metro Fleet Supervisor (Pending operational decision)"
+            },
+            "later_outcome": "UNKNOWN",
+            "what_would_change_this": "Deviation clearing inside LOADED reference band or window expiry.",
+            "does_not_authorize_operation": false,
+            "independent_sources_count": 1,
+            "excluded_fault_channels": [],
+            "linked_events": [],
+            "profile_id": "metropt3_air_compressor",
+            "operating_context": "LOADED",
+            "documented_time": "2020-04-18T14:22:02Z",
+            "expires_at": "2020-04-18T14:37:05Z",
+            "supersedes_decision_id": null,
+            "superseded_by_expiry": false,
+            "provisional_status": "PROVISIONAL_ILLUSTRATIVE",
+            "canonical_data_sha256": "d84aed582f35663ddf8591193d86aed6637e2d0992d345aa78c0e92313f19aed",
+            "previous_hash": "adf9c86498b0c57b4e75fbd885e9176d24d2894b65ae0f50b6dfd9b39903a198",
+            "block_hash": "af2ed588463f62eec89b2c01f099480469cdf294f60b0fb065aa359e53f1caa6",
+            "block_index": 5
+          },
+          {
+            "evaluation_id": "EVAL-EC1C077B8E2E",
+            "record_id": "DR-APU-TRN-01-INSP-1085-6",
+            "tenant_id": "metro_porto",
+            "asset_id": "APU-TRN-01",
+            "cutoff_cycle": 1085,
+            "evaluated_at": "2020-04-18T14:25:00Z",
+            "engine_version": "lotew-core-2.0.0-realigned",
+            "proposed_action": "INSPECT_COMPRESSOR",
+            "evidence_available": [
+              "TP2=7.12 bar [group=APU_PLC_01, UNCONFIRMED]",
+              "TP3=8.45 bar [group=APU_PLC_01, UNCONFIRMED]",
+              "Oil_temperature=76.8 C [group=APU_PLC_01, UNCONFIRMED]",
+              "Motor_current=7.25 A [group=APU_PLC_01, UNCONFIRMED]",
+              "DV_pressure=1.35 bar [group=APU_PLC_01, UNCONFIRMED]",
+              "COMP=0.0 bool [group=APU_PLC_01, UNCONFIRMED]",
+              "LPS=0.0 bool [group=APU_PLC_01, UNCONFIRMED]",
+              "Oil_level=1.0 bool [group=APU_PLC_01, UNCONFIRMED]",
+              "OperatingContext=LOADED [DIRECTLY_SUPPLIED] (LOADED (Directly Supplied; TP2=7.12 bar, Motor_current=7.25 A).)"
+            ],
+            "missing_evidence": [],
+            "required_standard": "STD-COMP-INSP-v1 v1.0.0-provisional (PROVISIONAL_ILLUSTRATIVE (MetroPT-3 Compressor Inspection Standard))",
+            "verdict": "ACT",
+            "rationale": "Fresh LOADED compressor deviation (TP2=7.12 bar, Oil_temperature=76.8 degC, DV_pressure=1.35 bar) satisfies STD-COMP-INSP-v1 for technical inspection.",
+            "decision_owner": {
+              "lotew_evaluator": "Lotew Core Authority Engine v2.1",
+              "operational_owner": "Metro Fleet Supervisor (Pending operational decision)"
+            },
+            "later_outcome": "UNKNOWN",
+            "what_would_change_this": "Deviation clearing inside LOADED reference band or window expiry.",
+            "does_not_authorize_operation": false,
+            "independent_sources_count": 1,
+            "excluded_fault_channels": [],
+            "linked_events": [],
+            "profile_id": "metropt3_air_compressor",
+            "operating_context": "LOADED",
+            "documented_time": "2020-04-18T14:22:02Z",
+            "expires_at": "2020-04-18T14:37:05Z",
+            "supersedes_decision_id": null,
+            "superseded_by_expiry": false,
+            "provisional_status": "PROVISIONAL_ILLUSTRATIVE",
+            "canonical_data_sha256": "9a1e1f56322edab9d94f4b2d083886e357ba46655f8d255ccb4b368f8898245a",
+            "previous_hash": "af2ed588463f62eec89b2c01f099480469cdf294f60b0fb065aa359e53f1caa6",
+            "block_hash": "fbf6522d62ecec0a44c9906fa18a7cd25845a51603466f1820d1a1d677918e7e",
+            "block_index": 6
+          }
+        ]
+      },
+      "claim_replay_request": {
+        "claim_id": "CLM-APUTRN01-2020-04",
+        "cutoff_time": "2020-04-18T00:00:00Z",
+        "proposed_action": "INSPECT_COMPRESSOR"
+      },
+      "claim_replay_status": 200,
+      "claim_replay_response": {
+        "claim_id": "CLM-APUTRN01-2020-04",
+        "cutoff_time": "2020-04-18T00:00:00+00:00",
+        "causal_observations_used": 0,
+        "allowed_window": {
+          "replay_scope": "CLAIM_WINDOW_ONLY",
+          "incident_start_time": "2020-04-18T00:00:00+00:00",
+          "incident_end_time": "2020-04-18T23:59:59+00:00",
+          "lead_in_hours": 24,
+          "window_start": "2020-04-17T00:00:00+00:00",
+          "window_end": "2020-04-18T23:59:59+00:00"
+        },
+        "decision": {
+          "evaluation_id": "EVAL-A6C620CC35DC",
+          "record_id": "DR-APU-TRN-01-INSP-0",
+          "tenant_id": "metro_porto",
+          "asset_id": "APU-TRN-01",
+          "cutoff_cycle": 0,
+          "evaluated_at": "2020-04-18T00:00:10Z",
+          "engine_version": "lotew-core-2.0.0-realigned",
+          "proposed_action": "INSPECT_COMPRESSOR",
+          "evidence_available": [],
+          "missing_evidence": [
+            "CAUSAL_TELEMETRY_OBSERVATIONS"
+          ],
+          "required_standard": "STD-COMP-INSP-v1 v1.0.0-provisional (PROVISIONAL_ILLUSTRATIVE (MetroPT-3 Compressor Inspection Standard))",
+          "verdict": "GET_MORE_EVIDENCE",
+          "rationale": "No causal observations available for this tenant/asset at or before cutoff_time.",
+          "decision_owner": {
+            "lotew_evaluator": "Lotew Core Authority Engine v2.1",
+            "operational_owner": "Metro Fleet Supervisor (Pending operational decision)"
+          },
+          "later_outcome": "UNKNOWN",
+          "what_would_change_this": "Ingest qualified observations with available_time <= cutoff_time.",
+          "does_not_authorize_operation": true,
+          "independent_sources_count": 0,
+          "excluded_fault_channels": [],
+          "linked_events": [],
+          "profile_id": "metropt3_air_compressor",
+          "operating_context": null,
+          "documented_time": null,
+          "expires_at": null,
+          "supersedes_decision_id": null,
+          "superseded_by_expiry": false,
+          "provisional_status": "PROVISIONAL_ILLUSTRATIVE",
+          "canonical_data_sha256": "8abecca213fc08dc623c9643e8d6a6414debbeb7399a7f5081cf49ae23385f17",
+          "previous_hash": "7f8b92c48100ae981744bc7a10992381992014ff912a781994cba012a91284ba",
+          "block_hash": "02997c390c1f2c617c0c4078d2dfcf3b871673012acafe0084d1de650184687b",
+          "block_index": 1
+        }
+      },
+      "outcome_record_id": "DR-APU-TRN-01-INSP-1085",
+      "outcome_append_request": {
+        "event_type": "execution",
+        "detail": "Technician inspected compressor valve assembly (Day 1 contract capture).",
+        "recorded_by": "operator@metro-ops.example.test"
+      },
+      "outcome_append_status": 200,
+      "outcome_append_response": {
+        "evaluation_id": "EVAL-93D59A3AAAFA",
+        "record_id": "DR-APU-TRN-01-INSP-1085",
+        "tenant_id": "metro_porto",
+        "asset_id": "APU-TRN-01",
+        "cutoff_cycle": 1085,
+        "evaluated_at": "2020-04-18T14:25:00Z",
+        "engine_version": "lotew-core-2.0.0-realigned",
+        "proposed_action": "INSPECT_COMPRESSOR",
+        "evidence_available": [
+          "TP2=7.12 bar [group=APU_PLC_01, UNCONFIRMED]",
+          "TP3=8.45 bar [group=APU_PLC_01, UNCONFIRMED]",
+          "Oil_temperature=76.8 C [group=APU_PLC_01, UNCONFIRMED]",
+          "Motor_current=7.25 A [group=APU_PLC_01, UNCONFIRMED]",
+          "DV_pressure=1.35 bar [group=APU_PLC_01, UNCONFIRMED]",
+          "COMP=0.0 bool [group=APU_PLC_01, UNCONFIRMED]",
+          "LPS=0.0 bool [group=APU_PLC_01, UNCONFIRMED]",
+          "Oil_level=1.0 bool [group=APU_PLC_01, UNCONFIRMED]",
+          "OperatingContext=LOADED [DIRECTLY_SUPPLIED] (LOADED (Directly Supplied; TP2=7.12 bar, Motor_current=7.25 A).)",
+          "Descriptive state_confidence=0.72 (non-authoritative)"
+        ],
+        "missing_evidence": [],
+        "required_standard": "STD-COMP-INSP-v1 v1.0.0-provisional (PROVISIONAL_ILLUSTRATIVE (MetroPT-3 Compressor Inspection Standard))",
+        "verdict": "ACT",
+        "rationale": "Fresh LOADED compressor deviation (TP2=7.12 bar, Oil_temperature=76.8 degC, DV_pressure=1.35 bar) satisfies STD-COMP-INSP-v1 for technical inspection.",
+        "decision_owner": {
+          "lotew_evaluator": "Lotew Core Authority Engine v2.1",
+          "operational_owner": "Metro Fleet Supervisor (Pending operational decision)"
+        },
+        "later_outcome": "execution: Technician inspected compressor valve assembly (Day 1 contract capture).",
+        "what_would_change_this": "Deviation clearing inside LOADED reference band or window expiry.",
+        "does_not_authorize_operation": false,
+        "independent_sources_count": 1,
+        "excluded_fault_channels": [],
+        "linked_events": [
+          {
+            "event_id": "48fd1cbc-06f6-46be-8210-8d6c0c076776",
+            "event_type": "execution",
+            "detail": "Technician inspected compressor valve assembly (Day 1 contract capture).",
+            "recorded_by": "operator@metro-ops.example.test",
+            "recorded_at": "2026-12-14T05:46:19.122594Z"
+          }
+        ],
+        "profile_id": "metropt3_air_compressor",
+        "operating_context": "LOADED",
+        "documented_time": "2020-04-18T14:22:02Z",
+        "expires_at": "2020-04-18T14:37:05Z",
+        "supersedes_decision_id": null,
+        "superseded_by_expiry": false,
+        "provisional_status": "PROVISIONAL_ILLUSTRATIVE",
+        "canonical_data_sha256": "d84aed582f35663ddf8591193d86aed6637e2d0992d345aa78c0e92313f19aed",
+        "previous_hash": "adf9c86498b0c57b4e75fbd885e9176d24d2894b65ae0f50b6dfd9b39903a198",
+        "block_hash": "af2ed588463f62eec89b2c01f099480469cdf294f60b0fb065aa359e53f1caa6",
+        "block_index": 5
+      }
+    }
+  }
+}
