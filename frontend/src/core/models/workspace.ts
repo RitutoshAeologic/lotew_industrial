@@ -100,6 +100,7 @@ export interface DatasetsResponse {
 
 export interface AssetItem {
   asset_id: string;
+  asset_name?: string;
   tenant_id?: string;
   tenant: string;
   type: string;
@@ -139,7 +140,8 @@ export interface OperatorObservationResponse {
 }
 
 export interface AssetCreateRequest {
-  asset_id: string;
+  asset_id?: string;
+  asset_name: string;
   tenant_name: string;
   asset_type?: string;
   profile_id?: string;

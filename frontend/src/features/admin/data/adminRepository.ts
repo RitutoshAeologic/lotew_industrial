@@ -28,6 +28,7 @@ export interface AdminRepository {
   activateProfile?(profileId: string): Promise<{ status: string; active_profile_id: string }>;
   getAssets(tenantName?: string): Promise<AssetItem[]>;
   createAsset(req: AssetCreateRequest, zipFile?: File | null): Promise<AssetItem>;
+  appendAssetComponents(assetId: string, components: string[]): Promise<AssetItem>;
   getStandards(): Promise<{
     status: string;
     active_profile_id?: string;

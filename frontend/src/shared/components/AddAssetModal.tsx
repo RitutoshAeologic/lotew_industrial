@@ -18,18 +18,18 @@ export const AddAssetModal: React.FC = () => {
   const [tenants, setTenants] = useState<TenantItem[]>([]);
   const [datasets, setDatasets] = useState<DatasetItem[]>([]);
   const [tenantName, setTenantName] = useState('Metro do Porto — Fleet Engineering');
-  const [assetId, setAssetId] = useState('');
+  const [assetName, setAssetName] = useState('');
   const [profileId, setProfileId] = useState('metropt3_air_compressor');
   const [assetType, setAssetType] = useState('');
   const [componentName, setComponentName] = useState('');
   const [zipFile, setZipFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [errors, setErrors] = useState<{ assetId?: string; assetType?: string; componentName?: string }>({});
+  const [errors, setErrors] = useState<{ assetName?: string; assetType?: string; componentName?: string }>({});
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
-    setAssetId('');
+    setAssetName('');
     setAssetType('');
     setComponentName('');
     setZipFile(null);
@@ -69,8 +69,8 @@ export const AddAssetModal: React.FC = () => {
   };
 
   const handleSubmit = async () => {
-    const nextErrors: { assetId?: string; assetType?: string; componentName?: string } = {};
-    if (!assetId.trim()) nextErrors.assetId = 'Asset Name / Identifier is required.';
+    const nextErrors: { assetName?: string; assetType?: string; componentName?: string } = {};
+    if (!assetName.trim()) nextErrors.assetName = 'Asset Name is required.';
     if (!assetType.trim()) nextErrors.assetType = 'Equipment Type is required.';
     if (!componentName.trim()) nextErrors.componentName = 'Primary Component Name is required.';
     if (Object.keys(nextErrors).length > 0) {
@@ -81,9 +81,9 @@ export const AddAssetModal: React.FC = () => {
 
     setSubmitting(true);
     try {
-      await adminRepository.createAsset(
+      const created = await adminRepository.createAsset(
         {
-          asset_id: assetId.trim(),
+          asset_name: assetName.trim(),
           tenant_name: tenantName,
           asset_type: assetType.trim(),
           profile_id: profileId,
@@ -97,7 +97,7 @@ export const AddAssetModal: React.FC = () => {
       setOpen(false);
       bumpRegistryVersion();
       showToast(
-        `Asset ${assetId.trim()} saved to Supabase${zipFile ? ` with ${zipFile.name}` : ''}.`,
+        `Asset ${created.asset_name || assetName.trim()} (${created.asset_id}) saved to Supabase${zipFile ? ` with ${zipFile.name}` : ''}.`,
         'success'
       );
     } catch (err) {
@@ -158,20 +158,20 @@ export const AddAssetModal: React.FC = () => {
 
         <div>
           <label className="plabel" htmlFor="modalAssetName">
-            2. Asset ID / Identifier *
+            2. Asset Name *
           </label>
           <input
             id="modalAssetName"
             type="text"
             className="modal-input"
-            placeholder="e.g. APU-TRN-05"
-            value={assetId}
+            placeholder="e.g. Auxiliary Compressor Unit 5"
+            value={assetName}
             onChange={(e) => {
-              setAssetId(e.target.value);
-              if (errors.assetId) setErrors((prev) => ({ ...prev, assetId: undefined }));
+              setAssetName(e.target.value);
+              if (errors.assetName) setErrors((prev) => ({ ...prev, assetName: undefined }));
             }}
           />
-          {errors.assetId ? <div className="form-error">{errors.assetId}</div> : null}
+          {errors.assetName ? <div className="form-error">{errors.assetName}</div> : null}
         </div>
 
         <div>

@@ -7,6 +7,7 @@ with authentic UCI MetroPT-3 telemetry extracts & seamless offline fallback.
 import copy
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
+import hashlib
 import json
 import logging
 import threading
@@ -46,10 +47,15 @@ class TenantCreate(BaseModel):
 
 
 class AssetCreate(BaseModel):
-    asset_id: str
+    asset_id: Optional[str] = None
+    asset_name: Optional[str] = None
     tenant_name: str
     asset_type: str = "Rotary Screw Air Compressor (APU)"
     profile_id: Optional[str] = None
+    components: List[str]
+
+
+class AssetComponentsAppend(BaseModel):
     components: List[str]
 
 
@@ -295,6 +301,7 @@ class WorkspaceStore:
         ]
         self.custom_standards: Dict[str, Dict[str, Any]] = {}
         self.custom_telemetry: Dict[str, Dict[str, Any]] = {}
+        self.ingested_csv_hashes: Dict[tuple, Dict[str, str]] = {}
         self.operator_asset_assignments: Dict[str, List[str]] = {
             "APU-TRN-01": ["operator@metro-ops.example.test"],
             "APU-TRN-02": ["operator@metro-ops.example.test"],
@@ -614,16 +621,43 @@ def activate_dataset_profile(
     }
 
 
+def _find_duplicate_csv_ingest(
+    store: WorkspaceStore,
+    tenant_id: str,
+    raw_bytes: bytes,
+) -> tuple:
+    csv_sha = hashlib.sha256(raw_bytes).hexdigest()
+    clean_tid = tenant_id.strip()
+    if not clean_tid:
+        return csv_sha, None
+    hit = store.ingested_csv_hashes.get((clean_tid, csv_sha))
+    if hit:
+        return csv_sha, hit
+    if store.sb.connected:
+        db_hit = store.sb.find_ingested_csv_by_hash(clean_tid, csv_sha)
+        if db_hit:
+            return csv_sha, db_hit
+    return csv_sha, None
+
+
 @router.post("/datasets/preview-csv")
 async def preview_custom_csv(
     file: UploadFile = File(...),
+    tenant_id: Optional[str] = Form(None),
+    store: WorkspaceStore = Depends(get_workspace_store),
     _user: AuthUser = Depends(require_roles("admin")),
 ) -> Dict[str, Any]:
     raw_bytes = await file.read()
     try:
-        return preview_csv_bytes(raw_bytes, filename=file.filename or "dataset.csv")
+        res = preview_csv_bytes(raw_bytes, filename=file.filename or "dataset.csv")
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    csv_sha, dup = _find_duplicate_csv_ingest(store, tenant_id or "", raw_bytes)
+    res["raw_csv_sha256"] = csv_sha
+    res["duplicate_for_tenant"] = bool(dup)
+    res["duplicate_asset_id"] = dup.get("asset_id") if dup else None
+    return res
 
 
 @router.post("/datasets/profiles")
@@ -633,9 +667,29 @@ def save_custom_dataset_profile(
 ) -> Dict[str, Any]:
     import re
     prof_svc = get_dataset_profile_service()
-    slug = req.profile_id or re.sub(r"[^a-z0-9]+", "_", req.display_name.strip().lower()).strip("_")[:42]
-    if not slug:
-        slug = f"custom_dataset_{uuid4().hex[:6]}"
+    clean_display = req.display_name.strip()
+    if not clean_display:
+        raise HTTPException(status_code=400, detail="Dataset profile name is required.")
+
+    existing_profiles = prof_svc.list_profiles(include_deferred=True)
+    existing_ids_low = {p.profile_id.lower() for p in existing_profiles}
+    if any(p.display_name.strip().lower() == clean_display.lower() for p in existing_profiles):
+        raise HTTPException(
+            status_code=409,
+            detail=f"Dataset profile '{clean_display}' already exists. Use a different dataset profile name.",
+        )
+    if req.profile_id and req.profile_id.strip().lower() in existing_ids_low:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Dataset profile ID '{req.profile_id.strip()}' already exists.",
+        )
+
+    base_slug = (req.profile_id or re.sub(r"[^a-z0-9]+", "_", clean_display.lower()).strip("_")[:42])
+    if not base_slug:
+        base_slug = f"custom_dataset_{uuid4().hex[:6]}"
+    slug = base_slug
+    while slug.lower() in existing_ids_low:
+        slug = f"{base_slug[:35]}_{uuid4().hex[:5]}"
     channel_specs: List[ChannelSpec] = []
     chart_primary: List[str] = []
     thresholds: Dict[str, Any] = {}
@@ -702,7 +756,8 @@ async def ingest_custom_csv_for_profile(
     profile_id: str,
     file: UploadFile = File(...),
     tenant_id: str = Form("metro_porto"),
-    asset_id: str = Form(...),
+    asset_id: Optional[str] = Form(None),
+    asset_name: Optional[str] = Form(None),
     asset_type: str = Form("Custom Industrial Machine"),
     timestamp_col: str = Form("timestamp"),
     channel_mappings_json: str = Form("[]"),
@@ -717,6 +772,37 @@ async def ingest_custom_csv_for_profile(
         raise HTTPException(status_code=404, detail=f"Dataset profile '{profile_id}' not found.")
 
     raw_bytes = await file.read()
+    clean_tenant_id = tenant_id.strip() or "metro_porto"
+    csv_sha, dup_csv = _find_duplicate_csv_ingest(store, clean_tenant_id, raw_bytes)
+    if dup_csv:
+        raise HTTPException(
+            status_code=409,
+            detail=f"This exact CSV dataset has already been imported for tenant '{clean_tenant_id}' (asset: {dup_csv.get('asset_id')}).",
+        )
+
+    existing_assets = _list_assets_raw(store, include_deferred=True)
+    existing_ids_lower = {str(x.get("asset_id") or "").strip().lower() for x in existing_assets if x.get("asset_id")}
+    explicit_asset_id = (asset_id or "").strip()
+    if explicit_asset_id:
+        if register_asset and (
+            explicit_asset_id.lower() in existing_ids_lower
+            or (store.sb.connected and store.sb.asset_id_exists(explicit_asset_id))
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Asset ID '{explicit_asset_id}' already exists.",
+            )
+        resolved_asset_id = explicit_asset_id
+    else:
+        if not (asset_name or "").strip() and not (asset_type or "").strip():
+            raise HTTPException(status_code=400, detail="Target asset name is required.")
+        resolved_asset_id = _generate_unique_asset_id(existing_ids_lower)
+        while store.sb.connected and store.sb.asset_id_exists(resolved_asset_id):
+            existing_ids_lower.add(resolved_asset_id.lower())
+            resolved_asset_id = _generate_unique_asset_id(existing_ids_lower)
+
+    resolved_asset_name = (asset_name or "").strip() or (asset_type or "").strip() or resolved_asset_id
+
     try:
         parsed_map = json.loads(channel_mappings_json) if channel_mappings_json else []
     except json.JSONDecodeError as exc:
@@ -734,8 +820,8 @@ async def ingest_custom_csv_for_profile(
             raw_bytes=raw_bytes,
             filename=file.filename or "dataset.csv",
             profile=prof,
-            tenant_id=tenant_id.strip(),
-            asset_id=asset_id.strip(),
+            tenant_id=clean_tenant_id,
+            asset_id=resolved_asset_id,
             timestamp_col=timestamp_col.strip(),
             channel_mappings=parsed_map,
             window_seconds=window_seconds,
@@ -743,12 +829,18 @@ async def ingest_custom_csv_for_profile(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    store.ingested_csv_hashes[(clean_tenant_id, csv_sha)] = {
+        "asset_id": resolved_asset_id,
+        "raw_file_name": file.filename or "dataset.csv",
+    }
+
     if register_asset:
         comp_names = [m.get("channel_name") or m.get("name") for m in parsed_map if m.get("channel_name") or m.get("name")]
         asset_row = {
-            "asset_id": asset_id.strip(),
-            "tenant": tenant_id.strip(),
-            "tenant_id": tenant_id.strip(),
+            "asset_id": resolved_asset_id,
+            "asset_name": resolved_asset_name,
+            "tenant": clean_tenant_id,
+            "tenant_id": clean_tenant_id,
             "type": asset_type.strip() or prof.display_name,
             "profile_id": prof.profile_id,
             "operating_context": prof.operating_modes[0] if prof.operating_modes else "LOADED",
@@ -759,12 +851,13 @@ async def ingest_custom_csv_for_profile(
         store.assets = [a for a in store.assets if a["asset_id"] != asset_row["asset_id"]] + [asset_row]
         store.sb.upsert_asset(
             asset_id=asset_row["asset_id"],
-            tenant_name=tenant_id.strip(),
+            tenant_name=clean_tenant_id,
             asset_type=asset_row["type"],
             components=asset_row["components"],
             status="ACTIVE",
             profile_id=prof.profile_id,
             operating_context=asset_row["operating_context"],
+            asset_name=resolved_asset_name,
         )
 
     # Cache live telemetry snapshot for immediate operator inspection (works offline & across profiles)
@@ -772,8 +865,8 @@ async def ingest_custom_csv_for_profile(
     if wp_list:
         latest_wp = wp_list[-1]
         ch_vals = latest_wp.get("channels") or {}
-        store.custom_telemetry[asset_id.strip()] = {
-            "asset_id": asset_id.strip(),
+        store.custom_telemetry[resolved_asset_id] = {
+            "asset_id": resolved_asset_id,
             "profile_id": prof.profile_id,
             "episode_id": None,
             "operating_context": prof.operating_modes[0] if prof.operating_modes else "LOADED",
@@ -804,7 +897,7 @@ async def ingest_custom_csv_for_profile(
                 for w in wp_list
             ],
         }
-    return res
+    return {**res, "asset_id": resolved_asset_id, "asset_name": resolved_asset_name}
 
 
 @router.get("/assets")
@@ -823,6 +916,15 @@ def list_assets(
     ]
 
 
+def _generate_unique_asset_id(existing_ids_lower: set) -> str:
+    seq = len(existing_ids_lower) + 1
+    while True:
+        candidate = f"AST-{seq:03d}-{uuid4().hex[:4].upper()}"
+        if candidate.lower() not in existing_ids_lower:
+            return candidate
+        seq += 1
+
+
 @router.post("/assets")
 def create_asset(
     req: AssetCreate,
@@ -834,10 +936,34 @@ def create_asset(
     if profile is None:
         profile = prof_svc.get_active_profile()
 
+    existing_assets = _list_assets_raw(store, include_deferred=True)
+    existing_ids_lower = {str(x.get("asset_id") or "").strip().lower() for x in existing_assets if x.get("asset_id")}
+
+    explicit_id = (req.asset_id or "").strip()
+    if explicit_id:
+        if explicit_id.lower() in existing_ids_lower or (store.sb.connected and store.sb.asset_id_exists(explicit_id)):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Asset ID '{explicit_id}' already exists.",
+            )
+        resolved_asset_id = explicit_id
+    else:
+        if not (req.asset_name or "").strip():
+            raise HTTPException(status_code=400, detail="Asset Name is required.")
+        resolved_asset_id = _generate_unique_asset_id(existing_ids_lower)
+        while store.sb.connected and store.sb.asset_id_exists(resolved_asset_id):
+            existing_ids_lower.add(resolved_asset_id.lower())
+            resolved_asset_id = _generate_unique_asset_id(existing_ids_lower)
+
+    resolved_asset_name = (req.asset_name or "").strip() or resolved_asset_id
     scoped_tenant_name = req.tenant_name.strip()
+    resolved_tenant_id = store.sb.ensure_tenant(scoped_tenant_name) if store.sb.connected else (
+        next((t["id"] for t in store.tenants if t["name"] == scoped_tenant_name or t["id"] == scoped_tenant_name), scoped_tenant_name)
+    )
     a = {
-        "asset_id": req.asset_id.strip(),
-        "tenant_id": store.sb.ensure_tenant(scoped_tenant_name),
+        "asset_id": resolved_asset_id,
+        "asset_name": resolved_asset_name,
+        "tenant_id": resolved_tenant_id,
         "tenant": scoped_tenant_name,
         "type": req.asset_type.strip() or profile.display_name,
         "profile_id": profile.profile_id,
@@ -856,6 +982,7 @@ def create_asset(
         a["status"],
         profile_id=a["profile_id"],
         operating_context=a["operating_context"],
+        asset_name=a["asset_name"],
     )
     if a["asset_id"] not in store.baselines:
         default_channels = [
@@ -867,7 +994,7 @@ def create_asset(
             }
             for ch in profile.channels[:5]
         ]
-        tenant_id = store.sb.ensure_tenant(a["tenant"]) if store.sb.connected else "metro_porto"
+        tenant_id = resolved_tenant_id if store.sb.connected else "metro_porto"
         store.baselines[a["asset_id"]] = store.sb.upsert_baseline(
             tenant_id=tenant_id,
             asset_id=a["asset_id"],
@@ -876,6 +1003,62 @@ def create_asset(
             note="Initial onboarding baseline captured; unverified until independent inspection.",
         )
     return a
+
+
+@router.post("/assets/{asset_id}/components")
+def append_asset_components(
+    asset_id: str,
+    req: AssetComponentsAppend,
+    store: WorkspaceStore = Depends(get_workspace_store),
+    current_user: AuthUser = Depends(require_roles("admin")),
+) -> Dict[str, Any]:
+    assets = _list_assets_raw(store, include_deferred=True)
+    target = next((a for a in assets if a.get("asset_id") == asset_id), None)
+    if target is None:
+        raise HTTPException(status_code=404, detail=f"Asset '{asset_id}' not found.")
+
+    existing_list = [str(c).strip() for c in (target.get("components") or []) if str(c).strip()]
+    existing_lower = {c.lower() for c in existing_list}
+
+    to_add: List[str] = []
+    seen_new_lower: set = set()
+    for raw in req.components:
+        clean = raw.strip()
+        if not clean:
+            continue
+        low = clean.lower()
+        if low in existing_lower or low in seen_new_lower:
+            continue
+        seen_new_lower.add(low)
+        to_add.append(clean)
+
+    if not to_add:
+        raise HTTPException(
+            status_code=400,
+            detail="Provide at least one new component that is not already assigned to this asset.",
+        )
+
+    merged = [*existing_list, *to_add]
+    now_label = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    target["components"] = merged
+    target["last"] = now_label
+    for idx, mem_asset in enumerate(store.assets):
+        if mem_asset.get("asset_id") == asset_id and mem_asset.get("tenant_id") == target.get("tenant_id"):
+            store.assets[idx] = {**mem_asset, "components": merged, "last": now_label}
+
+    if store.sb.connected:
+        store.sb.append_asset_components(
+            tenant_id=str(target.get("tenant_id") or ""),
+            asset_id=asset_id,
+            new_components=to_add,
+            merged_components=merged,
+        )
+
+    assignments_map = _get_asset_assignments_map(store)
+    return {
+        **target,
+        "assigned_operators": list(assignments_map.get(asset_id, [])),
+    }
 
 
 @router.get("/assets/{asset_id}/baseline")

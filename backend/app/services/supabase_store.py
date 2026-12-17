@@ -453,23 +453,25 @@ class SupabaseWorkspaceClient:
                 tenants = {t["id"]: t["name"] for t in (self.fetch_tenants() or [])}
                 asset_rows = self._table("industrial", "assets").select("*").order("created_at", desc=True).execute().data or []
                 comp_rows = self._table("industrial", "components").select("*").execute().data or []
-                comps_by_asset: Dict[str, List[str]] = {}
+                comps_by_asset: Dict[Tuple[str, str], List[str]] = {}
                 for c in comp_rows:
-                    comps_by_asset.setdefault(c["asset_id"], []).append(c["name"])
+                    comps_by_asset.setdefault((c["tenant_id"], c["asset_id"]), []).append(c["name"])
                 out: List[Dict[str, Any]] = []
                 for a in asset_rows:
                     meta = a.get("metadata") or {}
                     aid = a["asset_id"]
+                    tid = a["tenant_id"]
                     status_raw = a.get("status") or "ACTIVE"
                     status = meta.get("display_status") or ("Active" if status_raw in ("ACTIVE", "OPERATIONAL") else status_raw.replace("_", " ").title())
                     out.append({
                         "asset_id": aid,
-                        "tenant_id": a["tenant_id"],
-                        "tenant": meta.get("tenant_display") or tenants.get(a["tenant_id"], a["tenant_id"]),
+                        "asset_name": a.get("asset_name") or aid,
+                        "tenant_id": tid,
+                        "tenant": meta.get("tenant_display") or tenants.get(tid, tid),
                         "type": meta.get("display_type") or a.get("asset_type", "Rotary Screw Air Compressor (APU)"),
                         "profile_id": a.get("profile_id") or meta.get("profile_id") or ("uci_hydraulic_test_bench" if aid == "hydraulic_rig_01" else "metropt3_air_compressor"),
                         "operating_context": a.get("operating_context") or meta.get("operating_context") or "LOADED",
-                        "components": comps_by_asset.get(aid) or meta.get("components") or ["Air Compressor", "Dryer Towers", "Oil Cooling Circuit"],
+                        "components": comps_by_asset.get((tid, aid)) or meta.get("components") or ["Air Compressor", "Dryer Towers", "Oil Cooling Circuit"],
                         "status": status,
                         "last": meta.get("last") or str(a.get("created_at") or "Synced")[:19].replace("T", " "),
                     })
@@ -480,6 +482,17 @@ class SupabaseWorkspaceClient:
 
         return self._cached_call("assets", _load)
 
+    def asset_id_exists(self, asset_id: str) -> bool:
+        if not self._client:
+            return False
+        try:
+            target = asset_id.strip().lower()
+            rows = self._table("industrial", "assets").select("asset_id").execute().data or []
+            return any(str(r.get("asset_id") or "").strip().lower() == target for r in rows)
+        except Exception as exc:
+            logger.warning(f"asset_id_exists failed: {exc}")
+            return False
+
     def upsert_asset(
         self,
         asset_id: str,
@@ -489,15 +502,17 @@ class SupabaseWorkspaceClient:
         status: str = "Active",
         profile_id: str = "metropt3_air_compressor",
         operating_context: str = "LOADED",
+        asset_name: Optional[str] = None,
     ) -> bool:
         if not self._client:
             return False
         try:
             tenant_id = self.ensure_tenant(tenant_name)
+            resolved_name = (asset_name or "").strip() or f"{asset_id} ({asset_type})"
             payload = {
                 "asset_id": asset_id,
                 "tenant_id": tenant_id,
-                "asset_name": f"{asset_id} ({asset_type})",
+                "asset_name": resolved_name,
                 "asset_type": asset_type.upper().replace(" ", "_")[:64],
                 "status": status.upper().replace(" ", "_")[:32],
                 "profile_id": profile_id,
@@ -518,8 +533,13 @@ class SupabaseWorkspaceClient:
                 payload.pop("profile_id", None)
                 payload.pop("operating_context", None)
                 self._table("industrial", "assets").upsert(payload).execute()
+            used_ids = set()
             for comp in components:
-                comp_id = _slug_id("comp", comp)[:64]
+                base_cid = _slug_id("comp", comp)[:56]
+                comp_id = base_cid
+                if comp_id in used_ids:
+                    comp_id = f"{base_cid[:50]}_{uuid4().hex[:5]}"
+                used_ids.add(comp_id)
                 self._table("industrial", "components").upsert({
                     "component_id": comp_id,
                     "asset_id": asset_id,
@@ -531,6 +551,65 @@ class SupabaseWorkspaceClient:
             return True
         except Exception as exc:
             logger.warning(f"upsert_asset failed: {exc}")
+            return False
+
+    def append_asset_components(
+        self,
+        tenant_id: str,
+        asset_id: str,
+        new_components: List[str],
+        merged_components: List[str],
+    ) -> bool:
+        if not self._client:
+            return False
+        try:
+            existing_rows = (
+                self._table("industrial", "components")
+                .select("component_id,name")
+                .eq("tenant_id", tenant_id)
+                .eq("asset_id", asset_id)
+                .execute()
+                .data
+                or []
+            )
+            used_ids = {str(r.get("component_id") or "") for r in existing_rows}
+            # Ensure pre-existing component names from asset metadata also live as rows if table had none yet
+            existing_names_low = {str(r.get("name") or "").strip().lower() for r in existing_rows}
+            for comp in merged_components:
+                if comp.strip().lower() in existing_names_low:
+                    continue
+                base_cid = _slug_id("comp", comp)[:56]
+                comp_id = base_cid
+                while comp_id in used_ids:
+                    comp_id = f"{base_cid[:50]}_{uuid4().hex[:5]}"
+                used_ids.add(comp_id)
+                existing_names_low.add(comp.strip().lower())
+                self._table("industrial", "components").insert({
+                    "component_id": comp_id,
+                    "asset_id": asset_id,
+                    "tenant_id": tenant_id,
+                    "name": comp,
+                    "component_type": "CUSTOM_COMPONENT",
+                }).execute()
+
+            asset_res = (
+                self._table("industrial", "assets")
+                .select("metadata")
+                .eq("tenant_id", tenant_id)
+                .eq("asset_id", asset_id)
+                .limit(1)
+                .execute()
+                .data
+                or []
+            )
+            meta = dict((asset_res[0].get("metadata") or {}) if asset_res else {})
+            meta["components"] = merged_components
+            meta["last"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+            self._table("industrial", "assets").update({"metadata": meta}).eq("tenant_id", tenant_id).eq("asset_id", asset_id).execute()
+            self.invalidate_cache("assets")
+            return True
+        except Exception as exc:
+            logger.warning(f"append_asset_components failed: {exc}")
             return False
 
     # ── Baselines ─────────────────────────────────────────────────────────────
@@ -1326,6 +1405,31 @@ class SupabaseWorkspaceClient:
         except Exception as exc:
             logger.warning(f"upsert_dataset_profile failed: {exc}")
             return False
+
+    def find_ingested_csv_by_hash(self, tenant_id: str, csv_sha256: str) -> Optional[Dict[str, Any]]:
+        if not self._client or not csv_sha256:
+            return None
+        try:
+            rows = (
+                self._table("industrial", "evidence_streams")
+                .select("asset_id,raw_file_name,canonical_data")
+                .eq("tenant_id", tenant_id)
+                .eq("evidence_type", "TELEMETRY_CYCLE")
+                .execute()
+                .data
+                or []
+            )
+            for r in rows:
+                cdata = r.get("canonical_data") or {}
+                if cdata.get("raw_csv_sha256") == csv_sha256:
+                    return {
+                        "asset_id": r.get("asset_id"),
+                        "raw_file_name": r.get("raw_file_name"),
+                    }
+            return None
+        except Exception as exc:
+            logger.warning(f"find_ingested_csv_by_hash failed: {exc}")
+            return None
 
 
 _sb_instance: Optional[SupabaseWorkspaceClient] = None

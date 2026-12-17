@@ -16,6 +16,8 @@ interface CsvPreviewResult {
   median_dt_seconds: number | null;
   suggested_window_seconds: number;
   sample_rows: Record<string, string>[];
+  duplicate_for_tenant?: boolean;
+  duplicate_asset_id?: string | null;
 }
 
 interface ChannelMapDraft {
@@ -48,12 +50,15 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
   const [windowSeconds, setWindowSeconds] = useState(300);
   const [channelMaps, setChannelMaps] = useState<ChannelMapDraft[]>([]);
   const [tenants, setTenants] = useState<TenantItem[]>([]);
+  const [existingProfileNames, setExistingProfileNames] = useState<string[]>([]);
   const [tenantId, setTenantId] = useState('metro_porto');
-  const [assetId, setAssetId] = useState('CUSTOM-ASSET-01');
+  const [assetName, setAssetName] = useState('');
   const [activateProfile, setActivateProfile] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedProfileId, setSavedProfileId] = useState<string | null>(null);
+  const [createdAssetId, setCreatedAssetId] = useState<string | null>(null);
+  const [createdAssetName, setCreatedAssetName] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -69,6 +74,13 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
       .catch(() => {
         // Keep default fallback tenantId cleanly
       });
+    void adminRepository
+      .getDatasets()
+      .then((res) => {
+        if (!active) return;
+        setExistingProfileNames((res.datasets || []).map((d) => d.name.trim().toLowerCase()));
+      })
+      .catch(() => {});
     return () => {
       active = false;
     };
@@ -85,9 +97,16 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
     try {
       const form = new FormData();
       form.append('file', file);
+      form.append('tenant_id', tenantId);
       const { data } = await apiClient.post<CsvPreviewResult>(API_ENDPOINTS.datasetPreviewCsv, form, {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
+      if (data.duplicate_for_tenant) {
+        setError(
+          `This exact CSV dataset has already been imported for tenant "${tenantId}" (asset: ${data.duplicate_asset_id || 'existing asset'}). Upload a different CSV file or select another tenant.`
+        );
+        return;
+      }
       setPreview(data);
       const baseTitle = file.name.replace(/\.csv$/i, '').replace(/[_-]+/g, ' ').trim();
       setDisplayName((prev) => prev || baseTitle || 'Custom Industrial Dataset');
@@ -117,6 +136,19 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
 
   const handleSaveAndIngest = async () => {
     if (!file || !preview) return;
+    const cleanProfileName = displayName.trim();
+    if (!cleanProfileName) {
+      setError('Dataset profile name is required.');
+      return;
+    }
+    if (existingProfileNames.includes(cleanProfileName.toLowerCase())) {
+      setError(`Dataset profile "${cleanProfileName}" already exists. Use a different dataset profile name.`);
+      return;
+    }
+    if (!assetName.trim()) {
+      setError('Target asset name is required.');
+      return;
+    }
     const chosen = channelMaps.filter((c) => c.selected && c.channel_name.trim());
     if (chosen.length === 0) {
       setError('Select at least one numeric sensor column to map.');
@@ -128,7 +160,7 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
       const { data: profRes } = await apiClient.post<{ profile: { profile_id: string } }>(
         API_ENDPOINTS.datasetCustomProfiles,
         {
-          display_name: displayName.trim() || 'Custom Dataset',
+          display_name: cleanProfileName,
           asset_class: assetClass.trim() || 'CUSTOM_INDUSTRIAL_MACHINE',
           timestamp_col: timestampCol,
           window_seconds: Number(windowSeconds) || 300,
@@ -149,8 +181,8 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
       const ingestForm = new FormData();
       ingestForm.append('file', file);
       ingestForm.append('tenant_id', tenantId.trim() || 'metro_porto');
-      ingestForm.append('asset_id', assetId.trim() || 'CUSTOM-ASSET-01');
-      ingestForm.append('asset_type', displayName.trim() || 'Custom Asset');
+      ingestForm.append('asset_name', assetName.trim());
+      ingestForm.append('asset_type', cleanProfileName || 'Custom Asset');
       ingestForm.append('timestamp_col', timestampCol);
       ingestForm.append('window_seconds', String(Number(windowSeconds) || 300));
       ingestForm.append('register_asset', 'true');
@@ -168,12 +200,16 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
       const { data: ingRes } = await apiClient.post<{
         rows_ingested: number;
         windows_created: number;
+        asset_id: string;
+        asset_name?: string;
       }>(API_ENDPOINTS.datasetIngestCsv(profileId), ingestForm, {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
 
+      setCreatedAssetId(ingRes.asset_id);
+      setCreatedAssetName(ingRes.asset_name || assetName.trim());
       showToast(
-        `Profile "${displayName}" saved & ingested ${ingRes.rows_ingested} rows into ${ingRes.windows_created} operational windows.`
+        `Profile "${cleanProfileName}" saved & ingested ${ingRes.rows_ingested} rows into ${ingRes.windows_created} operational windows (${ingRes.asset_id}).`
       );
       setStep(3);
       await onComplete();
@@ -220,7 +256,10 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
                       }))
                     : [{ value: tenantId, label: tenantId }]
                 }
-                onChange={(val) => setTenantId(val)}
+                onChange={(val) => {
+                  setTenantId(val);
+                  if (error) setError(null);
+                }}
               />
             </div>
             <div className="field">
@@ -229,7 +268,10 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
                 id="csvFileInput"
                 type="file"
                 accept=".csv,text/csv"
-                onChange={(e) => setFile(e.target.files?.[0] || null)}
+                onChange={(e) => {
+                  setFile(e.target.files?.[0] || null);
+                  if (error) setError(null);
+                }}
               />
             </div>
             <div className="small muted">
@@ -309,11 +351,15 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
                 />
               </div>
               <div className="field">
-                <label htmlFor="csvAssetId">Target asset ID (registered automatically)</label>
+                <label htmlFor="csvAssetName">Target asset name * (Asset ID auto-generated)</label>
                 <input
-                  id="csvAssetId"
-                  value={assetId}
-                  onChange={(e) => setAssetId(e.target.value)}
+                  id="csvAssetName"
+                  placeholder="e.g. Chiller Compressor Unit 1"
+                  value={assetName}
+                  onChange={(e) => {
+                    setAssetName(e.target.value);
+                    if (error) setError(null);
+                  }}
                 />
               </div>
             </div>
@@ -444,7 +490,7 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
           <div style={{ display: 'grid', gap: 12 }}>
             <div className="auth-alert ok">
               Custom dataset profile <b className="mono">{savedProfileId}</b> created and telemetry windows persisted
-              under asset <b className="mono">{assetId}</b>.
+              under asset <b>{createdAssetName}</b> (<b className="mono">{createdAssetId}</b>).
             </div>
             <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
               <button type="button" className="btn primary" onClick={onClose}>

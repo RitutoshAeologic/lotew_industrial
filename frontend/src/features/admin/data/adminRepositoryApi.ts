@@ -56,12 +56,18 @@ export const adminRepositoryApi: AdminRepository = {
     if (zipFile) {
       const formData = new FormData();
       formData.append('file', zipFile);
-      formData.append('tenant_id', req.tenant_name);
-      formData.append('asset_id', req.asset_id);
+      formData.append('tenant_id', res.data.tenant_id || req.tenant_name);
+      formData.append('asset_id', res.data.asset_id);
       await apiClient.post(API_ENDPOINTS.evidenceUploadRigZip, formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
     }
+    return res.data;
+  },
+  async appendAssetComponents(assetId: string, components: string[]): Promise<AssetItem> {
+    const res = await apiClient.post<AssetItem>(API_ENDPOINTS.assetComponents(assetId), {
+      components,
+    });
     return res.data;
   },
   async getStandards(): Promise<{

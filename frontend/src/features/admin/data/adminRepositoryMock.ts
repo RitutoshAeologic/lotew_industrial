@@ -114,8 +114,12 @@ export const adminRepositoryMock: AdminRepository = {
   },
 
   async createAsset(req: AssetCreateRequest): Promise<AssetItem> {
+    const generatedId =
+      req.asset_id?.trim() ||
+      `AST-${String(mockAssets.length + 1).padStart(3, '0')}-${Math.random().toString(16).slice(2, 6).toUpperCase()}`;
     const item: AssetItem = {
-      asset_id: req.asset_id,
+      asset_id: generatedId,
+      asset_name: req.asset_name.trim() || generatedId,
       tenant: req.tenant_name,
       type: req.asset_type || 'Not specified',
       components: req.components,
@@ -124,6 +128,23 @@ export const adminRepositoryMock: AdminRepository = {
     };
     mockAssets.unshift(item);
     return item;
+  },
+
+  async appendAssetComponents(assetId: string, components: string[]): Promise<AssetItem> {
+    const idx = mockAssets.findIndex((a) => a.asset_id === assetId);
+    if (idx < 0) throw new Error(`Asset '${assetId}' not found.`);
+    const existing = mockAssets[idx];
+    const existingLow = new Set(existing.components.map((c) => c.trim().toLowerCase()));
+    const toAdd = components
+      .map((c) => c.trim())
+      .filter((c) => c && !existingLow.has(c.toLowerCase()));
+    const updated: AssetItem = {
+      ...existing,
+      components: [...existing.components, ...toAdd],
+      last: 'Just now',
+    };
+    mockAssets[idx] = updated;
+    return updated;
   },
 
   async getStandards(): Promise<{

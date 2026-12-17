@@ -228,6 +228,7 @@ class DynamicCSVAdapter:
                 "tenant_id": tenant_id,
                 "asset": {"asset_id": asset_id, "type": profile.asset_class},
                 "operating_context": "LOADED",
+                "raw_csv_sha256": file_sha,
                 "timestamps": {
                     "event_time": ev_dt.isoformat(),
                     "documented_time": ev_dt.isoformat(),

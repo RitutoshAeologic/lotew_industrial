@@ -122,3 +122,116 @@ def test_claim_scoped_timeline_and_causal_replay(unauth_client, auth_headers_for
         },
     )
     assert oob_res.status_code == 400
+
+
+def test_csv_wizard_duplicate_protection_and_auto_asset_id(client):
+    csv_a = (
+        "timestamp,pressure_bar,oil_temp_c\n"
+        "2026-07-01T08:00:00Z,8.1,59.0\n"
+        "2026-07-01T08:01:00Z,8.3,59.4\n"
+    ).encode("utf-8")
+    csv_b = (
+        "timestamp,pressure_bar,oil_temp_c\n"
+        "2026-07-02T08:00:00Z,8.6,60.2\n"
+        "2026-07-02T08:01:00Z,8.7,60.5\n"
+    ).encode("utf-8")
+
+    # 1. Create unique custom profile A
+    p1 = client.post(
+        "/api/v1/industrial/datasets/profiles",
+        json={
+            "display_name": "QA Unique Pump Dataset A",
+            "asset_class": "CUSTOM_PUMP",
+            "timestamp_col": "timestamp",
+            "window_seconds": 300,
+            "channels": [{"channel_name": "pressure_bar", "unit": "bar", "role": "primary"}],
+        },
+    )
+    assert p1.status_code == 200, p1.text
+    prof_id_a = p1.json()["profile"]["profile_id"]
+
+    # 2. Duplicate Display Name must return 409 Conflict (no overwrite)
+    p_dup = client.post(
+        "/api/v1/industrial/datasets/profiles",
+        json={
+            "display_name": "qa unique pump dataset a",
+            "asset_class": "CUSTOM_PUMP",
+            "timestamp_col": "timestamp",
+            "window_seconds": 300,
+            "channels": [{"channel_name": "pressure_bar", "unit": "bar", "role": "primary"}],
+        },
+    )
+    assert p_dup.status_code == 409
+
+    # 3. Ingest CSV A with asset_name (no explicit asset_id) -> auto-generates AST-... ID
+    ing1 = client.post(
+        f"/api/v1/industrial/datasets/profiles/{prof_id_a}/ingest-csv",
+        data={
+            "tenant_id": "metro_porto",
+            "asset_name": "Chiller Compressor Alpha",
+            "asset_type": "QA Unique Pump Dataset A",
+            "timestamp_col": "timestamp",
+            "window_seconds": "300",
+            "register_asset": "true",
+            "channel_mappings_json": '[{"csv_col":"pressure_bar","channel_name":"pressure_bar","unit":"bar"}]',
+        },
+        files={"file": ("qa_a.csv", csv_a, "text/csv")},
+    )
+    assert ing1.status_code == 200, ing1.text
+    asset_id_a = ing1.json()["asset_id"]
+    assert asset_id_a.startswith("AST-")
+    assert ing1.json()["asset_name"] == "Chiller Compressor Alpha"
+
+    # 4. Re-previewing exact same CSV A for metro_porto detects duplicate_for_tenant=True
+    prev_dup = client.post(
+        "/api/v1/industrial/datasets/preview-csv",
+        data={"tenant_id": "metro_porto"},
+        files={"file": ("qa_a_copy.csv", csv_a, "text/csv")},
+    )
+    assert prev_dup.status_code == 200
+    assert prev_dup.json()["duplicate_for_tenant"] is True
+    assert prev_dup.json()["duplicate_asset_id"] == asset_id_a
+
+    # 5. Re-ingesting exact same CSV A for metro_porto returns 409 Conflict
+    ing_dup = client.post(
+        f"/api/v1/industrial/datasets/profiles/{prof_id_a}/ingest-csv",
+        data={
+            "tenant_id": "metro_porto",
+            "asset_name": "Duplicate Attempt",
+            "timestamp_col": "timestamp",
+            "window_seconds": "300",
+        },
+        files={"file": ("qa_a_copy.csv", csv_a, "text/csv")},
+    )
+    assert ing_dup.status_code == 409
+
+    # 6. A new distinct CSV B for the SAME tenant metro_porto succeeds with distinct profile_id and asset_id
+    p2 = client.post(
+        "/api/v1/industrial/datasets/profiles",
+        json={
+            "display_name": "QA Unique Pump Dataset B",
+            "asset_class": "CUSTOM_PUMP",
+            "timestamp_col": "timestamp",
+            "window_seconds": 300,
+            "channels": [{"channel_name": "pressure_bar", "unit": "bar", "role": "primary"}],
+        },
+    )
+    assert p2.status_code == 200, p2.text
+    prof_id_b = p2.json()["profile"]["profile_id"]
+    assert prof_id_b != prof_id_a
+
+    ing2 = client.post(
+        f"/api/v1/industrial/datasets/profiles/{prof_id_b}/ingest-csv",
+        data={
+            "tenant_id": "metro_porto",
+            "asset_name": "Chiller Compressor Beta",
+            "timestamp_col": "timestamp",
+            "window_seconds": "300",
+            "register_asset": "true",
+            "channel_mappings_json": '[{"csv_col":"pressure_bar","channel_name":"pressure_bar","unit":"bar"}]',
+        },
+        files={"file": ("qa_b.csv", csv_b, "text/csv")},
+    )
+    assert ing2.status_code == 200, ing2.text
+    assert ing2.json()["asset_id"].startswith("AST-")
+    assert ing2.json()["asset_id"] != asset_id_a

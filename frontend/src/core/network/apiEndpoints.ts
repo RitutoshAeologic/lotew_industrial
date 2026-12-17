@@ -19,6 +19,7 @@ export const API_ENDPOINTS = {
   datasetIngestCsv: (profileId: string) => `${PREFIX}/datasets/profiles/${encodeURIComponent(profileId)}/ingest-csv`,
   datasetActivate: (profileId: string) => `${PREFIX}/datasets/${encodeURIComponent(profileId)}/activate`,
   assets: `${PREFIX}/assets`,
+  assetComponents: (assetId: string) => `${PREFIX}/assets/${encodeURIComponent(assetId)}/components`,
   assetAssignments: (assetId: string) => `${PREFIX}/assets/${encodeURIComponent(assetId)}/assignments`,
   assetBaseline: (assetId: string) => `${PREFIX}/assets/${encodeURIComponent(assetId)}/baseline`,
   assetBaselineSignoff: (assetId: string) => `${PREFIX}/assets/${encodeURIComponent(assetId)}/baseline/verify-signoff`,

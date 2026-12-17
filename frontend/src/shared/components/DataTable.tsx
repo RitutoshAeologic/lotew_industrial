@@ -7,6 +7,7 @@ interface DataTableProps {
   emptyMessage?: string;
   loading?: boolean;
   skeletonRows?: number;
+  columnAlign?: ('left' | 'center' | 'right')[];
 }
 
 export const DataTable: React.FC<DataTableProps> = ({
@@ -16,6 +17,7 @@ export const DataTable: React.FC<DataTableProps> = ({
   emptyMessage = 'No records available.',
   loading = false,
   skeletonRows = 4,
+  columnAlign,
 }) => {
   if (loading) {
     return (
@@ -23,8 +25,10 @@ export const DataTable: React.FC<DataTableProps> = ({
         <table>
           <thead>
             <tr>
-              {headers.map((header) => (
-                <th key={header}>{header}</th>
+              {headers.map((header, idx) => (
+                <th key={header} style={columnAlign?.[idx] ? { textAlign: columnAlign[idx] } : undefined}>
+                  {header}
+                </th>
               ))}
             </tr>
           </thead>
@@ -56,8 +60,10 @@ export const DataTable: React.FC<DataTableProps> = ({
       <table>
         <thead>
           <tr>
-            {headers.map((header) => (
-              <th key={header}>{header}</th>
+            {headers.map((header, idx) => (
+              <th key={header} style={columnAlign?.[idx] ? { textAlign: columnAlign[idx] } : undefined}>
+                {header}
+              </th>
             ))}
           </tr>
         </thead>
@@ -65,7 +71,12 @@ export const DataTable: React.FC<DataTableProps> = ({
           {rows.map((row, rowIdx) => (
             <tr key={rowIdx}>
               {row.map((cell, cellIdx) => (
-                <td key={cellIdx}>{cell}</td>
+                <td
+                  key={cellIdx}
+                  style={columnAlign?.[cellIdx] ? { textAlign: columnAlign[cellIdx] } : undefined}
+                >
+                  {cell}
+                </td>
               ))}
             </tr>
           ))}

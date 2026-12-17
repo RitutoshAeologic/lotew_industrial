@@ -9,6 +9,9 @@ import { TrendChartSvg } from '../shared/components/TrendChartSvg';
 import { ActionEvaluationCard } from '../shared/components/ActionEvaluationCard';
 import { YardClaimsPage } from '../features/yard/presentation/YardClaimsPage';
 import { yardRepository } from '../features/yard/data/yardRepository';
+import { AdminAssetsPage } from '../features/admin/presentation/AdminAssetsPage';
+import { adminRepository } from '../features/admin/data/adminRepository';
+import { AddAssetModal } from '../shared/components/AddAssetModal';
 import type { TelemetryHistoryPoint } from '../core/models/workspace';
 
 describe('Day 2 UI Refinements & Layout Guards', () => {
@@ -215,6 +218,129 @@ describe('Day 2 UI Refinements & Layout Guards', () => {
           incident_end_time: '2020-04-18T23:59:00.000Z',
         })
       );
+    });
+
+    vi.restoreAllMocks();
+  });
+
+  it('uses Asset Name in AddAssetModal and searches & appends components on AdminAssetsPage', async () => {
+    useAuthStore.setState({
+      token: 'admin-jwt',
+      user: {
+        user_id: 'admin@lotew.io',
+        email: 'admin@lotew.io',
+        full_name: 'Elena Vance',
+        role: 'admin',
+        tenant_id: 'lotew_platform',
+        user_scope: 'PLATFORM_INTERNAL',
+        status: 'ACTIVE',
+      },
+      loading: false,
+    });
+    useUiStore.setState({ isAddAssetModalOpen: true, toasts: [] });
+
+    vi.spyOn(adminRepository, 'getTenants').mockResolvedValue([
+      { id: 'metro_porto', name: 'Metro do Porto — Fleet Engineering', industry: 'Rail Pneumatic Fleet', access: 'Active' },
+    ]);
+    vi.spyOn(adminRepository, 'getDatasets').mockResolvedValue({
+      pilot_enabled: 'metropt3_air_compressor',
+      active_profile_id: 'metropt3_air_compressor',
+      datasets: [
+        {
+          profile_id: 'metropt3_air_compressor',
+          name: 'MetroPT-3 Air Production Unit (APU)',
+          tenant: 'Metro do Porto',
+          format: 'CSV',
+          records: '44,518',
+          status: 'PILOT_ENABLED',
+        },
+      ],
+    });
+    const createAssetSpy = vi.spyOn(adminRepository, 'createAsset').mockResolvedValue({
+      asset_id: 'AST-005-AB12',
+      asset_name: 'Auxiliary Compressor Unit 5',
+      tenant_id: 'metro_porto',
+      tenant: 'Metro do Porto — Fleet Engineering',
+      type: 'Rotary Screw Air Compressor (APU)',
+      components: ['Air Compressor', 'Oil Cooler'],
+      status: 'Active',
+    });
+
+    const { unmount } = render(<AddAssetModal />);
+    expect(screen.getByLabelText(/2\. Asset Name \*/i)).toBeTruthy();
+    expect(screen.queryByLabelText(/Asset ID \/ Identifier/i)).toBeNull();
+
+    fireEvent.change(screen.getByLabelText(/2\. Asset Name \*/i), {
+      target: { value: 'Auxiliary Compressor Unit 5' },
+    });
+    fireEvent.change(screen.getByLabelText(/3\. Equipment Type \*/i), {
+      target: { value: 'Rotary Screw Air Compressor (APU)' },
+    });
+    fireEvent.change(screen.getByLabelText(/4\. Primary Component\(s\) \*/i), {
+      target: { value: 'Air Compressor, Oil Cooler' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Register asset/i }));
+
+    await waitFor(() => {
+      expect(createAssetSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          asset_name: 'Auxiliary Compressor Unit 5',
+          components: ['Air Compressor', 'Oil Cooler'],
+        }),
+        null
+      );
+    });
+    unmount();
+
+    vi.spyOn(adminRepository, 'getAssets').mockResolvedValue([
+      {
+        asset_id: 'APU-TRN-01',
+        asset_name: 'Metro Train Compressor Unit APU-TRN-01 (Trainset 301)',
+        tenant_id: 'metro_porto',
+        tenant: 'Metro do Porto — Fleet Engineering',
+        type: 'Rotary Screw Air Compressor (APU)',
+        components: ['Air Compressor', 'Dryer Towers'],
+        status: 'Active',
+      },
+      {
+        asset_id: 'AST-005-AB12',
+        asset_name: 'Auxiliary Compressor Unit 5',
+        tenant_id: 'metro_porto',
+        tenant: 'Metro do Porto — Fleet Engineering',
+        type: 'Rotary Screw Air Compressor (APU)',
+        components: ['Air Compressor', 'Oil Cooler'],
+        status: 'Active',
+      },
+    ]);
+    const appendSpy = vi.spyOn(adminRepository, 'appendAssetComponents').mockResolvedValue({
+      asset_id: 'AST-005-AB12',
+      asset_name: 'Auxiliary Compressor Unit 5',
+      tenant_id: 'metro_porto',
+      tenant: 'Metro do Porto — Fleet Engineering',
+      type: 'Rotary Screw Air Compressor (APU)',
+      components: ['Air Compressor', 'Oil Cooler', 'Pressure Relief Valve'],
+      status: 'Active',
+    });
+
+    render(<AdminAssetsPage />);
+    await screen.findByText('AST-005-AB12');
+
+    // Search filter works in right-aligned header box
+    const searchInput = screen.getByLabelText('Search asset registry');
+    fireEvent.change(searchInput, { target: { value: 'Auxiliary' } });
+    expect(screen.queryByText('APU-TRN-01')).toBeNull();
+    expect(screen.getByText('AST-005-AB12')).toBeTruthy();
+
+    // Append-only component modal shows locked existing components and no delete option
+    fireEvent.click(screen.getByRole('button', { name: /Add component/i }));
+    expect(screen.getByText('Existing Components')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/New Component\(s\) to Add \*/i), {
+      target: { value: 'Pressure Relief Valve' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Add component\(s\)$/i }));
+
+    await waitFor(() => {
+      expect(appendSpy).toHaveBeenCalledWith('AST-005-AB12', ['Pressure Relief Valve']);
     });
 
     vi.restoreAllMocks();

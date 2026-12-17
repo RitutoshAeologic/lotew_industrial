@@ -1441,3 +1441,91 @@ def test_security_audit_hardening_all_verified_fixes(unauth_client, auth_headers
     )
     assert obs_res.status_code == 200, obs_res.text
     assert obs_res.json()["tenant_id"] == "metro_porto"
+
+
+def test_asset_auto_id_uniqueness_and_append_only_components(unauth_client, auth_headers_for):
+    admin_hdrs = auth_headers_for(role="admin", email="admin@lotew.io")
+    yard_hdrs = auth_headers_for(
+        role="yard",
+        email="yard@metro-porto.example.test",
+        tenant_id="metro_porto",
+        user_scope="TENANT_SCOPED",
+    )
+
+    # 1. Creating an asset with asset_name (and no asset_id) generates a unique backend asset_id
+    r1 = unauth_client.post(
+        "/api/v1/industrial/assets",
+        headers=admin_hdrs,
+        json={
+            "asset_name": "Auxiliary Compressor Unit 5",
+            "tenant_name": "Metro do Porto — Fleet Engineering",
+            "asset_type": "Rotary Screw Air Compressor (APU)",
+            "components": ["Air Compressor", "Oil Cooler"],
+        },
+    )
+    assert r1.status_code == 200, r1.text
+    a1 = r1.json()
+    assert a1["asset_id"].startswith("AST-")
+    assert a1["asset_name"] == "Auxiliary Compressor Unit 5"
+    assert a1["components"] == ["Air Compressor", "Oil Cooler"]
+
+    # 2. Creating another asset with the exact same asset_name still generates a distinct asset_id
+    r2 = unauth_client.post(
+        "/api/v1/industrial/assets",
+        headers=admin_hdrs,
+        json={
+            "asset_name": "Auxiliary Compressor Unit 5",
+            "tenant_name": "Metro do Porto — Fleet Engineering",
+            "asset_type": "Rotary Screw Air Compressor (APU)",
+            "components": ["Dryer Tower"],
+        },
+    )
+    assert r2.status_code == 200, r2.text
+    a2 = r2.json()
+    assert a2["asset_id"] != a1["asset_id"]
+
+    # 3. Direct API duplicate asset_id is rejected with 409 Conflict (no overwrite)
+    r_dup = unauth_client.post(
+        "/api/v1/industrial/assets",
+        headers=admin_hdrs,
+        json={
+            "asset_id": a1["asset_id"],
+            "asset_name": "Should Not Overwrite",
+            "tenant_name": "Metro do Porto — Fleet Engineering",
+            "components": ["Valve"],
+        },
+    )
+    assert r_dup.status_code == 409
+
+    # 4. Append-only component additions: non-admin receives 403; admin appends without removing existing
+    assert (
+        unauth_client.post(
+            f"/api/v1/industrial/assets/{a1['asset_id']}/components",
+            headers=yard_hdrs,
+            json={"components": ["Pressure Relief Valve"]},
+        ).status_code
+        == 403
+    )
+
+    r_app = unauth_client.post(
+        f"/api/v1/industrial/assets/{a1['asset_id']}/components",
+        headers=admin_hdrs,
+        json={"components": ["oil cooler", "Pressure Relief Valve", "LPS Switch"]},
+    )
+    assert r_app.status_code == 200, r_app.text
+    assert r_app.json()["components"] == [
+        "Air Compressor",
+        "Oil Cooler",
+        "Pressure Relief Valve",
+        "LPS Switch",
+    ]
+
+    # Duplicate-only or blank component submission returns 400
+    assert (
+        unauth_client.post(
+            f"/api/v1/industrial/assets/{a1['asset_id']}/components",
+            headers=admin_hdrs,
+            json={"components": ["Pressure Relief Valve"]},
+        ).status_code
+        == 400
+    )
