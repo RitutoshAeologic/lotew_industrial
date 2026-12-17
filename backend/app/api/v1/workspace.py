@@ -392,6 +392,11 @@ def _allowed_asset_ids_for_insurer(current_user: AuthUser, store: WorkspaceStore
 
 
 def _get_asset_assignments_map(store: WorkspaceStore) -> Dict[str, List[str]]:
+    valid_ops = {
+        str(u.get("email") or "").strip().lower()
+        for u in _list_users_raw(store)
+        if str(u.get("role") or "").lower() == "operator"
+    }
     if store.sb.connected:
         rows = store.sb.fetch_operator_asset_assignments()
         if rows is not None:
@@ -399,12 +404,15 @@ def _get_asset_assignments_map(store: WorkspaceStore) -> Dict[str, List[str]]:
             for r in rows:
                 aid = str(r.get("asset_id") or "").strip()
                 op_email = str(r.get("operator_email") or "").strip().lower()
-                if aid and op_email:
+                if aid and op_email and (not valid_ops or op_email in valid_ops):
                     mapping.setdefault(aid, []).append(op_email)
             for aid in mapping:
                 mapping[aid] = sorted(set(mapping[aid]))
             return mapping
-    return {k: list(v) for k, v in store.operator_asset_assignments.items()}
+    return {
+        k: [e for e in v if not valid_ops or e.strip().lower() in valid_ops]
+        for k, v in store.operator_asset_assignments.items()
+    }
 
 
 def _allowed_asset_ids_for_operator(current_user: AuthUser, store: WorkspaceStore) -> set:
@@ -507,15 +515,25 @@ def create_tenant(
     store: WorkspaceStore = Depends(get_workspace_store),
     current_user: AuthUser = Depends(require_roles("admin")),
 ) -> Dict[str, Any]:
+    mgr_email = (req.manager_email or "").strip().lower()
+    if mgr_email:
+        from ...services.auth_service import get_auth_service
+
+        existing_mgr = get_auth_service()._find_user(mgr_email)
+        if existing_mgr:
+            raise HTTPException(
+                status_code=409,
+                detail=f"An account for '{mgr_email}' already exists (status: {str(existing_mgr.get('status') or 'ACTIVE').upper()}). Use a different manager email.",
+            )
+
     current = _list_tenants_raw(store)
     new_id = f"TEN-{len(current) + 1:03d}-{uuid4().hex[:4].upper()}"
     t = {"id": new_id, "name": req.name.strip(), "industry": req.industry.strip(), "access": req.access.strip()}
     store.tenants.append(t)
     store.sb.insert_tenant(t["id"], t["name"], t["industry"], t["access"])
-    if req.manager_email and req.manager_email.strip():
+    if mgr_email:
         from ...services.auth_service import get_auth_service
 
-        mgr_email = req.manager_email.strip()
         mgr_name = (req.manager_name or mgr_email.split("@")[0]).strip()
         manager_invite = get_auth_service().create_invite(
             actor=current_user,
@@ -870,28 +888,33 @@ def get_asset_baseline(
 ) -> Dict[str, Any]:
     _assert_asset_access(current_user, asset_id, store)
     resolved_asset_id = "APU-TRN-01" if asset_id == "APU-01" else asset_id
-    if version and ("v2" in version.lower()) and "BL-APU01-v2" in pipeline.baselines:
-        bl = pipeline.baselines["BL-APU01-v2"]
-        return {
-            "asset_id": asset_id,
-            "baseline_id": bl.baseline_id,
-            "profile_id": bl.profile_id,
-            "cycle": bl.clean_active_windows,
-            "baseline_version": bl.baseline_version,
-            "validity_status": bl.validity_status.value,
-            "maturation_stage": bl.maturation_stage,
-            "clean_active_windows": bl.clean_active_windows,
-            "required_active_windows": bl.required_active_windows,
-            "intervention_documented": bl.intervention_documented,
-            "intervention_reference": bl.intervention_reference,
-            "inspection_requirements_satisfied": bl.inspection_requirements_satisfied,
-            "independently_verified": bl.independently_verified,
-            "signoff_actor": bl.signoff_actor,
-            "signoff_at": bl.signoff_at.isoformat() if bl.signoff_at else None,
-            "signoff_is_simulated": bl.signoff_is_simulated,
-            "note": bl.baseline_origin,
-            "channels": store.baselines.get("APU-TRN-01", {}).get("channels", []),
-        }
+    if version and ("v2" in version.lower()):
+        if resolved_asset_id == "APU-TRN-01" and "BL-APU01-v2" in pipeline.baselines:
+            bl = pipeline.baselines["BL-APU01-v2"]
+            return {
+                "asset_id": asset_id,
+                "baseline_id": bl.baseline_id,
+                "profile_id": bl.profile_id,
+                "cycle": bl.clean_active_windows,
+                "baseline_version": bl.baseline_version,
+                "validity_status": bl.validity_status.value,
+                "maturation_stage": bl.maturation_stage,
+                "clean_active_windows": bl.clean_active_windows,
+                "required_active_windows": bl.required_active_windows,
+                "intervention_documented": bl.intervention_documented,
+                "intervention_reference": bl.intervention_reference,
+                "inspection_requirements_satisfied": bl.inspection_requirements_satisfied,
+                "independently_verified": bl.independently_verified,
+                "signoff_actor": bl.signoff_actor,
+                "signoff_at": bl.signoff_at.isoformat() if bl.signoff_at else None,
+                "signoff_is_simulated": bl.signoff_is_simulated,
+                "note": bl.baseline_origin,
+                "channels": store.baselines.get("APU-TRN-01", {}).get("channels", []),
+            }
+        db_bl = store.sb.fetch_baseline(resolved_asset_id) if store.sb.connected else None
+        if db_bl and "v2" in str(db_bl.get("baseline_version") or "").lower():
+            return db_bl
+        raise HTTPException(status_code=404, detail=f"Post-repair Baseline v2 not yet established for '{asset_id}'.")
 
     if store.sb.connected:
         db_bl = store.sb.fetch_baseline(resolved_asset_id)
@@ -982,7 +1005,11 @@ def update_asset_assignments(
     normalized = sorted({e.strip().lower() for e in req.operator_emails if e and e.strip()})
     for op_email in normalized:
         u = by_email.get(op_email)
-        if not u or str(u.get("role") or "").lower() != "operator":
+        if (
+            not u
+            or str(u.get("role") or "").lower() != "operator"
+            or str(u.get("status") or "").upper() != "ACTIVE"
+        ):
             raise HTTPException(
                 status_code=400,
                 detail=f"User '{op_email}' is not an active Fleet Operator account.",
@@ -1322,8 +1349,8 @@ def _is_yard_visible_user(u: Dict[str, Any], yard_tenant_id: str) -> bool:
     u_role = str(u.get("role") or "").lower()
     if u_scope == "PLATFORM_INTERNAL" or u_role != "operator":
         return False
-    u_tenant = str(u.get("tenant_id") or "")
-    return not u_tenant or u_tenant == yard_tenant_id
+    u_tenant = str(u.get("tenant_id") or "").strip()
+    return bool(u_tenant) and u_tenant == yard_tenant_id
 
 
 @router.get("/users")
@@ -1373,14 +1400,20 @@ def create_user(
     if current_user.role == "yard" and norm_role != "operator":
         raise HTTPException(status_code=403, detail="Fleet Managers can only add Control Room Operator accounts.")
     users = _list_users_raw(store)
+    norm_email = req.email.strip().lower()
+    if any(str(existing.get("email") or "").strip().lower() == norm_email for existing in users):
+        raise HTTPException(
+            status_code=409,
+            detail=f"An account for '{norm_email}' already exists.",
+        )
     new_id = max((u["id"] for u in users), default=0) + 1
     user_scope = "PLATFORM_INTERNAL" if norm_role == "admin" else "TENANT_SCOPED"
     u = {
         "id": new_id,
         "name": req.name.strip(),
-        "email": req.email.strip().lower(),
+        "email": norm_email,
         "role": req.role.strip(),
-        "scope": req.scope.strip(),
+        "scope": current_user.tenant_id if current_user.role == "yard" else req.scope.strip(),
         "tenant_id": current_user.tenant_id if current_user.role == "yard" else ("lotew_platform" if user_scope == "PLATFORM_INTERNAL" else req.scope.strip()),
         "user_scope": user_scope,
         "status": "Active",
@@ -1402,16 +1435,30 @@ def update_user(
     all_tenants = _list_tenants_raw(store)
     for u in users:
         if u["id"] == user_id:
+            from ...services.auth_service import get_auth_service
+
+            auth_svc = get_auth_service()
             existing_role = str(u.get("role", "")).lower()
+            existing_status = str(u.get("status", "ACTIVE")).upper()
+            target_email = str(u.get("email", "")).strip().lower()
             if existing_role == "inspector":
                 raise HTTPException(status_code=403, detail="Inspector role is currently disabled.")
             if current_user.role != "admin" and not _is_yard_visible_user(u, current_user.tenant_id):
                 raise HTTPException(status_code=403, detail="Cannot modify platform, manager, insurer, or cross-tenant accounts.")
-            if str(u.get("email", "")).lower() == current_user.email.lower():
+            if target_email == current_user.email.lower():
                 if req.role is not None and req.role.strip().lower() != existing_role:
                     raise HTTPException(status_code=400, detail="Cannot change your own active administrator role.")
                 if req.status is not None and req.status.strip().upper() in {"SUSPENDED", "DISABLED", "INACTIVE", "DEACTIVATED"}:
                     raise HTTPException(status_code=400, detail="Cannot suspend or deactivate your own active account.")
+            auth_rec = auth_svc._find_user(target_email)
+            has_password = bool(auth_rec and auth_rec.get("password_hash"))
+            if existing_status == "PENDING" and req.status is not None:
+                requested_status = req.status.strip().upper()
+                if requested_status == "ACTIVE" and not has_password:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Pending users must set a password via their invitation link before becoming ACTIVE.",
+                    )
             if req.role is not None:
                 req_role = req.role.strip().lower()
                 if req_role == "inspector":
@@ -1483,15 +1530,33 @@ def update_user(
                 user_scope=user_scope,
                 insurer_org_id=insurer_org_id,
             )
-            from ...services.auth_service import get_auth_service
-
-            auth_rec = get_auth_service()._users.get(str(u["email"]).strip().lower())
-            if auth_rec is not None:
-                auth_rec["status"] = str(u["status"]).upper()
-                auth_rec["role"] = u["role"]
-                auth_rec["tenant_id"] = u["tenant_id"]
-                auth_rec["user_scope"] = user_scope
-                auth_rec["insurer_org_id"] = insurer_org_id
+            final_status = str(u["status"]).upper()
+            mem_rec = auth_svc._users.get(target_email)
+            if mem_rec is not None:
+                mem_rec["status"] = final_status
+                mem_rec["role"] = u["role"]
+                mem_rec["tenant_id"] = u["tenant_id"]
+                mem_rec["user_scope"] = user_scope
+                mem_rec["insurer_org_id"] = insurer_org_id
+            for inv in auth_svc._invites_by_hash.values():
+                if str(inv.get("email", "")).strip().lower() == target_email and str(inv.get("status")) == "PENDING":
+                    if final_status in {"SUSPENDED", "DISABLED", "REVOKED", "DEACTIVATED"}:
+                        inv["status"] = "REVOKED"
+                    else:
+                        inv["role"] = u["role"]
+                        inv["tenant_id"] = u["tenant_id"]
+                        inv["user_scope"] = user_scope
+                        inv["insurer_org_id"] = insurer_org_id
+            if final_status in {"SUSPENDED", "DISABLED", "REVOKED", "DEACTIVATED"}:
+                store.sb.revoke_pending_invites_by_email(target_email)
+            elif final_status == "PENDING":
+                store.sb.sync_pending_invite_for_email(
+                    target_email,
+                    role=u["role"],
+                    tenant_id=u["tenant_id"],
+                    user_scope=user_scope,
+                    insurer_org_id=insurer_org_id,
+                )
             return u
     raise HTTPException(status_code=404, detail="User not found")
 
@@ -1516,8 +1581,17 @@ def delete_user(
                 raise HTTPException(status_code=400, detail="Cannot delete primary Platform Administrator")
             from ...services.auth_service import get_auth_service
 
-            get_auth_service().revoke_pending_invites(u["email"])
-            store.sb.delete_user_by_email(u["email"])
+            auth_svc = get_auth_service()
+            norm_del_email = str(u["email"]).strip().lower()
+            auth_svc.revoke_pending_invites(norm_del_email)
+            auth_svc.revoke_user_sessions(norm_del_email)
+            for aid in list(store.operator_asset_assignments.keys()):
+                store.operator_asset_assignments[aid] = [
+                    e for e in store.operator_asset_assignments[aid]
+                    if e.strip().lower() != norm_del_email
+                ]
+            store.sb.remove_operator_assignments_by_email(norm_del_email)
+            store.sb.delete_user_by_email(norm_del_email)
             store.users = [x for x in users if x["id"] != user_id]
             return {"status": "DELETED"}
     raise HTTPException(status_code=404, detail="User not found")
@@ -1531,6 +1605,13 @@ def list_claims(
     claims = _list_claims_raw(store)
     if current_user.role == "insurer":
         return [c for c in claims if _insurer_can_access_claim(c, current_user)]
+    if current_user.role == "operator":
+        allowed_assets = _allowed_asset_ids_for_operator(current_user, store)
+        return [
+            c for c in claims
+            if (c.get("tenant_id") or "metro_porto") == current_user.tenant_id
+            and str(c.get("asset_id") or "") in allowed_assets
+        ]
     if current_user.role != "admin":
         return [c for c in claims if (c.get("tenant_id") or "metro_porto") == current_user.tenant_id]
     return claims
@@ -1563,6 +1644,22 @@ def create_claim(
             detail="Incident End (UTC) cannot be earlier than Incident Start (UTC).",
         )
 
+    requested_asset_id = req.asset_id.strip()
+    resolved_asset_id = "APU-TRN-01" if requested_asset_id == "APU-01" else requested_asset_id
+    all_assets = _list_assets_raw(store, None, True)
+    matched_asset = next(
+        (a for a in all_assets if a.get("asset_id") in (requested_asset_id, resolved_asset_id)),
+        None,
+    )
+    if not matched_asset:
+        raise HTTPException(status_code=404, detail=f"Asset '{requested_asset_id}' not found.")
+    asset_tenant_id = str(matched_asset.get("tenant_id") or "metro_porto")
+    if current_user.role == "yard" and asset_tenant_id != current_user.tenant_id:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Cross-tenant access denied: asset '{requested_asset_id}' belongs to another tenant.",
+        )
+
     current = _list_claims_raw(store)
     ins_id = (req.assigned_insurer_id or "INS-METRO-01").strip()
     ins_name = req.assigned_insurer_name
@@ -1573,8 +1670,8 @@ def create_claim(
                 break
     c = {
         "claim_id": f"CLM-APU-{len(current) + 1}-{uuid4().hex[:4].upper()}",
-        "tenant_id": current_user.tenant_id if current_user.role == "yard" else "metro_porto",
-        "asset_id": req.asset_id.strip(),
+        "tenant_id": asset_tenant_id,
+        "asset_id": str(matched_asset["asset_id"]),
         "rental_party": req.rental_party.strip(),
         "component": req.component_name.strip(),
         "amount_demo_usd": req.amount_demo_usd,
@@ -1649,14 +1746,18 @@ def _parse_iso_dt(val: Optional[str]) -> Optional[datetime]:
         return None
 
 
-def _claim_episode_key(claim: Dict[str, Any]) -> str:
+def _claim_episode_key(claim: Dict[str, Any]) -> Optional[str]:
     start_s = str(claim.get("incident_start_time") or "")
     cid = str(claim.get("claim_id") or "")
-    if "2020-07" in start_s or "2020-07" in cid or "2020-05" in start_s or "2020-05" in cid:
-        return "JUL_15_16"
+    if "2020-02" in start_s or "2020-02" in cid:
+        return "FEB_HEALTHY"
+    if "2020-04" in start_s or "2020-04" in cid:
+        return "APR_18"
     if "2020-06" in start_s or "2020-06" in cid:
         return "JUN_05_08"
-    return "APR_18"
+    if "2020-07" in start_s or "2020-07" in cid or "2020-05" in start_s or "2020-05" in cid:
+        return "JUL_15_16"
+    return None
 
 
 def _resolve_claim_window(claim: Dict[str, Any]) -> Dict[str, Any]:
@@ -1688,7 +1789,10 @@ def get_claim_timeline(
         raise HTTPException(status_code=404, detail=f"Claim '{claim_id}' not found.")
     if current_user.role == "insurer" and not _insurer_can_access_claim(claim, current_user):
         raise HTTPException(status_code=403, detail="Access denied: claim belongs to a different insurer organization.")
-    if current_user.role not in {"admin", "insurer"} and (claim.get("tenant_id") or "metro_porto") != current_user.tenant_id:
+    if current_user.role == "operator":
+        if (claim.get("tenant_id") or "metro_porto") != current_user.tenant_id or str(claim.get("asset_id") or "") not in _allowed_asset_ids_for_operator(current_user, store):
+            raise HTTPException(status_code=403, detail="Access denied: claim asset is not assigned to your operator account.")
+    elif current_user.role not in {"admin", "insurer"} and (claim.get("tenant_id") or "metro_porto") != current_user.tenant_id:
         raise HTTPException(status_code=403, detail=f"Cross-tenant access denied for claim '{claim_id}'.")
 
     win = _resolve_claim_window(claim)
@@ -1720,7 +1824,7 @@ def get_claim_timeline(
                 "source": "supabase_evidence_streams",
             })
 
-    if not frames:
+    if not frames and ep_key is not None and asset_id in ("APU-TRN-01", "APU-01"):
         ep_data = _metropt_episode_telemetry(asset_id, episode=ep_key)
         frames = [
             {**pt, "source": ep_data.get("source_backed_by", f"uci-metropt3:{ep_key}")}

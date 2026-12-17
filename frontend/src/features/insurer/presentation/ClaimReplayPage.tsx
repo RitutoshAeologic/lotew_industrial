@@ -67,7 +67,7 @@ export const ClaimReplayPage: React.FC = () => {
   const [noteText, setNoteText] = useState(insurerNote.text);
   const [claimTimeline, setClaimTimeline] = useState<{
     claim: ClaimItem;
-    episode_key: string;
+    episode_key?: string | null;
     allowed_window: {
       replay_scope: string;
       incident_start_time?: string;
@@ -120,7 +120,7 @@ export const ClaimReplayPage: React.FC = () => {
         allowedSet.add('B');
       } else if (inc.includes('2020-06')) {
         allowedSet.add('C');
-      } else {
+      } else if (inc.includes('2020-04')) {
         allowedSet.add('A');
         allowedSet.add('A2');
       }
@@ -149,10 +149,10 @@ export const ClaimReplayPage: React.FC = () => {
         const data = res.data;
         setClaimTimeline(data);
         setClaimScopeError(null);
-        const ep = String(data?.episode_key || 'APR_18');
+        const ep = String(data?.episode_key || '');
         if (ep === 'JUL_15_16' || ep === 'MAY_29') setScenarioId('B');
         else if (ep === 'JUN_05_08') setScenarioId('C');
-        else setScenarioId('A');
+        else if (ep === 'APR_18') setScenarioId('A');
       })
       .catch((err) => {
         if (!active) return;
@@ -205,7 +205,7 @@ export const ClaimReplayPage: React.FC = () => {
 
   // Keep backend replay synchronized when API mode is active
   useEffect(() => {
-    if (claimIdParam && !claimTimeline) return;
+    if (claimIdParam && (!claimTimeline || !claimTimeline.episode_key || claimTimeline.frames.length === 0)) return;
     if (claimScopeError) return;
     if (!claimIdParam && authUser?.role === 'insurer') {
       if (!claimsLoaded || allowedScenarioIds.length === 0 || !allowedScenarioIds.includes(scenarioId)) {
@@ -339,6 +339,58 @@ export const ClaimReplayPage: React.FC = () => {
     !claimIdParam && authUser?.role === 'insurer' && claimsLoaded && allowedScenarioIds.length === 0;
   const waitingForInsurerClaims =
     !claimIdParam && authUser?.role === 'insurer' && !claimsLoaded;
+  const hasEmptyClaimWindow = Boolean(
+    claimIdParam && claimTimeline && claimTimeline.frames.length === 0
+  );
+
+  const insurerNoteCard = (
+    <SectionCard title="Insurer's own note (separate from Lotew)">
+      <p className="small muted">
+        Record your own status or determination here. It is stored in your own record, outside
+        Lotew&apos;s evaluation, and never changes a Lotew record.
+      </p>
+      <div className="field">
+        <label htmlFor="insStatus">Status</label>
+        <SelectField
+          id="insStatus"
+          value={noteStatus}
+          style={{
+            border: '1px solid #dfe5ed',
+            padding: '9px 34px 9px 12px',
+            fontSize: '12px',
+            color: '#34445b',
+          }}
+          options={[
+            { value: 'Under review', label: 'Under review' },
+            { value: 'Evidence requested', label: 'Evidence requested' },
+            { value: 'Insurer determination recorded', label: 'Insurer determination recorded' },
+          ]}
+          onChange={(val) => setNoteStatus(val)}
+        />
+      </div>
+      <div className="field">
+        <label htmlFor="insText">Note (your own words)</label>
+        <input
+          id="insText"
+          value={noteText}
+          onChange={(e) => setNoteText(e.target.value)}
+          placeholder="e.g. requested the service log"
+        />
+      </div>
+      <button type="button" className="btn primary" onClick={() => void handleSaveNote()}>
+        Save in insurer record
+      </button>
+      <div style={{ marginTop: '8px' }}>
+        {insurerNote.savedId ? (
+          <div className="auth-alert ok">
+            Saved as {insurerNote.savedId} ({insurerNote.status}) in separate insurer record.
+          </div>
+        ) : (
+          <p className="small muted">Nothing saved yet.</p>
+        )}
+      </div>
+    </SectionCard>
+  );
 
   return (
     <>
@@ -386,40 +438,50 @@ export const ClaimReplayPage: React.FC = () => {
       ) : (
         <>
 
-      {claimTimeline && claimTimeline.frames.length > 0 ? (
-        <SectionCard
-          title={`Scoped Claim Window (${claimTimeline.allowed_window.window_start?.slice(0, 16) || ''}Z → ${claimTimeline.allowed_window.window_end?.slice(0, 16) || ''}Z)`}
-          extra={
-            claimCutoffDecision ? (
-              <StatusTag
-                label={`Cutoff Verdict: ${claimCutoffDecision.verdict}`}
-                tone={claimCutoffDecision.verdict === 'ACT' ? 'green' : 'amber'}
-              />
-            ) : null
-          }
-        >
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
-            {claimTimeline.frames.slice(0, 8).map((fr) => (
-              <button
-                key={`${fr.cycle}-${fr.timestamp}`}
-                type="button"
-                className="btn sm"
-                onClick={() => void handleEvaluateClaimFrame(fr.timestamp)}
-              >
-                #{fr.cycle} · {String(fr.timestamp).slice(11, 19)}Z ({fr.operating_context})
-              </button>
-            ))}
-          </div>
-          {claimCutoffDecision ? (
-            <div className="small muted">{claimCutoffDecision.rationale}</div>
-          ) : (
-            <div className="small muted">
-              Select any window frame above to execute a causal authority check strictly up to that timestamp.
+      {claimTimeline ? (
+        claimTimeline.frames.length > 0 ? (
+          <SectionCard
+            title={`Scoped Claim Window (${claimTimeline.allowed_window.window_start?.slice(0, 16) || ''}Z → ${claimTimeline.allowed_window.window_end?.slice(0, 16) || ''}Z)`}
+            extra={
+              claimCutoffDecision ? (
+                <StatusTag
+                  label={`Cutoff Verdict: ${claimCutoffDecision.verdict}`}
+                  tone={claimCutoffDecision.verdict === 'ACT' ? 'green' : 'amber'}
+                />
+              ) : null
+            }
+          >
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+              {claimTimeline.frames.slice(0, 8).map((fr) => (
+                <button
+                  key={`${fr.cycle}-${fr.timestamp}`}
+                  type="button"
+                  className="btn sm"
+                  onClick={() => void handleEvaluateClaimFrame(fr.timestamp)}
+                >
+                  #{fr.cycle} · {String(fr.timestamp).slice(11, 19)}Z ({fr.operating_context})
+                </button>
+              ))}
             </div>
-          )}
-        </SectionCard>
+            {claimCutoffDecision ? (
+              <div className="small muted">{claimCutoffDecision.rationale}</div>
+            ) : (
+              <div className="small muted">
+                Select any window frame above to execute a causal authority check strictly up to that timestamp.
+              </div>
+            )}
+          </SectionCard>
+        ) : (
+          <Callout variant="warn">
+            <b>No Telemetry Evidence Recorded:</b> No telemetry frames exist for {claimTimeline.claim.asset_id} in claim window ({claimTimeline.allowed_window.window_start?.slice(0, 16) || '—'}Z → {claimTimeline.allowed_window.window_end?.slice(0, 16) || '—'}Z). Authority verdict remains GET MORE EVIDENCE.
+          </Callout>
+        )
       ) : null}
 
+      {hasEmptyClaimWindow ? (
+        insurerNoteCard
+      ) : (
+        <>
       <SectionCard
         title={`${claimTimeline ? `${claimTimeline.claim.claim_id} · ` : ''}Asset ${claimTimeline?.claim?.asset_id || scenario.asset}`}
       >
@@ -663,54 +725,11 @@ export const ClaimReplayPage: React.FC = () => {
             </div>
           </SectionCard>
 
-          <SectionCard title="Insurer's own note (separate from Lotew)">
-            <p className="small muted">
-              Record your own status or determination here. It is stored in your own record, outside
-              Lotew&apos;s evaluation, and never changes a Lotew record.
-            </p>
-            <div className="field">
-              <label htmlFor="insStatus">Status</label>
-              <SelectField
-                id="insStatus"
-                value={noteStatus}
-                style={{
-                  border: '1px solid #dfe5ed',
-                  padding: '9px 34px 9px 12px',
-                  fontSize: '12px',
-                  color: '#34445b',
-                }}
-                options={[
-                  { value: 'Under review', label: 'Under review' },
-                  { value: 'Evidence requested', label: 'Evidence requested' },
-                  { value: 'Insurer determination recorded', label: 'Insurer determination recorded' },
-                ]}
-                onChange={(val) => setNoteStatus(val)}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="insText">Note (your own words)</label>
-              <input
-                id="insText"
-                value={noteText}
-                onChange={(e) => setNoteText(e.target.value)}
-                placeholder="e.g. requested the service log"
-              />
-            </div>
-            <button type="button" className="btn primary" onClick={() => void handleSaveNote()}>
-              Save in insurer record
-            </button>
-            <div style={{ marginTop: '8px' }}>
-              {insurerNote.savedId ? (
-                <div className="auth-alert ok">
-                  Saved as {insurerNote.savedId} ({insurerNote.status}) in separate insurer record.
-                </div>
-              ) : (
-                <p className="small muted">Nothing saved yet.</p>
-              )}
-            </div>
-          </SectionCard>
+          {insurerNoteCard}
         </div>
       </div>
+        </>
+      )}
         </>
       )}
     </>

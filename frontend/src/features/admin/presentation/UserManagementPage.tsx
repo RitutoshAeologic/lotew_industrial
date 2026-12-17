@@ -861,13 +861,26 @@ export const UserManagementPage: React.FC = () => {
               id="editStatusSelect"
               value={editStatus}
               disabled={isProtectedSelfOrPrimaryAdmin}
-              options={[
-                { value: 'ACTIVE', label: 'ACTIVE' },
-                { value: 'SUSPENDED', label: 'SUSPENDED' },
-                { value: 'DEACTIVATED', label: 'DEACTIVATED' },
-              ]}
+              options={
+                editUser?.status.toUpperCase() === 'PENDING'
+                  ? [
+                      { value: 'PENDING', label: 'PENDING' },
+                      { value: 'SUSPENDED', label: 'SUSPENDED' },
+                      { value: 'DEACTIVATED', label: 'DEACTIVATED' },
+                    ]
+                  : [
+                      { value: 'ACTIVE', label: 'ACTIVE' },
+                      { value: 'SUSPENDED', label: 'SUSPENDED' },
+                      { value: 'DEACTIVATED', label: 'DEACTIVATED' },
+                    ]
+              }
               onChange={(val) => setEditStatus(val)}
             />
+            {editUser?.status.toUpperCase() === 'PENDING' ? (
+              <div style={{ fontSize: '12px', color: 'var(--text-muted, #64748b)', marginTop: '4px' }}>
+                Pending users become ACTIVE automatically after accepting their invitation link and setting a password.
+              </div>
+            ) : null}
             {editStatus === 'SUSPENDED' || editStatus === 'DEACTIVATED' ? (
               <div style={{ fontSize: '12px', color: 'var(--text-muted, #64748b)', marginTop: '4px' }}>
                 Deactivating or suspending revokes login access immediately; historical decision records remain preserved.

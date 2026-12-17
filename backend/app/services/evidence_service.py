@@ -459,6 +459,15 @@ class EvidenceService:
         except Exception as e:
             logger.warning(f"Failed deleting storage files for {tenant_id}/{asset_id}: {e}")
 
+        try:
+            from .supabase_store import get_supabase_workspace_client
+
+            sb = get_supabase_workspace_client()
+            if sb.connected:
+                sb.invalidate_cache("evidence_counts", "real_telemetry:", "evidence_window:")
+        except Exception as cache_exc:
+            logger.warning(f"Failed clearing telemetry cache after delete: {cache_exc}")
+
         return {
             "status": "SUCCESS",
             "message": f"Successfully deleted {count} telemetry cycles from Supabase/memory and {storage_deleted} storage files.",

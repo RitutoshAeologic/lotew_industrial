@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import logging
 import secrets
+import threading
 from typing import Any, Callable, Dict, List, Optional
 from uuid import uuid4
 
@@ -173,6 +174,9 @@ class AuthService:
         self._resets_by_hash: Dict[str, Dict[str, Any]] = {}
         self._failed_attempts: Dict[str, List[float]] = {}
         self._reset_attempts: Dict[str, List[float]] = {}
+        self._revoked_emails: set[str] = set()
+        self._numeric_id_lock = threading.Lock()
+        self._numeric_id_seq: int = 100
         settings = get_settings()
         if settings.ENVIRONMENT.lower() != "production":
             for row in get_seed_user_rows():
@@ -195,6 +199,32 @@ class AuthService:
             if str(inv.get("email", "")).strip().lower() == norm and str(inv.get("status")) == "PENDING":
                 inv["status"] = "REVOKED"
         self._users.pop(norm, None)
+
+    def revoke_user_sessions(self, email: str) -> None:
+        norm = email.strip().lower()
+        if norm:
+            self._revoked_emails.add(norm)
+            self._users.pop(norm, None)
+
+    def _next_numeric_id(self, email: str) -> int:
+        norm = email.strip().lower()
+        sb = get_supabase_workspace_client()
+        with self._numeric_id_lock:
+            existing_id: Optional[int] = None
+            max_id = self._numeric_id_seq
+            if sb.connected:
+                users = sb.fetch_users() or []
+                for u in users:
+                    uid = int(u.get("id") or 0)
+                    if uid > max_id:
+                        max_id = uid
+                    if str(u.get("email") or "").strip().lower() == norm and uid > 0:
+                        existing_id = uid
+            if existing_id is not None:
+                return existing_id
+            max_id += 1
+            self._numeric_id_seq = max_id
+            return max_id
 
     def clear_rate_limits(self) -> None:
         self._failed_attempts.clear()
@@ -260,7 +290,7 @@ class AuthService:
         sb = get_supabase_workspace_client()
         if sb.connected:
             db_user = sb.fetch_user_by_email(norm)
-            if db_user and db_user.get("password_hash"):
+            if db_user:
                 return db_user
         return self._users.get(norm)
 
@@ -397,6 +427,13 @@ class AuthService:
                     status_code=status.HTTP_409_CONFLICT,
                     detail=f"An account for '{norm_email}' already exists (status: {existing_status}). Manage it from User Management instead of sending a duplicate invite.",
                 )
+            existing_tenant = str(existing_user.get("tenant_id") or "")
+            existing_role = str(existing_user.get("role") or "").lower()
+            if (existing_tenant and existing_tenant != resolved_tenant_id) or (existing_role and existing_role != norm_role):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"A pending invitation for '{norm_email}' already belongs to another workspace or role.",
+                )
         raw_token = secrets.token_urlsafe(32)
         token_hash = _hash_token(raw_token)
         settings = get_settings()
@@ -447,7 +484,7 @@ class AuthService:
         if sb.connected:
             sb.create_invite(invite_row)
             sb.upsert_user(
-                numeric_id=int(now.timestamp() % 100000),
+                numeric_id=self._next_numeric_id(norm_email),
                 name=full_name.strip(),
                 email=norm_email,
                 role=norm_role,
@@ -551,6 +588,7 @@ class AuthService:
             "status": "ACTIVE",
             "password_hash": pwd_hash,
         }
+        self._revoked_emails.discard(norm_email)
         self._users[norm_email] = user_record
 
         inv["status"] = "ACCEPTED"
@@ -561,7 +599,7 @@ class AuthService:
         sb = get_supabase_workspace_client()
         if sb.connected:
             sb.upsert_user(
-                numeric_id=int(datetime.now(timezone.utc).timestamp() % 100000),
+                numeric_id=self._next_numeric_id(norm_email),
                 name=resolved_name,
                 email=norm_email,
                 role=inv["role"],
@@ -595,7 +633,13 @@ class AuthService:
         self._check_rate_limit(self._reset_attempts, norm_email, limit=5, window_seconds=300)
         self._record_attempt(self._reset_attempts, norm_email)
         user_rec = self._find_user(norm_email)
-        if not user_rec:
+        if not user_rec or str(user_rec.get("status", "ACTIVE")).upper() in {
+            "DISABLED",
+            "SUSPENDED",
+            "REVOKED",
+            "DEACTIVATED",
+            "PENDING",
+        }:
             return {"sent": True, "delivery_status": "GENERIC_OK"}
 
         raw_token = secrets.token_urlsafe(32)
@@ -653,6 +697,18 @@ class AuthService:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         norm_email = str(reset_row["email"]).strip().lower()
+        user_rec = self._find_user(norm_email)
+        if not user_rec or str(user_rec.get("status", "ACTIVE")).upper() in {
+            "DISABLED",
+            "SUSPENDED",
+            "REVOKED",
+            "DEACTIVATED",
+            "PENDING",
+        }:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Account is suspended, deactivated, or pending activation. Contact your administrator.",
+            )
         if norm_email in self._users:
             self._users[norm_email]["password_hash"] = pwd_hash
         reset_row["status"] = "USED"
@@ -686,11 +742,30 @@ def get_current_user(
         )
     svc = get_auth_service()
     decoded = svc.decode_access_token(credentials.credentials)
-    rec = svc._find_user(decoded.email)
-    if rec and str(rec.get("status", "ACTIVE")).upper() in {"DISABLED", "SUSPENDED", "REVOKED", "DEACTIVATED"}:
+    norm_email = decoded.email.strip().lower()
+    if norm_email in svc._revoked_emails:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Account is suspended, deactivated, or disabled. Contact your administrator.",
+            detail="Account has been deleted or session revoked. Contact your administrator.",
+        )
+    rec = svc._find_user(decoded.email)
+    if rec:
+        rec_status = str(rec.get("status", "ACTIVE")).upper()
+        if rec_status in {"DISABLED", "SUSPENDED", "REVOKED", "DEACTIVATED", "PENDING"}:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Account is suspended, deactivated, or disabled. Contact your administrator.",
+            )
+        resolved_role = str(rec.get("role") or decoded.role).lower()
+        return AuthUser(
+            user_id=str(rec.get("user_id") or decoded.user_id),
+            email=str(rec.get("email") or decoded.email),
+            full_name=str(rec.get("full_name") or decoded.full_name),
+            role=resolved_role,
+            tenant_id=str(rec.get("tenant_id") or decoded.tenant_id),
+            user_scope=str(rec.get("user_scope") or decoded.user_scope),
+            insurer_org_id=rec.get("insurer_org_id") if resolved_role == "insurer" else None,
+            status=rec_status,
         )
     return decoded
 

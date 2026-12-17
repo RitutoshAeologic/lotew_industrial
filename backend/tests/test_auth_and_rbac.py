@@ -126,13 +126,12 @@ def test_invite_hierarchy_and_accept_invite_flow(unauth_client, auth_headers_for
     assert admin_ins_res.json()["role"] == "insurer"
     new_ins_id = admin_ins_res.json()["insurer_org_id"]
     assert new_ins_id and new_ins_id.startswith("INS-")
-    indep_ins_headers = auth_headers_for(
-        role="insurer",
-        email="independent.insurer@risk-audit.example.test",
-        tenant_id=new_ins_id,
-        user_scope="TENANT_SCOPED",
-        insurer_org_id=new_ins_id,
+    ins_acc = unauth_client.post(
+        "/api/v1/industrial/auth/accept-invite",
+        json={"token": admin_ins_res.json()["invite_token"], "password": "InsurerStrong!99"},
     )
+    assert ins_acc.status_code == 200, ins_acc.text
+    indep_ins_headers = {"Authorization": f"Bearer {ins_acc.json()['access_token']}"}
     assert unauth_client.get("/api/v1/industrial/claims", headers=indep_ins_headers).json() == []
 
     # Admin cannot invite operator or disabled inspector
@@ -1173,3 +1172,272 @@ def test_create_claim_incident_date_validation(unauth_client, auth_headers_for):
     assert valid_res.status_code == 200
     assert valid_res.json()["incident_start_time"].startswith("2020-04-18T00:00:00")
     assert valid_res.json()["incident_end_time"].startswith("2020-04-18T23:59:59")
+
+
+def test_security_audit_hardening_all_verified_fixes(unauth_client, auth_headers_for, monkeypatch):
+    from app.api.v1.workspace import _is_yard_visible_user, get_workspace_store
+    from app.services.auth_service import get_auth_service
+
+    monkeypatch.setattr(
+        "app.services.auth_service.send_smtp_email",
+        lambda **kwargs: {"delivery_status": "SENT", "delivery_error": None},
+    )
+
+    admin_hdrs = auth_headers_for(role="admin", email="admin@lotew.io")
+    yard_hdrs = auth_headers_for(
+        role="yard",
+        email="yard@metro-porto.example.test",
+        tenant_id="metro_porto",
+        user_scope="TENANT_SCOPED",
+    )
+    op_hdrs = auth_headers_for(
+        role="operator",
+        email="operator@metro-ops.example.test",
+        tenant_id="metro_porto",
+        user_scope="TENANT_SCOPED",
+    )
+
+    # #1: Forgot password must NOT send tokens or reactivate SUSPENDED / PENDING users
+    pend_inv = unauth_client.post(
+        "/api/v1/industrial/auth/invites",
+        headers=yard_hdrs,
+        json={"email": "pending.op@metro-porto.example.test", "full_name": "Pending Op", "role": "operator"},
+    )
+    assert pend_inv.status_code == 200, pend_inv.text
+    rst_pend = unauth_client.post(
+        "/api/v1/industrial/auth/forgot-password",
+        json={"email": "pending.op@metro-porto.example.test"},
+    )
+    assert rst_pend.status_code == 200
+    assert rst_pend.json().get("reset_token_dev_only") is None
+
+    # #4: Cross-tenant PENDING invite hijack returns 409
+    other_yard_hdrs = auth_headers_for(
+        role="yard",
+        email="other@other-yard.example.test",
+        tenant_id="other_tenant_x",
+        user_scope="TENANT_SCOPED",
+    )
+    hijack = unauth_client.post(
+        "/api/v1/industrial/auth/invites",
+        headers=other_yard_hdrs,
+        json={"email": "pending.op@metro-porto.example.test", "full_name": "Hijacked Op", "role": "operator"},
+    )
+    assert hijack.status_code == 409
+
+    # #5 (Option 1): POST /claims/determine allows admin+insurer ONLY (yard -> 403), and unassigned insurer -> 403
+    assert (
+        unauth_client.post(
+            "/api/v1/industrial/claims/determine",
+            headers=yard_hdrs,
+            json={"claim_id": "CLM-APUTRN01-2020-04", "decision_id": "DR-1", "determination": "APPROVED", "notes": "Yard attempt"},
+        ).status_code
+        == 403
+    )
+
+    # #6: POST /claims blocks cross-tenant asset_id for yard and uses asset tenant for admin
+    store = get_workspace_store()
+    store.tenants.append({"id": "ten_b_audit", "name": "Tenant B Audit", "industry": "Energy", "access": "Active"})
+    store.assets.append({
+        "asset_id": "COMP-B-01",
+        "tenant_id": "ten_b_audit",
+        "tenant": "Tenant B Audit",
+        "type": "Compressor",
+        "profile_id": "metropt3_air_compressor",
+        "components": ["Air Compressor"],
+        "status": "Active",
+    })
+    cross_claim = unauth_client.post(
+        "/api/v1/industrial/claims",
+        headers=yard_hdrs,
+        json={
+            "asset_id": "COMP-B-01",
+            "component_name": "Dryer Valve",
+            "amount_demo_usd": 1000,
+            "incident_start_time": "2025-05-01T00:00:00Z",
+            "incident_end_time": "2025-05-01T06:00:00Z",
+            "assigned_insurer_id": "INS-METRO-01",
+        },
+    )
+    assert cross_claim.status_code == 403
+
+    admin_claim = unauth_client.post(
+        "/api/v1/industrial/claims",
+        headers=admin_hdrs,
+        json={
+            "asset_id": "COMP-B-01",
+            "component_name": "Dryer Valve",
+            "amount_demo_usd": 1500,
+            "incident_start_time": "2025-05-01T00:00:00Z",
+            "incident_end_time": "2025-05-01T06:00:00Z",
+            "assigned_insurer_id": "INS-METRO-01",
+        },
+    )
+    assert admin_claim.status_code == 200, admin_claim.text
+    assert admin_claim.json()["tenant_id"] == "ten_b_audit"
+
+    # #20: Out-of-dataset 2025 claim with no DB telemetry returns empty frames (no APR_18 fallback)
+    tl_empty = unauth_client.get(f"/api/v1/industrial/claims/{admin_claim.json()['claim_id']}/timeline", headers=admin_hdrs)
+    assert tl_empty.status_code == 200
+    assert tl_empty.json()["frames"] == []
+
+    # #9: POST /tenants with duplicate manager email fails with 409 WITHOUT leaving orphan tenant
+    tenants_before = len(store.tenants)
+    dup_tenant = unauth_client.post(
+        "/api/v1/industrial/tenants",
+        headers=admin_hdrs,
+        json={
+            "name": "Orphan Check Tenant",
+            "industry": "Logistics",
+            "manager_name": "Existing Yard",
+            "manager_email": "yard@metro-porto.example.test",
+        },
+    )
+    assert dup_tenant.status_code == 409
+    assert len(store.tenants) == tenants_before
+
+    # #11 & #8 & #2 & #3: Assigning non-ACTIVE operator rejected; deleting user invalidates JWT & cleans assignments
+    assert (
+        unauth_client.put(
+            "/api/v1/industrial/assets/APU-TRN-03/assignments",
+            headers=yard_hdrs,
+            json={"operator_emails": ["pending.op@metro-porto.example.test"]},
+        ).status_code
+        == 400
+    )
+    acc_op = unauth_client.post(
+        "/api/v1/industrial/auth/accept-invite",
+        json={"token": pend_inv.json()["invite_token"], "password": "PendingOp!2026"},
+    )
+    assert acc_op.status_code == 200
+    op_tok_hdrs = {"Authorization": f"Bearer {acc_op.json()['access_token']}"}
+
+    assert (
+        unauth_client.put(
+            "/api/v1/industrial/assets/APU-TRN-03/assignments",
+            headers=yard_hdrs,
+            json={"operator_emails": ["pending.op@metro-porto.example.test"]},
+        ).status_code
+        == 200
+    )
+
+    # Create user record via POST /users (#18 duplicate check + #2 delete + #11 cleanup)
+    dup_u = unauth_client.post(
+        "/api/v1/industrial/users",
+        headers=yard_hdrs,
+        json={"name": "Dup", "email": "operator@metro-ops.example.test", "role": "operator", "scope": "metro_porto"},
+    )
+    assert dup_u.status_code == 409
+
+    # #8: Direct PENDING -> ACTIVE via PATCH /users/{id} blocked with 400; tenant sync propagates to invite preview
+    pend_sync_inv = unauth_client.post(
+        "/api/v1/industrial/auth/invites",
+        headers=yard_hdrs,
+        json={"email": "pendingsync.op@metro-porto.example.test", "full_name": "Pending Sync Op", "role": "operator"},
+    )
+    assert pend_sync_inv.status_code == 200
+    pend_users = unauth_client.get("/api/v1/industrial/users", headers=admin_hdrs).json()
+    pend_row = next(u for u in pend_users if u["email"] == "pendingsync.op@metro-porto.example.test")
+    assert pend_row["status"].upper() == "PENDING"
+    assert (
+        unauth_client.patch(
+            f"/api/v1/industrial/users/{pend_row['id']}",
+            headers=admin_hdrs,
+            json={"status": "ACTIVE"},
+        ).status_code
+        == 400
+    )
+    # Updating role/tenant while PENDING keeps user_invites in sync (#8)
+    store.tenants.append({"id": "ten_sync_dest", "name": "Tenant Sync Dest", "industry": "Energy", "access": "Active"})
+    assert (
+        unauth_client.patch(
+            f"/api/v1/industrial/users/{pend_row['id']}",
+            headers=admin_hdrs,
+            json={"scope": "ten_sync_dest"},
+        ).status_code
+        == 200
+    )
+    prev_after = unauth_client.get(f"/api/v1/industrial/auth/invites/{pend_sync_inv.json()['invite_token']}")
+    assert prev_after.status_code == 200
+    assert prev_after.json()["tenant_id"] == "ten_sync_dest"
+
+    # #3: Admin updates active user tenant -> active JWT immediately sees updated tenant on /auth/me
+    store.tenants.append({"id": "ten_c_sync", "name": "Tenant C Sync", "industry": "Energy", "access": "Active"})
+    created_temp = unauth_client.post(
+        "/api/v1/industrial/users",
+        headers=yard_hdrs,
+        json={"name": "Delete Me Op", "email": "deleteme.op@metro-porto.example.test", "role": "operator", "scope": "metro_porto"},
+    )
+    assert created_temp.status_code == 200
+    del_uid = created_temp.json()["id"]
+    get_auth_service()._users["deleteme.op@metro-porto.example.test"] = {
+        "id": "del-1",
+        "user_id": "deleteme.op@metro-porto.example.test",
+        "email": "deleteme.op@metro-porto.example.test",
+        "full_name": "Delete Me Op",
+        "role": "operator",
+        "tenant_id": "metro_porto",
+        "user_scope": "TENANT_SCOPED",
+        "status": "ACTIVE",
+    }
+    del_tok = get_auth_service().create_access_token(
+        get_auth_service().decode_access_token(acc_op.json()["access_token"]).model_copy(
+            update={"email": "deleteme.op@metro-porto.example.test", "user_id": "deleteme.op@metro-porto.example.test"}
+        )
+    )
+    del_hdrs = {"Authorization": f"Bearer {del_tok}"}
+    assert unauth_client.patch(f"/api/v1/industrial/users/{del_uid}", headers=admin_hdrs, json={"scope": "ten_c_sync"}).status_code == 200
+    me_refreshed = unauth_client.get("/api/v1/industrial/auth/me", headers=del_hdrs)
+    assert me_refreshed.status_code == 200
+    assert me_refreshed.json()["tenant_id"] == "ten_c_sync"
+    # Restore tenant_id to metro_porto before assigning to APU-TRN-04
+    assert unauth_client.patch(f"/api/v1/industrial/users/{del_uid}", headers=admin_hdrs, json={"scope": "metro_porto"}).status_code == 200
+    assert unauth_client.get("/api/v1/industrial/assets", headers=del_hdrs).status_code == 200
+
+    assert (
+        unauth_client.put(
+            "/api/v1/industrial/assets/APU-TRN-04/assignments",
+            headers=yard_hdrs,
+            json={"operator_emails": ["deleteme.op@metro-porto.example.test"]},
+        ).status_code
+        == 200
+    )
+    assert unauth_client.delete(f"/api/v1/industrial/users/{del_uid}", headers=admin_hdrs).status_code == 200
+    # Active JWT for deleted user is immediately 401 (#2) and assignment cleared (#11)
+    assert unauth_client.get("/api/v1/industrial/assets", headers=del_hdrs).status_code == 401
+    assign_after = unauth_client.get("/api/v1/industrial/assets/APU-TRN-04/assignments", headers=yard_hdrs)
+    assert "deleteme.op@metro-porto.example.test" not in assign_after.json()["operator_emails"]
+
+    # #12: Operator cannot access claims/timeline/dossier for unassigned assets
+    store.claims.append({
+        "claim_id": "CLM-UNASSIGNED-03",
+        "tenant_id": "metro_porto",
+        "asset_id": "APU-TRN-03",
+        "rental_party": "Metro do Porto",
+        "component": "Air Compressor",
+        "amount_demo_usd": 5000,
+        "status": "Submitted",
+        "incident_start_time": "2020-04-18T00:00:00Z",
+        "incident_end_time": "2020-04-18T23:59:59Z",
+        "lead_in_hours": 24,
+        "assigned_insurer_id": "INS-METRO-01",
+    })
+    op_claims = unauth_client.get("/api/v1/industrial/claims", headers=op_hdrs).json()
+    assert all(c["asset_id"] != "APU-TRN-03" for c in op_claims)
+    assert unauth_client.get("/api/v1/industrial/claims/CLM-UNASSIGNED-03/timeline", headers=op_hdrs).status_code == 403
+    assert unauth_client.get("/api/v1/industrial/claims/CLM-UNASSIGNED-03/dossier", headers=op_hdrs).status_code == 403
+
+    # #13: Blank tenant_id user is NOT visible to yard manager
+    assert _is_yard_visible_user({"role": "operator", "user_scope": "TENANT_SCOPED", "tenant_id": ""}, "metro_porto") is False
+
+    # #14: baseline?version=v2 on APU-TRN-02 does NOT leak APU-TRN-01's BL-APU01-v2
+    assert unauth_client.get("/api/v1/industrial/assets/APU-TRN-02/baseline?version=v2", headers=yard_hdrs).status_code == 404
+
+    # #17: submit-observation defaults tenant_id to current_user.tenant_id
+    obs_res = unauth_client.post(
+        "/api/v1/industrial/evidence/submit-observation",
+        headers=op_tok_hdrs,
+        data={"asset_id": "APU-TRN-03", "submission_type": "OBSERVATION", "notes": "Nominal inspection."},
+    )
+    assert obs_res.status_code == 200, obs_res.text
+    assert obs_res.json()["tenant_id"] == "metro_porto"

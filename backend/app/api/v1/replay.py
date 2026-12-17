@@ -284,7 +284,7 @@ def evaluate_replay(
 def determine_claim(
     req: ClaimDeterminationRequest,
     service: ReplayService = Depends(get_replay_service),
-    current_user: AuthUser = Depends(require_roles("admin", "yard", "insurer")),
+    current_user: AuthUser = Depends(require_roles("admin", "insurer")),
 ):
     """
     Records insurer's own independent note separately from Lotew's Core authority evaluation.
@@ -292,11 +292,10 @@ def determine_claim(
     if current_user.role == "insurer":
         claims = _get_insurer_claims(current_user)
         matched = next((c for c in claims if c.get("claim_id") == req.claim_id), None)
-        assigned_org = matched.get("assigned_insurer_id") if matched else _FALLBACK_CLAIM_INSURER.get(req.claim_id)
-        if not assigned_org or assigned_org != current_user.insurer_org_id:
+        if not matched:
             raise HTTPException(
                 status_code=403,
-                detail=f"Access denied: claim '{req.claim_id}' belongs to another insurer organization.",
+                detail=f"Access denied: claim '{req.claim_id}' is not assigned to your insurer account.",
             )
     stamped_req = req.model_copy(update={"reviewer_user_id": current_user.email})
     try:
@@ -357,6 +356,17 @@ def download_dossier(
             raise HTTPException(
                 status_code=403,
                 detail="Access denied: claim is not assigned to you or your insurer organization.",
+            )
+    elif current_user.role == "operator":
+        from .workspace import _allowed_asset_ids_for_operator, get_workspace_store
+
+        op_store = get_workspace_store()
+        claim_asset = str((matched or {}).get("asset_id") or "")
+        claim_tenant = str((matched or {}).get("tenant_id") or "metro_porto")
+        if claim_tenant != current_user.tenant_id or claim_asset not in _allowed_asset_ids_for_operator(current_user, op_store):
+            raise HTTPException(
+                status_code=403,
+                detail="Access denied: dossier asset is not assigned to your operator account.",
             )
     elif current_user.role != "admin":
         claim_tenant = str((matched or {}).get("tenant_id") or "metro_porto")

@@ -27,7 +27,13 @@ export const YardAssetsPage: React.FC = () => {
     void Promise.all([yardRepository.getYardAssets(), adminRepository.getUsers()])
       .then(([assetList, userList]) => {
         setAssets(assetList);
-        setOperators(userList.filter((u) => u.role.toLowerCase() === 'operator'));
+        setOperators(
+          userList.filter(
+            (u) =>
+              u.role.toLowerCase() === 'operator' &&
+              u.status.toUpperCase() === 'ACTIVE'
+          )
+        );
       })
       .catch((err) => {
         showToast(err instanceof Error ? err.message : 'Unable to load yard assets.', 'alert');
@@ -41,7 +47,12 @@ export const YardAssetsPage: React.FC = () => {
 
   const openAssignModal = (asset: AssetItem) => {
     setAssignTarget(asset);
-    setSelectedEmails([...(asset.assigned_operators || [])]);
+    const activeSet = new Set(operators.map((op) => op.email.trim().toLowerCase()));
+    setSelectedEmails(
+      (asset.assigned_operators || [])
+        .map((e) => e.trim().toLowerCase())
+        .filter((e) => activeSet.has(e))
+    );
   };
 
   const toggleEmail = (email: string) => {

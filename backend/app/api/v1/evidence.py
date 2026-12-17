@@ -176,7 +176,7 @@ async def upload_csv(
     summary="Submit Operator Field Observation, Reading, Photo, Document, Service Record, or Incident Report",
 )
 async def submit_operator_observation(
-    tenant_id: str = Form("metro_porto"),
+    tenant_id: Optional[str] = Form(None),
     asset_id: str = Form(...),
     submission_type: str = Form("OBSERVATION"),
     notes: str = Form(""),
@@ -189,7 +189,8 @@ async def submit_operator_observation(
     current_user: AuthUser = Depends(require_roles("admin", "yard", "operator")),
 ):
     """Routes operator/yard field submissions through Quality Gate validation for assigned assets."""
-    _assert_evidence_access(current_user, tenant_id, asset_id)
+    resolved_tenant = (tenant_id or "").strip() or current_user.tenant_id or "metro_porto"
+    _assert_evidence_access(current_user, resolved_tenant, asset_id)
     file_bytes: Optional[bytes] = None
     file_name: Optional[str] = None
     if file is not None:
@@ -197,7 +198,7 @@ async def submit_operator_observation(
         file_name = file.filename
     try:
         return evidence_service.submit_validated_observation(
-            tenant_id=tenant_id,
+            tenant_id=resolved_tenant,
             asset_id=asset_id,
             submitted_by=current_user.email,
             submission_type=submission_type,

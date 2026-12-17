@@ -111,7 +111,7 @@ export const HandoverBaselinePage: React.FC = () => {
     }
   };
 
-  const v2Clean = baselineV2?.clean_active_windows ?? 3;
+  const v2Clean = baselineV2?.clean_active_windows ?? 0;
   const v2Req = baselineV2?.required_active_windows ?? 6;
   const v2Verified = Boolean(baselineV2?.independently_verified);
 
@@ -187,10 +187,14 @@ export const HandoverBaselinePage: React.FC = () => {
       </div>
 
       <SectionCard
-        title={`Post-Intervention Baseline Review · ${baselineV2?.baseline_id || 'BL-APU01-v2'} (Baseline v1 Preserved)`}
+        title={`Post-Intervention Baseline Review · ${baselineV2?.baseline_id || `BL-${selectedAsset}-v2`} (Baseline v1 Preserved)`}
         extra={
           <StatusTag
-            label={v2Verified ? 'BASELINE V2 VERIFIED' : baselineV2?.maturation_stage || 'STAGE_1_COLLECTING_WINDOWS'}
+            label={
+              v2Verified
+                ? 'BASELINE V2 VERIFIED'
+                : baselineV2?.maturation_stage || 'NOT_INITIATED'
+            }
             tone={v2Verified ? 'green' : 'amber'}
           />
         }
@@ -198,9 +202,11 @@ export const HandoverBaselinePage: React.FC = () => {
         <div className="kv">
           <span>1. Intervention Documented</span>
           <span>
-            {baselineV2?.intervention_documented !== false
-              ? `Yes · ${baselineV2?.intervention_reference || 'Jun 8, 2020 16:00 UTC maintenance intervention'}`
-              : 'Pending documented intervention record'}
+            {baselineV2
+              ? baselineV2.intervention_documented !== false
+                ? `Yes · ${baselineV2.intervention_reference || 'Recorded maintenance intervention'}`
+                : 'Pending documented intervention record'
+              : 'No repair intervention recorded for this asset'}
           </span>
         </div>
         <div className="kv">
@@ -212,9 +218,11 @@ export const HandoverBaselinePage: React.FC = () => {
         <div className="kv">
           <span>3. Inspection / Verification Satisfied</span>
           <span>
-            {baselineV2?.inspection_requirements_satisfied !== false
-              ? 'Satisfied'
-              : 'Pending physical inspection / verification'}
+            {baselineV2
+              ? baselineV2.inspection_requirements_satisfied !== false
+                ? 'Satisfied'
+                : 'Pending physical inspection / verification'
+              : 'Not initiated'}
           </span>
         </div>
         <div className="kv">

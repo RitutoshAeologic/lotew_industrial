@@ -341,11 +341,58 @@ class SupabaseWorkspaceClient:
                 self._table("platform", "user_invites").update({"status": "REVOKED"}).eq("email", norm_email).eq("status", "PENDING").execute()
             except Exception as inv_exc:
                 logger.warning(f"revoke pending invites failed for {norm_email}: {inv_exc}")
-            self.invalidate_cache("users", f"user_auth:{norm_email}")
+            try:
+                self._table("industrial", "operator_asset_assignments").delete().eq("operator_email", norm_email).execute()
+            except Exception as assign_exc:
+                logger.warning(f"cleanup operator assignments failed for {norm_email}: {assign_exc}")
+            self.invalidate_cache("users", f"user_auth:{norm_email}", "operator_asset_assignments:", "assets")
             return True
         except Exception as exc:
             logger.warning(f"delete_user_by_email failed: {exc}")
             return False
+
+    def remove_operator_assignments_by_email(self, email: str) -> bool:
+        if not self._client:
+            return False
+        norm_email = email.strip().lower()
+        try:
+            self._table("industrial", "operator_asset_assignments").delete().eq("operator_email", norm_email).execute()
+            self.invalidate_cache("operator_asset_assignments:", "assets")
+            return True
+        except Exception as exc:
+            logger.warning(f"remove_operator_assignments_by_email failed: {exc}")
+            return False
+
+    def sync_pending_invite_for_email(
+        self,
+        email: str,
+        *,
+        role: str,
+        tenant_id: str,
+        user_scope: str,
+        insurer_org_id: Optional[str],
+    ) -> None:
+        if not self._client:
+            return
+        norm_email = email.strip().lower()
+        try:
+            self._table("platform", "user_invites").update({
+                "role": role,
+                "tenant_id": tenant_id,
+                "user_scope": user_scope,
+                "insurer_org_id": insurer_org_id,
+            }).eq("email", norm_email).eq("status", "PENDING").execute()
+        except Exception as exc:
+            logger.warning(f"sync_pending_invite_for_email failed for {norm_email}: {exc}")
+
+    def revoke_pending_invites_by_email(self, email: str) -> None:
+        if not self._client:
+            return
+        norm_email = email.strip().lower()
+        try:
+            self._table("platform", "user_invites").update({"status": "REVOKED"}).eq("email", norm_email).eq("status", "PENDING").execute()
+        except Exception as exc:
+            logger.warning(f"revoke_pending_invites_by_email failed for {norm_email}: {exc}")
 
     # ── Operator Asset Assignments ────────────────────────────────────────────
 
@@ -990,7 +1037,6 @@ class SupabaseWorkspaceClient:
         try:
             self._table("platform", "users_roles").update({
                 "password_hash": password_hash,
-                "status": "ACTIVE",
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             }).eq("user_id", email.strip().lower()).execute()
             self.invalidate_cache("users", f"user_auth:{email.strip().lower()}")
