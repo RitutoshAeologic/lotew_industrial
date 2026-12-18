@@ -148,50 +148,89 @@ class DynamicCSVAdapter:
         channel_mappings: List[Dict[str, Any]],
         window_seconds: int = 300,
     ) -> Dict[str, Any]:
-        text = raw_bytes.decode("utf-8-sig", errors="replace")
-        reader = csv.DictReader(io.StringIO(text))
-        parsed_rows: List[Dict[str, Any]] = []
-        for idx, raw_row in enumerate(reader):
-            ts = _parse_iso_timestamp(raw_row.get(timestamp_col))
-            if ts is None:
-                continue
-            item: Dict[str, Any] = {"__ts": ts, "__epoch": ts.timestamp()}
-            for m in channel_mappings:
-                csv_col = m.get("csv_col") or m.get("name")
-                ch_name = m.get("channel_name") or m.get("name") or csv_col
-                if not csv_col or not ch_name:
-                    continue
-                raw_val = raw_row.get(csv_col)
-                try:
-                    item[ch_name] = float(raw_val) if raw_val not in (None, "") else None
-                except ValueError:
-                    item[ch_name] = None
-            parsed_rows.append(item)
+        """Vectorized Polars CSV ingestion, window aggregation, ZSTD Parquet export, and DB persistence."""
+        try:
+            raw_df = pl.read_csv(
+                io.BytesIO(raw_bytes),
+                infer_schema_length=500,
+                ignore_errors=True,
+                try_parse_dates=False,
+            )
+        except Exception as exc:
+            raise ValueError(f"Failed to parse CSV: {exc}") from exc
 
-        if not parsed_rows:
+        if raw_df.is_empty() or timestamp_col not in raw_df.columns:
             raise ValueError(f"No valid timestamped rows found using column '{timestamp_col}'.")
 
-        parsed_rows.sort(key=lambda r: r["__epoch"])
+        ts_dtype = raw_df.schema[timestamp_col]
+        if ts_dtype.is_numeric():
+            epoch_expr = pl.col(timestamp_col).cast(pl.Float64, strict=False)
+            ts_expr = (
+                pl.when(epoch_expr > 1e12)
+                .then((epoch_expr * 1000.0).cast(pl.Int64))
+                .otherwise((epoch_expr * 1_000_000.0).cast(pl.Int64))
+                .cast(pl.Datetime("us", "UTC"))
+            )
+        else:
+            raw_ts = pl.col(timestamp_col).cast(pl.Utf8).str.strip_chars()
+            num_ts = raw_ts.cast(pl.Float64, strict=False)
+            epoch_from_str = (
+                pl.when(num_ts > 1e12)
+                .then((num_ts * 1000.0).cast(pl.Int64))
+                .otherwise((num_ts * 1_000_000.0).cast(pl.Int64))
+                .cast(pl.Datetime("us", "UTC"))
+            )
+            ts_expr = pl.coalesce(
+                [
+                    raw_ts.str.to_datetime(time_zone="UTC", strict=False),
+                    raw_ts.str.to_datetime("%Y-%m-%d %H:%M:%S%.f", time_zone="UTC", strict=False),
+                    raw_ts.str.to_datetime("%Y-%m-%d %H:%M:%S", time_zone="UTC", strict=False),
+                    raw_ts.str.to_datetime("%Y/%m/%d %H:%M:%S", time_zone="UTC", strict=False),
+                    raw_ts.str.to_datetime("%d-%m-%Y %H:%M:%S", time_zone="UTC", strict=False),
+                    raw_ts.str.to_datetime("%m/%d/%Y %H:%M:%S", time_zone="UTC", strict=False),
+                    epoch_from_str,
+                ]
+            )
+
+        mapped_pairs: List[tuple] = []
+        seen_ch = set()
+        for m in channel_mappings:
+            csv_col = m.get("csv_col") or m.get("name")
+            ch_name = m.get("channel_name") or m.get("name") or csv_col
+            if not csv_col or not ch_name or ch_name in seen_ch:
+                continue
+            seen_ch.add(ch_name)
+            mapped_pairs.append((csv_col, ch_name))
+
+        select_exprs: List[pl.Expr] = [ts_expr.alias("__ts")]
+        for csv_col, ch_name in mapped_pairs:
+            if csv_col in raw_df.columns:
+                select_exprs.append(pl.col(csv_col).cast(pl.Float64, strict=False).alias(ch_name))
+            else:
+                select_exprs.append(pl.lit(None, dtype=pl.Float64).alias(ch_name))
+
+        df = raw_df.select(select_exprs).filter(pl.col("__ts").is_not_null())
+        if df.is_empty():
+            raise ValueError(f"No valid timestamped rows found using column '{timestamp_col}'.")
+
+        df = df.with_columns((pl.col("__ts").dt.epoch("us").cast(pl.Float64) / 1_000_000.0).alias("__epoch")).sort("__epoch")
+        rows_ingested = df.height
         w_sec = max(10, int(window_seconds))
-        buckets: Dict[int, List[Dict[str, Any]]] = {}
-        base_epoch = parsed_rows[0]["__epoch"]
-        for r in parsed_rows:
-            bucket_idx = int((r["__epoch"] - base_epoch) // w_sec) + 1
-            buckets.setdefault(bucket_idx, []).append(r)
+        base_epoch = float(df["__epoch"][0])
+        df = df.with_columns((((pl.col("__epoch") - base_epoch) // w_sec).cast(pl.Int64) + 1).alias("bucket_idx"))
 
         now_iso = datetime.now(timezone.utc).isoformat()
         file_sha = hashlib.sha256(raw_bytes).hexdigest()
 
         # Store raw CSV slice as ZSTD Parquet in object storage
-        pl_rows = [{k: v for k, v in r.items() if k != "__ts"} for r in parsed_rows]
         parquet_buf = io.BytesIO()
-        pl.DataFrame(pl_rows).write_parquet(parquet_buf, compression="zstd")
+        df.drop(["__ts", "bucket_idx"]).write_parquet(parquet_buf, compression="zstd")
         parquet_bytes = parquet_buf.getvalue()
         parquet_sha = hashlib.sha256(parquet_bytes).hexdigest()
         storage_path = f"telemetry/{tenant_id}/{asset_id}/{profile.profile_id}_{uuid4().hex[:8]}.parquet"
         self.storage.upload(storage_path, parquet_bytes, mime_type="application/octet-stream")
 
-        mapped_names = [m.get("channel_name") or m.get("name") for m in channel_mappings if m.get("channel_name") or m.get("name")]
+        mapped_names = [ch_name for _, ch_name in mapped_pairs]
         unit_by_name = {
             (m.get("channel_name") or m.get("name")): (m.get("unit") or "")
             for m in channel_mappings
@@ -203,24 +242,45 @@ class DynamicCSVAdapter:
             if m.get("channel_name") or m.get("name")
         }
 
+        agg_exprs: List[pl.Expr] = [
+            pl.col("__ts").last().alias("__ev_dt"),
+            pl.len().alias("__sample_count"),
+        ]
+        for ch in mapped_names:
+            agg_exprs.extend([
+                pl.col(ch).mean().alias(f"{ch}__mean"),
+                pl.col(ch).median().alias(f"{ch}__median"),
+                pl.col(ch).min().alias(f"{ch}__min"),
+                pl.col(ch).max().alias(f"{ch}__max"),
+                pl.col(ch).drop_nulls().last().alias(f"{ch}__last"),
+            ])
+
+        agg_df = df.group_by("bucket_idx", maintain_order=True).agg(agg_exprs).sort("bucket_idx")
+
         evidence_rows: List[Dict[str, Any]] = []
         preview_windows: List[Dict[str, Any]] = []
-        for cycle_id, rows in sorted(buckets.items()):
-            ev_dt = rows[-1]["__ts"]
+        for row in agg_df.iter_rows(named=True):
+            cycle_id = int(row["bucket_idx"])
+            ev_dt = row["__ev_dt"]
+            sample_count = int(row["__sample_count"])
             comp_groups: Dict[str, Dict[str, Any]] = {}
             summary_means: Dict[str, Any] = {}
             for ch in mapped_names:
                 comp_key = comp_by_name.get(ch, "primary_system")
                 comp_sensors = comp_groups.setdefault(comp_key, {})
-                vals = [r[ch] for r in rows if r.get(ch) is not None]
-                if vals:
-                    mean_v = round(sum(vals) / len(vals), 4)
+                mean_raw = row.get(f"{ch}__mean")
+                if mean_raw is not None:
+                    mean_v = round(float(mean_raw), 4)
+                    med_raw = row.get(f"{ch}__median")
+                    min_raw = row.get(f"{ch}__min")
+                    max_raw = row.get(f"{ch}__max")
+                    last_raw = row.get(f"{ch}__last")
                     comp_sensors[ch] = {
                         "mean": mean_v,
-                        "median": round(statistics.median(vals), 4),
-                        "min": round(min(vals), 4),
-                        "max": round(max(vals), 4),
-                        "latest": round(vals[-1], 4),
+                        "median": round(float(med_raw if med_raw is not None else mean_raw), 4),
+                        "min": round(float(min_raw if min_raw is not None else mean_raw), 4),
+                        "max": round(float(max_raw if max_raw is not None else mean_raw), 4),
+                        "latest": round(float(last_raw if last_raw is not None else mean_raw), 4),
                         "unit": unit_by_name.get(ch, ""),
                         "status": "VALID",
                     }
@@ -245,7 +305,7 @@ class DynamicCSVAdapter:
                 "measurements": {
                     "components": comp_groups,
                     "cycle_id": cycle_id,
-                    "sample_count": len(rows),
+                    "sample_count": sample_count,
                 },
             }
             evidence_rows.append({
@@ -267,7 +327,7 @@ class DynamicCSVAdapter:
             preview_windows.append({
                 "cycle_id": cycle_id,
                 "event_time": ev_dt.isoformat(),
-                "sample_count": len(rows),
+                "sample_count": sample_count,
                 "channels": summary_means,
             })
 
@@ -285,7 +345,7 @@ class DynamicCSVAdapter:
             "raw_csv_sha256": file_sha,
             "parquet_sha256": parquet_sha,
             "storage_path": storage_path,
-            "rows_ingested": len(parsed_rows),
+            "rows_ingested": rows_ingested,
             "windows_created": len(evidence_rows),
             "persisted_to_supabase": persisted_db,
             "windows_preview": preview_windows[:12],

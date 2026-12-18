@@ -661,12 +661,11 @@ def deactivate_dataset_profile(
     }
 
 
-def _find_duplicate_csv_ingest(
+def _find_duplicate_csv_ingest_by_sha(
     store: WorkspaceStore,
     tenant_id: str,
-    raw_bytes: bytes,
+    csv_sha: str,
 ) -> tuple:
-    csv_sha = hashlib.sha256(raw_bytes).hexdigest()
     clean_tid = tenant_id.strip()
     if not clean_tid:
         return csv_sha, None
@@ -680,6 +679,14 @@ def _find_duplicate_csv_ingest(
     return csv_sha, None
 
 
+def _find_duplicate_csv_ingest(
+    store: WorkspaceStore,
+    tenant_id: str,
+    raw_bytes: bytes,
+) -> tuple:
+    return _find_duplicate_csv_ingest_by_sha(store, tenant_id, hashlib.sha256(raw_bytes).hexdigest())
+
+
 @router.post("/datasets/preview-csv")
 async def preview_custom_csv(
     file: UploadFile = File(...),
@@ -687,13 +694,33 @@ async def preview_custom_csv(
     store: WorkspaceStore = Depends(get_workspace_store),
     _user: AuthUser = Depends(require_roles("admin")),
 ) -> Dict[str, Any]:
-    raw_bytes = await file.read()
+    """Stream-hash the full upload while buffering only the first ~1MB for fast schema preview."""
+    max_preview_bytes = 1024 * 1024
+    hasher = hashlib.sha256()
+    sample_chunks: List[bytes] = []
+    sample_len = 0
+    while True:
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        hasher.update(chunk)
+        if sample_len < max_preview_bytes:
+            take = chunk[: max_preview_bytes - sample_len]
+            sample_chunks.append(take)
+            sample_len += len(take)
+
+    sample_bytes = b"".join(sample_chunks)
+    if sample_len >= max_preview_bytes:
+        last_nl = sample_bytes.rfind(b"\n")
+        if last_nl > 0:
+            sample_bytes = sample_bytes[:last_nl]
+
     try:
-        res = preview_csv_bytes(raw_bytes, filename=file.filename or "dataset.csv")
+        res = preview_csv_bytes(sample_bytes, filename=file.filename or "dataset.csv")
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    csv_sha, dup = _find_duplicate_csv_ingest(store, tenant_id or "", raw_bytes)
+    csv_sha, dup = _find_duplicate_csv_ingest_by_sha(store, tenant_id or "", hasher.hexdigest())
     res["raw_csv_sha256"] = csv_sha
     res["duplicate_for_tenant"] = bool(dup)
     res["duplicate_asset_id"] = dup.get("asset_id") if dup else None

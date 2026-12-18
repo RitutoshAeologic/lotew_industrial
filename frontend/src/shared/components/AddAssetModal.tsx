@@ -21,53 +21,53 @@ export const AddAssetModal: React.FC = () => {
   const [datasets, setDatasets] = useState<DatasetItem[]>([]);
   const [existingAssets, setExistingAssets] = useState<AssetItem[]>([]);
   const [tenantName, setTenantName] = useState('Metro do Porto — Fleet Engineering');
-  const [assetNameSelection, setAssetNameSelection] = useState('Air Compressor');
+  const [assetNameSelection, setAssetNameSelection] = useState('AirCompressor');
   const [customAssetName, setCustomAssetName] = useState('');
   const [profileId, setProfileId] = useState('metropt3_air_compressor');
   const [assetType, setAssetType] = useState('');
-  const [componentSelection, setComponentSelection] = useState('Air Compressor');
+  const [componentSelection, setComponentSelection] = useState('AirCompressor');
   const [customComponentsInput, setCustomComponentsInput] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<{ assetName?: string; assetType?: string; componentName?: string }>({});
 
   const predefinedAssetNames = useMemo(() => {
-    const seen = new Set<string>(['air compressor']);
-    const out: string[] = ['Air Compressor'];
+    const seen = new Set<string>();
+    const out: string[] = [];
     for (const a of existingAssets) {
       const label = (a.asset_name || a.asset_id || '').trim();
       if (!label) continue;
-      const low = label.toLowerCase();
-      if (!seen.has(low)) {
-        seen.add(low);
+      const key = label.replace(/\s+/g, '').toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
         out.push(label);
       }
     }
-    return out;
+    return out.length > 0 ? out : ['AirCompressor'];
   }, [existingAssets]);
 
   const predefinedComponents = useMemo(() => {
-    const seen = new Set<string>(['air compressor']);
-    const out: string[] = ['Air Compressor'];
+    const seen = new Set<string>();
+    const out: string[] = [];
     for (const a of existingAssets) {
       for (const raw of a.components || []) {
         const clean = raw.trim();
         if (!clean) continue;
-        const low = clean.toLowerCase();
-        if (!seen.has(low)) {
-          seen.add(low);
+        const key = clean.replace(/\s+/g, '').toLowerCase();
+        if (!seen.has(key)) {
+          seen.add(key);
           out.push(clean);
         }
       }
     }
-    return out;
+    return out.length > 0 ? out : ['AirCompressor'];
   }, [existingAssets]);
 
   useEffect(() => {
     if (!isOpen) return;
-    setAssetNameSelection('Air Compressor');
+    setAssetNameSelection('AirCompressor');
     setCustomAssetName('');
     setAssetType('');
-    setComponentSelection('Air Compressor');
+    setComponentSelection('AirCompressor');
     setCustomComponentsInput('');
     setErrors({});
     void adminRepository
@@ -99,7 +99,13 @@ export const AddAssetModal: React.FC = () => {
       .catch(() => {});
     void adminRepository
       .getAssets()
-      .then(setExistingAssets)
+      .then((list) => {
+        setExistingAssets(list);
+        const firstAsset = list.map((a) => (a.asset_name || a.asset_id || '').trim()).find(Boolean);
+        const firstComp = list.flatMap((a) => a.components || []).map((c) => c.trim()).find(Boolean);
+        if (firstAsset) setAssetNameSelection(firstAsset);
+        if (firstComp) setComponentSelection(firstComp);
+      })
       .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, defaultTenant]);

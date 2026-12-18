@@ -115,6 +115,7 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
       form.append('tenant_id', tenantId);
       const { data } = await apiClient.post<CsvPreviewResult>(API_ENDPOINTS.datasetPreviewCsv, form, {
         headers: { 'Content-Type': 'multipart/form-data' },
+        timeout: 300000,
       });
       if (data.duplicate_for_tenant) {
         setError(
@@ -224,6 +225,7 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
         asset_name?: string;
       }>(API_ENDPOINTS.datasetIngestCsv(profileId), ingestForm, {
         headers: { 'Content-Type': 'multipart/form-data' },
+        timeout: 300000,
       });
 
       setCreatedAssetId(ingRes.asset_id);

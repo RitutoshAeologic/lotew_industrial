@@ -82,91 +82,32 @@ export const AdminOverviewPage: React.FC = () => {
         />
       </div>
 
-      <div className="split balanced">
-        <div>
-          <SectionCard
-            title="Tenant activity"
-            extra={
-              <button
-                type="button"
-                className="btn"
-                onClick={() => navigate('/admin/tenants')}
-              >
-                View tenants
-              </button>
-            }
+      <SectionCard
+        title="Tenant activity"
+        extra={
+          <button
+            type="button"
+            className="btn"
+            onClick={() => navigate('/admin/tenants')}
           >
-            <DataTable
-              headers={['Tenant', 'Domain', 'Assets', 'Status']}
-              loading={loading}
-              skeletonRows={3}
-              rows={tenants.map((t) => [
-                t.name,
-                t.industry,
-                t.industry.toLowerCase().includes('insurance') || t.id.startsWith('INS-')
-                  ? '—'
-                  : assets.filter((a) => a.tenant === t.name || a.tenant_id === t.id).length,
-                <StatusTag key={t.id} label={t.access} tone={tenantAccessTone(t.access)} />,
-              ])}
-            />
-          </SectionCard>
-        </div>
-
-        <div>
-          <SectionCard
-            title="Active Dataset & Telemetry"
-            extra={
-              <button type="button" className="btn sm" onClick={() => navigate('/admin/datasets')}>
-                Manage datasets
-              </button>
-            }
-          >
-            <div className="row">
-              <b>Active Profile</b>
-              <StatusTag label={overview?.active_dataset || 'MetroPT-3 APU'} tone="blue" />
-            </div>
-            <div className="row">
-              <b>Persistence</b>
-              <StatusTag
-                label={overview?.supabase_connected ? 'Supabase PostgreSQL Synced' : `Fallback (${storageMode})`}
-                tone={overview?.supabase_connected ? 'green' : 'amber'}
-              />
-            </div>
-            <div className="row">
-              <b>Registered Users</b>
-              <span>{overview?.users_count ?? 0}</span>
-            </div>
-          </SectionCard>
-
-          <SectionCard
-            title="Governance Quick Links"
-            extra={
-              <button type="button" className="btn sm" onClick={() => navigate('/admin/users')}>
-                Invite users
-              </button>
-            }
-          >
-            <div className="row">
-              <b>Dataset Onboarding</b>
-              <button type="button" className="btn sm" onClick={() => navigate('/admin/datasets')}>
-                CSV Wizard →
-              </button>
-            </div>
-            <div className="row">
-              <b>Action Standards</b>
-              <button type="button" className="btn sm" onClick={() => navigate('/admin/standards')}>
-                View 4 rules →
-              </button>
-            </div>
-            <div className="row">
-              <b>User &amp; Insurer Governance</b>
-              <button type="button" className="btn sm" onClick={() => navigate('/admin/users')}>
-                Open tabs →
-              </button>
-            </div>
-          </SectionCard>
-        </div>
-      </div>
+            View tenants
+          </button>
+        }
+      >
+        <DataTable
+          headers={['Tenant', 'Domain', 'Assets', 'Status']}
+          loading={loading}
+          skeletonRows={3}
+          rows={tenants.map((t) => [
+            t.name,
+            t.industry,
+            t.industry.toLowerCase().includes('insurance') || t.id.startsWith('INS-')
+              ? '—'
+              : assets.filter((a) => a.tenant === t.name || a.tenant_id === t.id).length,
+            <StatusTag key={t.id} label={t.access} tone={tenantAccessTone(t.access)} />,
+          ])}
+        />
+      </SectionCard>
     </>
   );
 };

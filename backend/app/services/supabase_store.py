@@ -1322,7 +1322,8 @@ class SupabaseWorkspaceClient:
         if not self._client or not rows:
             return False
         try:
-            self._table("industrial", "evidence_streams").insert(rows).execute()
+            for start in range(0, len(rows), 250):
+                self._table("industrial", "evidence_streams").insert(rows[start : start + 250]).execute()
             self.invalidate_cache("evidence_counts", "real_telemetry:", "evidence_window:")
             return True
         except Exception:
