@@ -235,3 +235,165 @@ def test_csv_wizard_duplicate_protection_and_auto_asset_id(client):
     assert ing2.status_code == 200, ing2.text
     assert ing2.json()["asset_id"].startswith("AST-")
     assert ing2.json()["asset_id"] != asset_id_a
+
+
+def test_multi_profile_activation_and_deactivation(unauth_client, auth_headers_for):
+    admin_hdrs = auth_headers_for(role="admin", email="admin@lotew.io")
+    yard_hdrs = auth_headers_for(
+        role="yard",
+        email="yard@metro-porto.example.test",
+        tenant_id="metro_porto",
+        user_scope="TENANT_SCOPED",
+    )
+
+    # Deferred unimported benchmarks are hidden from GET /datasets by default
+    default_ds = unauth_client.get("/api/v1/industrial/datasets", headers=admin_hdrs).json()
+    default_ids = {d["profile_id"] for d in default_ds["datasets"]}
+    assert "metropt3_air_compressor" in default_ids
+    assert {"uci_hydraulic_test_bench", "scania_fleet", "petrobras_3w"}.isdisjoint(default_ids)
+
+    # Create a custom profile (STANDBY) to activate alongside metropt3_air_compressor
+    custom_res = unauth_client.post(
+        "/api/v1/industrial/datasets/profiles",
+        headers=admin_hdrs,
+        json={
+            "display_name": "QA Multi-Active Custom CSV",
+            "asset_class": "CUSTOM_PUMP",
+            "timestamp_col": "timestamp",
+            "window_seconds": 300,
+            "channels": [{"channel_name": "pressure_bar", "unit": "bar", "role": "primary"}],
+            "activate": False,
+        },
+    )
+    assert custom_res.status_code == 200, custom_res.text
+    custom_pid = custom_res.json()["profile"]["profile_id"]
+
+    # Non-admin blocked from activate & deactivate
+    assert unauth_client.post(f"/api/v1/industrial/datasets/{custom_pid}/activate", headers=yard_hdrs).status_code == 403
+    assert unauth_client.post(f"/api/v1/industrial/datasets/{custom_pid}/deactivate", headers=yard_hdrs).status_code == 403
+
+    # Activate custom profile while keeping metropt3_air_compressor active
+    r_act = unauth_client.post(f"/api/v1/industrial/datasets/{custom_pid}/activate", headers=admin_hdrs)
+    assert r_act.status_code == 200, r_act.text
+    body = r_act.json()
+    assert "metropt3_air_compressor" in body["active_profile_ids"]
+    assert custom_pid in body["active_profile_ids"]
+    assert body["active_profile_id"] == "metropt3_air_compressor"
+
+    # GET /datasets reflects both active profiles and hides deferred benchmarks
+    ds = unauth_client.get("/api/v1/industrial/datasets", headers=admin_hdrs).json()
+    assert "metropt3_air_compressor" in ds["active_profile_ids"]
+    assert custom_pid in ds["active_profile_ids"]
+
+    # Deactivate custom profile -> returns cleanly to STANDBY, metropt3 remains active
+    r_deact = unauth_client.post(f"/api/v1/industrial/datasets/{custom_pid}/deactivate", headers=admin_hdrs)
+    assert r_deact.status_code == 200, r_deact.text
+    assert r_deact.json()["active_profile_ids"] == ["metropt3_air_compressor"]
+
+    # Cannot deactivate the sole remaining active profile
+    r_last = unauth_client.post("/api/v1/industrial/datasets/metropt3_air_compressor/deactivate", headers=admin_hdrs)
+    assert r_last.status_code == 400
+
+
+def test_csv_wizard_combined_primary_components_and_sensor_grouping(client):
+    csv_data = (
+        "timestamp,TP2,LPS,Oil_temperature,DV_pressure\n"
+        "2026-08-01T10:00:00Z,8.4,0,58.2,-0.01\n"
+        "2026-08-01T10:01:00Z,8.5,0,58.4,0.00\n"
+    ).encode("utf-8")
+
+    prof_res = client.post(
+        "/api/v1/industrial/datasets/profiles",
+        json={
+            "display_name": "QA Component Grouped Dataset",
+            "asset_class": "AIR_COMPRESSOR",
+            "timestamp_col": "timestamp",
+            "window_seconds": 300,
+            "channels": [
+                {"channel_name": "TP2", "component": "Air Compressor", "unit": "bar", "role": "primary"},
+                {"channel_name": "LPS", "component": "Air Compressor", "unit": "bool", "role": "state"},
+                {"channel_name": "Oil_temperature", "component": "Oil Cooling Circuit", "unit": "degC", "role": "primary"},
+                {"channel_name": "DV_pressure", "component": "Dryer Towers", "unit": "bar", "role": "secondary"},
+            ],
+        },
+    )
+    assert prof_res.status_code == 200, prof_res.text
+    prof = prof_res.json()["profile"]
+    ch_comp_map = {c["channel"]: c["component"] for c in prof["channels"]}
+    assert ch_comp_map["TP2"] == "Air Compressor"
+    assert ch_comp_map["Oil_temperature"] == "Oil Cooling Circuit"
+
+    ing_res = client.post(
+        f"/api/v1/industrial/datasets/profiles/{prof['profile_id']}/ingest-csv",
+        data={
+            "tenant_id": "metro_porto",
+            "asset_name": "Grouped Compressor Unit",
+            "timestamp_col": "timestamp",
+            "window_seconds": "300",
+            "register_asset": "true",
+            "components_json": '["Air Compressor","Oil Cooling Circuit","Dryer Towers","Pneumatic Panel","Motor","Intake Valve","Separator"]',
+            "channel_mappings_json": (
+                '[{"csv_col":"TP2","channel_name":"TP2","component":"Air Compressor","unit":"bar"},'
+                '{"csv_col":"LPS","channel_name":"LPS","component":"Air Compressor","unit":"bool"},'
+                '{"csv_col":"Oil_temperature","channel_name":"Oil_temperature","component":"Oil Cooling Circuit","unit":"degC"},'
+                '{"csv_col":"DV_pressure","channel_name":"DV_pressure","component":"Dryer Towers","unit":"bar"}]'
+            ),
+        },
+        files={"file": ("grouped_sample.csv", csv_data, "text/csv")},
+    )
+    assert ing_res.status_code == 200, ing_res.text
+    new_aid = ing_res.json()["asset_id"]
+
+    assets = client.get("/api/v1/industrial/assets").json()
+    matched = next(a for a in assets if a["asset_id"] == new_aid)
+    assert len(matched["components"]) == 7
+    assert "Air Compressor" in matched["components"]
+    assert "Separator" in matched["components"]
+
+    tel = client.get(f"/api/v1/industrial/assets/{new_aid}/telemetry").json()
+    assert {c["channel"] for c in tel["channels"]} == {"TP2", "LPS", "Oil_temperature", "DV_pressure"}
+
+
+def test_csv_ingest_derives_asset_and_component_from_dataset_filename(client):
+    csv_data = (
+        b"timestamp,TP2,Oil_temperature\n"
+        b"2026-06-01T10:00:00Z,8.1,52.0\n"
+        b"2026-06-01T10:05:00Z,8.3,53.0\n"
+    )
+    prof_res = client.post(
+        "/api/v1/industrial/datasets/profiles",
+        json={
+            "display_name": "MetroPT3 AirCompressor Default Test",
+            "asset_class": "CUSTOM_INDUSTRIAL_MACHINE",
+            "timestamp_col": "timestamp",
+            "window_seconds": 300,
+            "activate": False,
+            "channels": [
+                {"channel_name": "TP2", "unit": "bar", "role": "primary"},
+                {"channel_name": "Oil_temperature", "unit": "degC", "role": "secondary"},
+            ],
+        },
+    )
+    assert prof_res.status_code == 200, prof_res.text
+    pid = prof_res.json()["profile"]["profile_id"]
+
+    ing_res = client.post(
+        f"/api/v1/industrial/datasets/profiles/{pid}/ingest-csv",
+        data={
+            "tenant_id": "metro_porto",
+            "timestamp_col": "timestamp",
+            "window_seconds": "300",
+            "register_asset": "true",
+            "channel_mappings_json": (
+                '[{"csv_col":"TP2","channel_name":"TP2","unit":"bar"},'
+                '{"csv_col":"Oil_temperature","channel_name":"Oil_temperature","unit":"degC"}]'
+            ),
+        },
+        files={"file": ("MetroPT3(AirCompressor).csv", csv_data, "text/csv")},
+    )
+    assert ing_res.status_code == 200, ing_res.text
+    new_aid = ing_res.json()["asset_id"]
+    assets = client.get("/api/v1/industrial/assets").json()
+    matched = next(a for a in assets if a["asset_id"] == new_aid)
+    assert matched["asset_name"] == "AirCompressor"
+    assert matched["components"] == ["AirCompressor"]

@@ -382,6 +382,9 @@ class DatasetProfileService:
 
     def get_active_profile(self) -> DatasetProfile:
         self._sync_from_supabase()
+        metro = self._profiles.get("metropt3_air_compressor")
+        if metro and metro.is_active:
+            return metro
         for prof in self._profiles.values():
             if prof.is_active:
                 return prof
@@ -406,8 +409,6 @@ class DatasetProfileService:
         """Registers a dynamic user-onboarded CSV dataset profile and persists it to Supabase."""
         profile.source_type = profile.source_type or "CUSTOM_CSV"
         if activate:
-            for prof in self._profiles.values():
-                prof.is_active = False
             profile.is_active = True
             profile.status = "ACTIVE"
         self._profiles[profile.profile_id] = profile
@@ -439,22 +440,43 @@ class DatasetProfileService:
         return profile
 
     def activate_profile(self, profile_id: str) -> DatasetProfile:
+        self._sync_from_supabase()
         if profile_id not in self._profiles:
             raise ValueError(f"Unknown dataset profile: {profile_id}")
-        deferred_ids = {"uci_hydraulic_test_bench", "scania_fleet", "petrobras_3w"}
-        for pid, prof in self._profiles.items():
-            prof.is_active = (pid == profile_id)
-            prof.status = "ACTIVE" if prof.is_active else ("DEFERRED" if pid in deferred_ids else "STANDBY")
+        prof = self._profiles[profile_id]
+        prof.is_active = True
+        prof.status = "ACTIVE"
         if self._supabase:
             try:
-                for pid, prof in self._profiles.items():
-                    self._supabase.schema("platform").table("dataset_profiles").update(
-                        {"is_active": prof.is_active}
-                    ).eq("profile_id", pid).execute()
+                self._supabase.schema("platform").table("dataset_profiles").update(
+                    {"is_active": True, "status": "ACTIVE"}
+                ).eq("profile_id", profile_id).execute()
             except Exception as exc:
                 logger.debug("Supabase dataset_profiles activation skipped: %s", exc)
         self._last_synced_at = time.monotonic()
-        return self._profiles[profile_id]
+        return prof
+
+    def deactivate_profile(self, profile_id: str) -> DatasetProfile:
+        self._sync_from_supabase()
+        if profile_id not in self._profiles:
+            raise ValueError(f"Unknown dataset profile: {profile_id}")
+        prof = self._profiles[profile_id]
+        active_count = sum(1 for p in self._profiles.values() if p.is_active)
+        if prof.is_active and active_count <= 1:
+            raise RuntimeError("At least one dataset profile must remain active.")
+        deferred_ids = {"uci_hydraulic_test_bench", "scania_fleet", "petrobras_3w"}
+        next_status = "DEFERRED" if profile_id in deferred_ids else "STANDBY"
+        prof.is_active = False
+        prof.status = next_status
+        if self._supabase:
+            try:
+                self._supabase.schema("platform").table("dataset_profiles").update(
+                    {"is_active": False, "status": next_status}
+                ).eq("profile_id", profile_id).execute()
+            except Exception as exc:
+                logger.debug("Supabase dataset_profiles deactivation skipped: %s", exc)
+        self._last_synced_at = time.monotonic()
+        return prof
 
 
 _profile_service: Optional[DatasetProfileService] = None

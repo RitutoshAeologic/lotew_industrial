@@ -10,6 +10,7 @@ import { ActionEvaluationCard } from '../shared/components/ActionEvaluationCard'
 import { YardClaimsPage } from '../features/yard/presentation/YardClaimsPage';
 import { yardRepository } from '../features/yard/data/yardRepository';
 import { AdminAssetsPage } from '../features/admin/presentation/AdminAssetsPage';
+import { DatasetsPage } from '../features/admin/presentation/DatasetsPage';
 import { adminRepository } from '../features/admin/data/adminRepository';
 import { AddAssetModal } from '../shared/components/AddAssetModal';
 import type { TelemetryHistoryPoint } from '../core/models/workspace';
@@ -243,8 +244,34 @@ describe('Day 2 UI Refinements & Layout Guards', () => {
       { id: 'metro_porto', name: 'Metro do Porto — Fleet Engineering', industry: 'Rail Pneumatic Fleet', access: 'Active' },
     ]);
     vi.spyOn(adminRepository, 'getDatasets').mockResolvedValue({
-      pilot_enabled: 'metropt3_air_compressor',
+      pilot_enabled: 'MetroPT-3 Air Production Unit (APU)',
       active_profile_id: 'metropt3_air_compressor',
+      profiles: [
+        {
+          profile_id: 'metropt3_air_compressor',
+          display_name: 'MetroPT-3 Air Production Unit (APU)',
+          asset_class: 'AIR_COMPRESSOR',
+          adapter_key: 'metropt3',
+          is_active: true,
+          status: 'ACTIVE',
+          provisional_status: 'PROVISIONAL_ILLUSTRATIVE',
+          channels: [
+            { channel: 'TP2', label: 'TP2', unit: 'bar', component: 'Air Compressor', role: 'primary' },
+            { channel: 'DV_pressure', label: 'DV', unit: 'bar', component: 'Dryer Towers', role: 'secondary' },
+          ],
+          operating_modes: ['LOADED', 'UNLOADED'],
+          chart_primary_channels: ['TP2'],
+          default_thresholds: {},
+          window_config: {
+            sampling_interval_seconds: 10,
+            window_duration_seconds: 300,
+            replay_point_resolution_seconds: 10,
+            gap_threshold_seconds: 60,
+            stale_ttl_seconds: 900,
+          },
+          action_standard_ids: ['STD-COMP-CONT-v1'],
+        },
+      ],
       datasets: [
         {
           profile_id: 'metropt3_air_compressor',
@@ -256,6 +283,26 @@ describe('Day 2 UI Refinements & Layout Guards', () => {
         },
       ],
     });
+    vi.spyOn(adminRepository, 'getAssets').mockResolvedValue([
+      {
+        asset_id: 'APU-TRN-01',
+        asset_name: 'Metro Train Compressor Unit APU-TRN-01 (Trainset 301)',
+        tenant_id: 'metro_porto',
+        tenant: 'Metro do Porto — Fleet Engineering',
+        type: 'Rotary Screw Air Compressor (APU)',
+        components: ['Air Compressor', 'Dryer Towers'],
+        status: 'Active',
+      },
+      {
+        asset_id: 'AST-005-AB12',
+        asset_name: 'Auxiliary Compressor Unit 5',
+        tenant_id: 'metro_porto',
+        tenant: 'Metro do Porto — Fleet Engineering',
+        type: 'Rotary Screw Air Compressor (APU)',
+        components: ['Air Compressor', 'Oil Cooler'],
+        status: 'Active',
+      },
+    ]);
     const createAssetSpy = vi.spyOn(adminRepository, 'createAsset').mockResolvedValue({
       asset_id: 'AST-005-AB12',
       asset_name: 'Auxiliary Compressor Unit 5',
@@ -269,14 +316,22 @@ describe('Day 2 UI Refinements & Layout Guards', () => {
     const { unmount } = render(<AddAssetModal />);
     expect(screen.getByLabelText(/2\. Asset Name \*/i)).toBeTruthy();
     expect(screen.queryByLabelText(/Asset ID \/ Identifier/i)).toBeNull();
+    expect(screen.queryByText(/Telemetry Calibration Container/i)).toBeNull();
 
-    fireEvent.change(screen.getByLabelText(/2\. Asset Name \*/i), {
+    // Select Custom Asset Name & Custom Primary Component(s)
+    fireEvent.click(screen.getByLabelText(/2\. Asset Name \*/i));
+    fireEvent.click(await screen.findByRole('option', { name: /Custom \(enter new asset name\)/i }));
+    fireEvent.change(screen.getByPlaceholderText(/e\.g\. Auxiliary Compressor Unit 5/i), {
       target: { value: 'Auxiliary Compressor Unit 5' },
     });
+
     fireEvent.change(screen.getByLabelText(/3\. Equipment Type \*/i), {
       target: { value: 'Rotary Screw Air Compressor (APU)' },
     });
-    fireEvent.change(screen.getByLabelText(/4\. Primary Component\(s\) \*/i), {
+
+    fireEvent.click(screen.getByLabelText(/4\. Primary Component\(s\) \*/i));
+    fireEvent.click(await screen.findByRole('option', { name: /Custom \(enter new component\(s\)\)/i }));
+    fireEvent.change(screen.getByPlaceholderText(/e\.g\. Air Compressor, Dryer Towers/i), {
       target: { value: 'Air Compressor, Oil Cooler' },
     });
     fireEvent.click(screen.getByRole('button', { name: /Register asset/i }));
@@ -286,8 +341,7 @@ describe('Day 2 UI Refinements & Layout Guards', () => {
         expect.objectContaining({
           asset_name: 'Auxiliary Compressor Unit 5',
           components: ['Air Compressor', 'Oil Cooler'],
-        }),
-        null
+        })
       );
     });
     unmount();
@@ -341,6 +395,71 @@ describe('Day 2 UI Refinements & Layout Guards', () => {
 
     await waitFor(() => {
       expect(appendSpy).toHaveBeenCalledWith('AST-005-AB12', ['Pressure Relief Valve']);
+    });
+
+    vi.restoreAllMocks();
+  });
+
+  it('supports multi-profile activation and deactivation on DatasetsPage', async () => {
+    vi.spyOn(adminRepository, 'getDatasets').mockResolvedValue({
+      pilot_enabled: 'MetroPT-3 Air Production Unit (APU)',
+      active_profile_id: 'metropt3_air_compressor',
+      active_profile_ids: ['metropt3_air_compressor', 'scania_fleet'],
+      datasets: [
+        {
+          profile_id: 'metropt3_air_compressor',
+          name: 'MetroPT-3 Air Production Unit (APU)',
+          tenant: 'Metro do Porto',
+          format: 'CSV',
+          records: '44,518',
+          status: 'PILOT_ENABLED',
+        },
+        {
+          profile_id: 'scania_fleet',
+          name: 'SCANIA Component X Fleet',
+          tenant: 'SCANIA Fleet',
+          format: 'CSV',
+          records: 'Deferred',
+          status: 'ACTIVE',
+        },
+        {
+          profile_id: 'petrobras_3w',
+          name: 'Petrobras 3W Offshore Wells (Deferred)',
+          tenant: 'Petrobras',
+          format: 'Parquet',
+          records: 'Deferred',
+          status: 'DEFERRED',
+        },
+      ],
+    });
+    const actSpy = vi.spyOn(adminRepository, 'activateProfile').mockResolvedValue({
+      status: 'ACTIVATED',
+      active_profile_id: 'metropt3_air_compressor',
+      active_profile_ids: ['metropt3_air_compressor', 'scania_fleet', 'petrobras_3w'],
+    });
+    const deactSpy = vi.spyOn(adminRepository, 'deactivateProfile').mockResolvedValue({
+      status: 'DEACTIVATED',
+      active_profile_id: 'metropt3_air_compressor',
+      active_profile_ids: ['metropt3_air_compressor'],
+    });
+
+    render(<DatasetsPage />);
+    await screen.findByText('MetroPT-3 Air Production Unit (APU)');
+
+    // Two active profiles show two Deactivate buttons; inactive shows Activate
+    const deactBtns = screen.getAllByRole('button', { name: 'Deactivate' });
+    expect(deactBtns).toHaveLength(2);
+    const actBtn = screen.getByRole('button', { name: 'Activate' });
+
+    fireEvent.click(actBtn);
+    await waitFor(() => {
+      expect(actSpy).toHaveBeenCalledWith('petrobras_3w');
+    });
+
+    const refreshedDeactBtns = await screen.findAllByRole('button', { name: 'Deactivate' });
+    fireEvent.click(refreshedDeactBtns[1]);
+    await waitFor(() => {
+      expect(deactSpy).toHaveBeenCalledWith('scania_fleet');
     });
 
     vi.restoreAllMocks();

@@ -25,7 +25,8 @@ export interface AdminRepository {
   getTenants(options?: GetTenantsOptions): Promise<TenantItem[]>;
   createTenant(req: TenantCreateRequest): Promise<TenantItem>;
   getDatasets(): Promise<DatasetsResponse>;
-  activateProfile?(profileId: string): Promise<{ status: string; active_profile_id: string }>;
+  activateProfile(profileId: string): Promise<{ status: string; active_profile_id: string; active_profile_ids?: string[] }>;
+  deactivateProfile(profileId: string): Promise<{ status: string; active_profile_id: string; active_profile_ids?: string[] }>;
   getAssets(tenantName?: string): Promise<AssetItem[]>;
   createAsset(req: AssetCreateRequest, zipFile?: File | null): Promise<AssetItem>;
   appendAssetComponents(assetId: string, components: string[]): Promise<AssetItem>;

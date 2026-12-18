@@ -92,6 +92,7 @@ export interface DatasetItem {
 export interface DatasetsResponse {
   pilot_enabled: string;
   active_profile_id?: string;
+  active_profile_ids?: string[];
   active_profile?: DatasetProfile;
   profiles?: DatasetProfile[];
   episodes?: MetroEpisodeMeta[];

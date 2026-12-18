@@ -10,6 +10,7 @@ from functools import lru_cache
 import hashlib
 import json
 import logging
+import re
 import threading
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
@@ -553,10 +554,21 @@ def create_tenant(
     return t
 
 
+_DEFERRED_BENCHMARK_PROFILE_IDS = {"uci_hydraulic_test_bench", "scania_fleet", "petrobras_3w"}
+
+
 @router.get("/datasets")
-def list_datasets(store: WorkspaceStore = Depends(get_workspace_store)) -> Dict[str, Any]:
+def list_datasets(
+    include_deferred: bool = Query(False),
+    store: WorkspaceStore = Depends(get_workspace_store),
+) -> Dict[str, Any]:
     prof_svc = get_dataset_profile_service()
     profiles = prof_svc.list_profiles(include_deferred=True)
+    if not include_deferred:
+        profiles = [
+            p for p in profiles
+            if p.profile_id not in _DEFERRED_BENCHMARK_PROFILE_IDS and str(p.status or "").upper() != "DEFERRED"
+        ]
     active = prof_svc.get_active_profile()
     ev_stats = store.sb.count_evidence_streams() if store.sb.connected else None
     ev_count = ev_stats["total"] if ev_stats else 0
@@ -597,6 +609,7 @@ def list_datasets(store: WorkspaceStore = Depends(get_workspace_store)) -> Dict[
     return {
         "pilot_enabled": active.display_name,
         "active_profile_id": active.profile_id,
+        "active_profile_ids": [p.profile_id for p in profiles if p.is_active],
         "active_profile": active.model_dump(mode="json"),
         "profiles": [p.model_dump(mode="json") for p in profiles],
         "episodes": list(METROPT_EPISODES.values()),
@@ -614,10 +627,37 @@ def activate_dataset_profile(
         activated = prof_svc.activate_profile(profile_id)
     except ValueError as ve:
         raise HTTPException(status_code=404, detail=str(ve))
+    all_profiles = prof_svc.list_profiles(include_deferred=True)
+    primary = prof_svc.get_active_profile()
     return {
         "status": "ACTIVATED",
-        "active_profile_id": activated.profile_id,
+        "profile_id": activated.profile_id,
+        "active_profile_id": primary.profile_id,
+        "active_profile_ids": [p.profile_id for p in all_profiles if p.is_active],
         "active_profile": activated.model_dump(mode="json"),
+    }
+
+
+@router.post("/datasets/{profile_id}/deactivate")
+def deactivate_dataset_profile(
+    profile_id: str,
+    _user: AuthUser = Depends(require_roles("admin")),
+) -> Dict[str, Any]:
+    prof_svc = get_dataset_profile_service()
+    try:
+        deactivated = prof_svc.deactivate_profile(profile_id)
+    except ValueError as ve:
+        raise HTTPException(status_code=404, detail=str(ve))
+    except RuntimeError as re_err:
+        raise HTTPException(status_code=400, detail=str(re_err))
+    all_profiles = prof_svc.list_profiles(include_deferred=True)
+    primary = prof_svc.get_active_profile()
+    return {
+        "status": "DEACTIVATED",
+        "profile_id": deactivated.profile_id,
+        "active_profile_id": primary.profile_id,
+        "active_profile_ids": [p.profile_id for p in all_profiles if p.is_active],
+        "active_profile": primary.model_dump(mode="json"),
     }
 
 
@@ -706,7 +746,7 @@ def save_custom_dataset_profile(
                 channel=name,
                 label=str(ch.get("label") or name),
                 unit=unit,
-                component="primary_system",
+                component=str(ch.get("component") or "primary_system").strip() or "primary_system",
                 role=role,
                 safe_min=safe_min,
                 safe_max=safe_max,
@@ -751,6 +791,22 @@ def save_custom_dataset_profile(
     }
 
 
+def _derive_dataset_entity_name(filename: Optional[str], fallback: Optional[str] = None) -> str:
+    """Derive a default asset/component name from a dataset filename (e.g. MetroPT3(AirCompressor).csv -> AirCompressor)."""
+    raw_name = (filename or "").strip().rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+    stem = re.sub(r"\.[^.]+$", "", raw_name).strip()
+    if stem and stem.lower() not in {"dataset", "upload", "data", "telemetry"}:
+        parens = [p.strip() for p in re.findall(r"\(([^)]+)\)", stem) if p.strip() and not p.strip().isdigit()]
+        if parens:
+            cleaned = re.sub(r"[_-]+", " ", parens[0]).strip()
+            if cleaned:
+                return cleaned
+        cleaned_stem = re.sub(r"[_-]+", " ", stem).strip()
+        if cleaned_stem:
+            return cleaned_stem
+    return (fallback or "").strip()
+
+
 @router.post("/datasets/profiles/{profile_id}/ingest-csv")
 async def ingest_custom_csv_for_profile(
     profile_id: str,
@@ -761,6 +817,7 @@ async def ingest_custom_csv_for_profile(
     asset_type: str = Form("Custom Industrial Machine"),
     timestamp_col: str = Form("timestamp"),
     channel_mappings_json: str = Form("[]"),
+    components_json: Optional[str] = Form(None),
     window_seconds: int = Form(300),
     register_asset: bool = Form(True),
     store: WorkspaceStore = Depends(get_workspace_store),
@@ -780,6 +837,7 @@ async def ingest_custom_csv_for_profile(
             detail=f"This exact CSV dataset has already been imported for tenant '{clean_tenant_id}' (asset: {dup_csv.get('asset_id')}).",
         )
 
+    derived_dataset_name = _derive_dataset_entity_name(file.filename, fallback=prof.display_name)
     existing_assets = _list_assets_raw(store, include_deferred=True)
     existing_ids_lower = {str(x.get("asset_id") or "").strip().lower() for x in existing_assets if x.get("asset_id")}
     explicit_asset_id = (asset_id or "").strip()
@@ -794,14 +852,19 @@ async def ingest_custom_csv_for_profile(
             )
         resolved_asset_id = explicit_asset_id
     else:
-        if not (asset_name or "").strip() and not (asset_type or "").strip():
+        if not (asset_name or "").strip() and not derived_dataset_name and not (asset_type or "").strip():
             raise HTTPException(status_code=400, detail="Target asset name is required.")
         resolved_asset_id = _generate_unique_asset_id(existing_ids_lower)
         while store.sb.connected and store.sb.asset_id_exists(resolved_asset_id):
             existing_ids_lower.add(resolved_asset_id.lower())
             resolved_asset_id = _generate_unique_asset_id(existing_ids_lower)
 
-    resolved_asset_name = (asset_name or "").strip() or (asset_type or "").strip() or resolved_asset_id
+    resolved_asset_name = (
+        (asset_name or "").strip()
+        or derived_dataset_name
+        or (asset_type or "").strip()
+        or resolved_asset_id
+    )
 
     try:
         parsed_map = json.loads(channel_mappings_json) if channel_mappings_json else []
@@ -835,7 +898,29 @@ async def ingest_custom_csv_for_profile(
     }
 
     if register_asset:
-        comp_names = [m.get("channel_name") or m.get("name") for m in parsed_map if m.get("channel_name") or m.get("name")]
+        resolved_components: List[str] = []
+        if components_json:
+            try:
+                raw_comps = json.loads(components_json)
+                if isinstance(raw_comps, list):
+                    seen_c = set()
+                    for item in raw_comps:
+                        clean_c = str(item).strip()
+                        if clean_c and clean_c.lower() not in seen_c:
+                            seen_c.add(clean_c.lower())
+                            resolved_components.append(clean_c)
+            except json.JSONDecodeError:
+                pass
+        if not resolved_components:
+            seen_mapped = set()
+            for m in parsed_map:
+                mc = str(m.get("component") or "").strip()
+                if mc and mc.lower() != "primary_system" and mc.lower() not in seen_mapped:
+                    seen_mapped.add(mc.lower())
+                    resolved_components.append(mc)
+        if not resolved_components:
+            default_component = derived_dataset_name or resolved_asset_name
+            resolved_components = [default_component] if default_component else ["AirCompressor"]
         asset_row = {
             "asset_id": resolved_asset_id,
             "asset_name": resolved_asset_name,
@@ -844,7 +929,7 @@ async def ingest_custom_csv_for_profile(
             "type": asset_type.strip() or prof.display_name,
             "profile_id": prof.profile_id,
             "operating_context": prof.operating_modes[0] if prof.operating_modes else "LOADED",
-            "components": comp_names[:6] or ["Primary System"],
+            "components": resolved_components,
             "status": "Active",
             "last": f"CSV Ingest · {res['windows_created']} windows",
         }

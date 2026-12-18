@@ -35,6 +35,21 @@ interface DatasetOnboardingWizardProps {
   onClose: () => void;
 }
 
+function deriveDatasetEntityName(filename: string): string {
+  const stem = filename.replace(/\.[^.]+$/i, '').trim();
+  if (!stem || ['dataset', 'upload', 'data', 'telemetry'].includes(stem.toLowerCase())) {
+    return '';
+  }
+  const parenMatches = [...stem.matchAll(/\(([^)]+)\)/g)]
+    .map((m) => m[1].trim())
+    .filter((val) => val && !/^\d+$/.test(val));
+  if (parenMatches.length > 0) {
+    const cleaned = parenMatches[0].replace(/[_-]+/g, ' ').trim();
+    if (cleaned) return cleaned;
+  }
+  return stem.replace(/[_-]+/g, ' ').trim();
+}
+
 export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = ({
   onComplete,
   onClose,
@@ -110,6 +125,10 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
       setPreview(data);
       const baseTitle = file.name.replace(/\.csv$/i, '').replace(/[_-]+/g, ' ').trim();
       setDisplayName((prev) => prev || baseTitle || 'Custom Industrial Dataset');
+      const derivedEntity = deriveDatasetEntityName(file.name);
+      if (derivedEntity) {
+        setAssetName((prev) => prev || derivedEntity);
+      }
       const tsCol = data.detected_timestamp_col || data.columns[0] || 'timestamp';
       setTimestampCol(tsCol);
       setWindowSeconds(data.suggested_window_seconds || 300);
@@ -154,6 +173,7 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
       setError('Select at least one numeric sensor column to map.');
       return;
     }
+
     setBusy(true);
     setError(null);
     try {

@@ -1,10 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
-import type { DatasetItem, TenantItem } from '../../core/models/workspace';
+import React, { useEffect, useMemo, useState } from 'react';
+import type { AssetItem, DatasetItem, TenantItem } from '../../core/models/workspace';
 import { useAuthStore } from '../../core/store/useAuthStore';
 import { useUiStore } from '../../core/store/useUiStore';
 import { adminRepository } from '../../features/admin/data/adminRepository';
 import { ModalDialog } from './ModalDialog';
 import { SelectField } from './SelectField';
+
+const CUSTOM_OPTION = '__CUSTOM__';
 
 export const AddAssetModal: React.FC = () => {
   const currentUser = useAuthStore((s) => s.user);
@@ -17,22 +19,56 @@ export const AddAssetModal: React.FC = () => {
 
   const [tenants, setTenants] = useState<TenantItem[]>([]);
   const [datasets, setDatasets] = useState<DatasetItem[]>([]);
+  const [existingAssets, setExistingAssets] = useState<AssetItem[]>([]);
   const [tenantName, setTenantName] = useState('Metro do Porto — Fleet Engineering');
-  const [assetName, setAssetName] = useState('');
+  const [assetNameSelection, setAssetNameSelection] = useState('Air Compressor');
+  const [customAssetName, setCustomAssetName] = useState('');
   const [profileId, setProfileId] = useState('metropt3_air_compressor');
   const [assetType, setAssetType] = useState('');
-  const [componentName, setComponentName] = useState('');
-  const [zipFile, setZipFile] = useState<File | null>(null);
+  const [componentSelection, setComponentSelection] = useState('Air Compressor');
+  const [customComponentsInput, setCustomComponentsInput] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<{ assetName?: string; assetType?: string; componentName?: string }>({});
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const predefinedAssetNames = useMemo(() => {
+    const seen = new Set<string>(['air compressor']);
+    const out: string[] = ['Air Compressor'];
+    for (const a of existingAssets) {
+      const label = (a.asset_name || a.asset_id || '').trim();
+      if (!label) continue;
+      const low = label.toLowerCase();
+      if (!seen.has(low)) {
+        seen.add(low);
+        out.push(label);
+      }
+    }
+    return out;
+  }, [existingAssets]);
+
+  const predefinedComponents = useMemo(() => {
+    const seen = new Set<string>(['air compressor']);
+    const out: string[] = ['Air Compressor'];
+    for (const a of existingAssets) {
+      for (const raw of a.components || []) {
+        const clean = raw.trim();
+        if (!clean) continue;
+        const low = clean.toLowerCase();
+        if (!seen.has(low)) {
+          seen.add(low);
+          out.push(clean);
+        }
+      }
+    }
+    return out;
+  }, [existingAssets]);
 
   useEffect(() => {
     if (!isOpen) return;
-    setAssetName('');
+    setAssetNameSelection('Air Compressor');
+    setCustomAssetName('');
     setAssetType('');
-    setComponentName('');
-    setZipFile(null);
+    setComponentSelection('Air Compressor');
+    setCustomComponentsInput('');
     setErrors({});
     void adminRepository
       .getTenants()
@@ -61,6 +97,10 @@ export const AddAssetModal: React.FC = () => {
         setProfileId(preferred);
       })
       .catch(() => {});
+    void adminRepository
+      .getAssets()
+      .then(setExistingAssets)
+      .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, defaultTenant]);
 
@@ -69,10 +109,21 @@ export const AddAssetModal: React.FC = () => {
   };
 
   const handleSubmit = async () => {
+    const resolvedAssetName =
+      assetNameSelection === CUSTOM_OPTION ? customAssetName.trim() : assetNameSelection.trim();
+
+    const finalComponents =
+      componentSelection === CUSTOM_OPTION
+        ? customComponentsInput
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : [componentSelection.trim()].filter(Boolean);
+
     const nextErrors: { assetName?: string; assetType?: string; componentName?: string } = {};
-    if (!assetName.trim()) nextErrors.assetName = 'Asset Name is required.';
+    if (!resolvedAssetName) nextErrors.assetName = 'Asset Name is required.';
     if (!assetType.trim()) nextErrors.assetType = 'Equipment Type is required.';
-    if (!componentName.trim()) nextErrors.componentName = 'Primary Component Name is required.';
+    if (finalComponents.length === 0) nextErrors.componentName = 'Primary Component(s) is required.';
     if (Object.keys(nextErrors).length > 0) {
       setErrors(nextErrors);
       showToast('Please fill in all required asset fields.', 'warning');
@@ -81,23 +132,17 @@ export const AddAssetModal: React.FC = () => {
 
     setSubmitting(true);
     try {
-      const created = await adminRepository.createAsset(
-        {
-          asset_name: assetName.trim(),
-          tenant_name: tenantName,
-          asset_type: assetType.trim(),
-          profile_id: profileId,
-          components: componentName
-            .split(',')
-            .map((s) => s.trim())
-            .filter(Boolean),
-        },
-        zipFile
-      );
+      const created = await adminRepository.createAsset({
+        asset_name: resolvedAssetName,
+        tenant_name: tenantName,
+        asset_type: assetType.trim(),
+        profile_id: profileId,
+        components: finalComponents,
+      });
       setOpen(false);
       bumpRegistryVersion();
       showToast(
-        `Asset ${created.asset_name || assetName.trim()} (${created.asset_id}) saved to Supabase${zipFile ? ` with ${zipFile.name}` : ''}.`,
+        `Asset ${created.asset_name || resolvedAssetName} (${created.asset_id}) saved to Supabase.`,
         'success'
       );
     } catch (err) {
@@ -160,17 +205,32 @@ export const AddAssetModal: React.FC = () => {
           <label className="plabel" htmlFor="modalAssetName">
             2. Asset Name *
           </label>
-          <input
+          <SelectField
             id="modalAssetName"
-            type="text"
-            className="modal-input"
-            placeholder="e.g. Auxiliary Compressor Unit 5"
-            value={assetName}
-            onChange={(e) => {
-              setAssetName(e.target.value);
+            value={assetNameSelection}
+            options={[
+              ...predefinedAssetNames.map((n) => ({ value: n, label: n })),
+              { value: CUSTOM_OPTION, label: 'Custom (enter new asset name)' },
+            ]}
+            onChange={(val) => {
+              setAssetNameSelection(val);
               if (errors.assetName) setErrors((prev) => ({ ...prev, assetName: undefined }));
             }}
           />
+          {assetNameSelection === CUSTOM_OPTION ? (
+            <input
+              id="modalAssetNameCustom"
+              type="text"
+              className="modal-input"
+              style={{ marginTop: 8 }}
+              placeholder="e.g. Auxiliary Compressor Unit 5"
+              value={customAssetName}
+              onChange={(e) => {
+                setCustomAssetName(e.target.value);
+                if (errors.assetName) setErrors((prev) => ({ ...prev, assetName: undefined }));
+              }}
+            />
+          ) : null}
           {errors.assetName ? <div className="form-error">{errors.assetName}</div> : null}
         </div>
 
@@ -202,15 +262,15 @@ export const AddAssetModal: React.FC = () => {
             options={
               datasets.length > 0
                 ? datasets.map((d) => ({
-                    value: d.profile_id || 'metropt3_air_compressor',
-                    label: `${d.name} (${d.status})`,
-                  }))
+                  value: d.profile_id || 'metropt3_air_compressor',
+                  label: `${d.name} (${d.status})`,
+                }))
                 : [
-                    {
-                      value: 'metropt3_air_compressor',
-                      label: 'MetroPT-3 Air Production Unit (PILOT_ENABLED)',
-                    },
-                  ]
+                  {
+                    value: 'metropt3_air_compressor',
+                    label: 'MetroPT-3 Air Production Unit (PILOT_ENABLED)',
+                  },
+                ]
             }
             onChange={(val) => setProfileId(val)}
           />
@@ -220,46 +280,34 @@ export const AddAssetModal: React.FC = () => {
           <label className="plabel" htmlFor="modalComponentType">
             4. Primary Component(s) *
           </label>
-          <input
+          <SelectField
             id="modalComponentType"
-            type="text"
-            className="modal-input"
-            placeholder="e.g. Air Compressor, Dryer Towers, Oil Cooling Circuit"
-            value={componentName}
-            onChange={(e) => {
-              setComponentName(e.target.value);
-              if (errors.componentName)
-                setErrors((prev) => ({ ...prev, componentName: undefined }));
+            value={componentSelection}
+            options={[
+              ...predefinedComponents.map((c) => ({ value: c, label: c })),
+              { value: CUSTOM_OPTION, label: 'Custom (enter new component(s))' },
+            ]}
+            onChange={(val) => {
+              setComponentSelection(val);
+              if (errors.componentName) setErrors((prev) => ({ ...prev, componentName: undefined }));
             }}
           />
-          {errors.componentName ? <div className="form-error">{errors.componentName}</div> : null}
-        </div>
-
-        <div>
-          <label className="plabel" htmlFor="modalZipUpload">5. Telemetry Calibration Container (.ZIP, optional)</label>
-          <div
-            className="dropzone"
-            onClick={() => fileInputRef.current?.click()}
-            role="button"
-            tabIndex={0}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') fileInputRef.current?.click();
-            }}
-          >
-            <div style={{ fontSize: '12.5px', fontWeight: 600 }}>
-              {zipFile
-                ? `✓ Selected: ${zipFile.name} (${(zipFile.size / 1024).toFixed(1)} KB)`
-                : 'Click to choose a .zip sensor package'}
-            </div>
+          {componentSelection === CUSTOM_OPTION ? (
             <input
-              id="modalZipUpload"
-              ref={fileInputRef}
-              type="file"
-              accept=".zip"
-              style={{ display: 'none' }}
-              onChange={(e) => setZipFile(e.target.files?.[0] ?? null)}
+              id="modalComponentTypeCustom"
+              type="text"
+              className="modal-input"
+              style={{ marginTop: 8 }}
+              placeholder="e.g. Air Compressor, Dryer Towers, Oil Cooling Circuit"
+              value={customComponentsInput}
+              onChange={(e) => {
+                setCustomComponentsInput(e.target.value);
+                if (errors.componentName)
+                  setErrors((prev) => ({ ...prev, componentName: undefined }));
+              }}
             />
-          </div>
+          ) : null}
+          {errors.componentName ? <div className="form-error">{errors.componentName}</div> : null}
         </div>
       </div>
     </ModalDialog>

@@ -33,15 +33,28 @@ export const DatasetsPage: React.FC = () => {
   }, [load]);
 
   const handleActivate = async (profileId: string, name: string) => {
-    if (!adminRepository.activateProfile) return;
     setSwitching(profileId);
     try {
       await adminRepository.activateProfile(profileId);
       bumpRegistryVersion();
-      showToast(`Active dataset profile switched to ${name}.`, 'success');
+      showToast(`Activated dataset profile: ${name}.`, 'success');
       load();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to switch dataset profile.', 'alert');
+      showToast(err instanceof Error ? err.message : 'Unable to activate dataset profile.', 'alert');
+    } finally {
+      setSwitching(null);
+    }
+  };
+
+  const handleDeactivate = async (profileId: string, name: string) => {
+    setSwitching(profileId);
+    try {
+      await adminRepository.deactivateProfile(profileId);
+      bumpRegistryVersion();
+      showToast(`Deactivated dataset profile: ${name}.`, 'success');
+      load();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to deactivate dataset profile.', 'alert');
     } finally {
       setSwitching(null);
     }
@@ -49,8 +62,9 @@ export const DatasetsPage: React.FC = () => {
 
   const datasets = data?.datasets || [];
   const activeProf = data?.active_profile;
-  const activeCount = datasets.filter((d) => d.status === 'PILOT_ENABLED' || d.status === 'ACTIVE').length;
-  const deferredCount = datasets.filter((d) => d.status === 'DEFERRED').length;
+  const activeDatasets = datasets.filter((d) => d.status === 'PILOT_ENABLED' || d.status === 'ACTIVE');
+  const activeCount = activeDatasets.length;
+  const standbyCount = datasets.filter((d) => d.status === 'STANDBY').length;
 
   return (
     <>
@@ -66,15 +80,24 @@ export const DatasetsPage: React.FC = () => {
       />
 
       <div className="stats">
-        <StatCard label="Registered profiles" value={datasets.length || 2} subtext="Dataset-agnostic adapters" loading={loading} />
-        <StatCard label="Active profile" value={activeCount} subtext={data?.pilot_enabled || 'MetroPT-3 APU'} loading={loading} />
+        <StatCard label="Registered profiles" value={datasets.length} subtext="Dataset-agnostic adapters" loading={loading} />
+        <StatCard
+          label="Active profile(s)"
+          value={activeCount}
+          subtext={
+            activeCount > 1
+              ? activeDatasets.map((d) => d.name).join(' · ')
+              : data?.pilot_enabled || 'MetroPT-3 APU'
+          }
+          loading={loading}
+        />
         <StatCard
           label="Channels schema"
           value={activeProf?.channels.length ?? 15}
           subtext={activeProf ? `${activeProf.window_config.window_duration_seconds}s eval window` : '5-min windows'}
           loading={loading}
         />
-        <StatCard label="Deferred sources" value={deferredCount} subtext="Preserved inactive" loading={loading} />
+        <StatCard label="Standby profiles" value={standbyCount} subtext="Ready to activate" loading={loading} />
       </div>
 
       <SectionCard
@@ -97,15 +120,42 @@ export const DatasetsPage: React.FC = () => {
                 tone={isActive ? 'green' : ''}
               />,
               d.profile_id ? (
-                <button
-                  key={`btn-${d.profile_id}`}
-                  type="button"
-                  className={isActive ? 'btn' : 'btn primary'}
-                  disabled={isActive || switching === d.profile_id}
-                  onClick={() => void handleActivate(d.profile_id!, d.name)}
-                >
-                  {isActive ? 'Active' : switching === d.profile_id ? 'Switching...' : 'Activate'}
-                </button>
+                isActive ? (
+                  activeCount <= 1 ? (
+                    <button
+                      key={`btn-${d.profile_id}`}
+                      type="button"
+                      className="btn"
+                      style={{ whiteSpace: 'nowrap' }}
+                      disabled
+                      title="At least one dataset profile must remain active"
+                    >
+                      Active
+                    </button>
+                  ) : (
+                    <button
+                      key={`btn-${d.profile_id}`}
+                      type="button"
+                      className="btn"
+                      style={{ whiteSpace: 'nowrap' }}
+                      disabled={switching === d.profile_id}
+                      onClick={() => void handleDeactivate(d.profile_id!, d.name)}
+                    >
+                      {switching === d.profile_id ? 'Updating...' : 'Deactivate'}
+                    </button>
+                  )
+                ) : (
+                  <button
+                    key={`btn-${d.profile_id}`}
+                    type="button"
+                    className="btn primary"
+                    style={{ whiteSpace: 'nowrap' }}
+                    disabled={switching === d.profile_id}
+                    onClick={() => void handleActivate(d.profile_id!, d.name)}
+                  >
+                    {switching === d.profile_id ? 'Updating...' : 'Activate'}
+                  </button>
+                )
               ) : (
                 '—'
               ),

@@ -378,7 +378,9 @@ def test_workspace_crud_and_scenarios_b_c(client: TestClient):
     ds = client.get("/api/v1/industrial/datasets").json()
     assert ds["active_profile_id"] == "metropt3_air_compressor"
     assert "MetroPT-3" in ds["pilot_enabled"]
-    assert len(ds["datasets"]) == 4
+    assert len(ds["datasets"]) >= 1
+    ds_all = client.get("/api/v1/industrial/datasets?include_deferred=true").json()
+    assert len(ds_all["datasets"]) == 4
     assert client.get("/api/v1/industrial/assets/APU-TRN-01/baseline").json()["asset_id"] == "APU-TRN-01"
     assert client.get("/api/v1/industrial/assets/APU-TRN-01/telemetry").json()["source_count"] == 1
     assert len(client.get("/api/v1/industrial/users").json()) >= 4

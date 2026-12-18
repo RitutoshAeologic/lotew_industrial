@@ -39,9 +39,15 @@ export const adminRepositoryApi: AdminRepository = {
     const res = await apiClient.get<DatasetsResponse>(API_ENDPOINTS.datasets);
     return res.data;
   },
-  async activateProfile(profileId: string): Promise<{ status: string; active_profile_id: string }> {
-    const res = await apiClient.post<{ status: string; active_profile_id: string }>(
+  async activateProfile(profileId: string): Promise<{ status: string; active_profile_id: string; active_profile_ids?: string[] }> {
+    const res = await apiClient.post<{ status: string; active_profile_id: string; active_profile_ids?: string[] }>(
       API_ENDPOINTS.datasetActivate(profileId)
+    );
+    return res.data;
+  },
+  async deactivateProfile(profileId: string): Promise<{ status: string; active_profile_id: string; active_profile_ids?: string[] }> {
+    const res = await apiClient.post<{ status: string; active_profile_id: string; active_profile_ids?: string[] }>(
+      API_ENDPOINTS.datasetDeactivate(profileId)
     );
     return res.data;
   },

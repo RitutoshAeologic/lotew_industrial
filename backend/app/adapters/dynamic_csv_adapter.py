@@ -197,14 +197,21 @@ class DynamicCSVAdapter:
             for m in channel_mappings
             if m.get("channel_name") or m.get("name")
         }
+        comp_by_name = {
+            (m.get("channel_name") or m.get("name")): (str(m.get("component") or "primary_system").strip() or "primary_system")
+            for m in channel_mappings
+            if m.get("channel_name") or m.get("name")
+        }
 
         evidence_rows: List[Dict[str, Any]] = []
         preview_windows: List[Dict[str, Any]] = []
         for cycle_id, rows in sorted(buckets.items()):
             ev_dt = rows[-1]["__ts"]
-            comp_sensors: Dict[str, Any] = {}
+            comp_groups: Dict[str, Dict[str, Any]] = {}
             summary_means: Dict[str, Any] = {}
             for ch in mapped_names:
+                comp_key = comp_by_name.get(ch, "primary_system")
+                comp_sensors = comp_groups.setdefault(comp_key, {})
                 vals = [r[ch] for r in rows if r.get(ch) is not None]
                 if vals:
                     mean_v = round(sum(vals) / len(vals), 4)
@@ -236,7 +243,7 @@ class DynamicCSVAdapter:
                     "available_time": now_iso,
                 },
                 "measurements": {
-                    "components": {"primary_system": comp_sensors},
+                    "components": comp_groups,
                     "cycle_id": cycle_id,
                     "sample_count": len(rows),
                 },
