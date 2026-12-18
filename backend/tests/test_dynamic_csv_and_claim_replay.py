@@ -290,9 +290,13 @@ def test_multi_profile_activation_and_deactivation(unauth_client, auth_headers_f
     assert r_deact.status_code == 200, r_deact.text
     assert r_deact.json()["active_profile_ids"] == ["metropt3_air_compressor"]
 
-    # Cannot deactivate the sole remaining active profile
+    # Can deactivate even the sole remaining active profile, then re-activate it cleanly
     r_last = unauth_client.post("/api/v1/industrial/datasets/metropt3_air_compressor/deactivate", headers=admin_hdrs)
-    assert r_last.status_code == 400
+    assert r_last.status_code == 200, r_last.text
+    assert r_last.json()["active_profile_ids"] == []
+    r_react = unauth_client.post("/api/v1/industrial/datasets/metropt3_air_compressor/activate", headers=admin_hdrs)
+    assert r_react.status_code == 200, r_react.text
+    assert "metropt3_air_compressor" in r_react.json()["active_profile_ids"]
 
 
 def test_csv_wizard_combined_primary_components_and_sensor_grouping(client):

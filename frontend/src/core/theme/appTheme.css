@@ -1768,6 +1768,37 @@ a.link-action {
   border-bottom: none;
 }
 
+.datasets-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 1120px) {
+  .datasets-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.dataset-row-selected {
+  background: #f0f6ff;
+  box-shadow: inset 3px 0 0 var(--blue), inset 0 1px 0 #bfdbfe, inset 0 -1px 0 #bfdbfe;
+}
+
+.dataset-row-selected:hover td {
+  background: #e8f1ff;
+}
+
+.dataset-row-dimmed td {
+  opacity: 0.55;
+  transition: opacity 0.15s ease;
+}
+
+.dataset-row-dimmed:hover td {
+  opacity: 0.85;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .shimmer-bar {
     animation: none;

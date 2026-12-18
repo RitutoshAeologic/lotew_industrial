@@ -16,6 +16,7 @@ export const DatasetsPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [switching, setSwitching] = useState<string | null>(null);
   const [wizardOpen, setWizardOpen] = useState(false);
+  const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
 
   const load = useCallback(() => {
     setLoading(true);
@@ -61,10 +62,24 @@ export const DatasetsPage: React.FC = () => {
   };
 
   const datasets = data?.datasets || [];
+  const profiles = data?.profiles || [];
   const activeProf = data?.active_profile;
   const activeDatasets = datasets.filter((d) => d.status === 'PILOT_ENABLED' || d.status === 'ACTIVE');
   const activeCount = activeDatasets.length;
   const standbyCount = datasets.filter((d) => d.status === 'STANDBY').length;
+
+  const defaultSelected = activeDatasets[0] || datasets[0] || null;
+  const effectiveSelectedId =
+    selectedProfileId && datasets.some((d) => (d.profile_id || d.name) === selectedProfileId)
+      ? selectedProfileId
+      : defaultSelected?.profile_id || defaultSelected?.name || null;
+
+  const selectedDataset =
+    datasets.find((d) => (d.profile_id || d.name) === effectiveSelectedId) || defaultSelected;
+  const selectedProfile =
+    profiles.find((p) => p.profile_id === (selectedDataset?.profile_id || effectiveSelectedId)) ||
+    (selectedDataset?.profile_id === activeProf?.profile_id ? activeProf : undefined) ||
+    (datasets.length <= 1 ? activeProf : undefined);
 
   return (
     <>
@@ -85,127 +100,147 @@ export const DatasetsPage: React.FC = () => {
           label="Active profile(s)"
           value={activeCount}
           subtext={
-            activeCount > 1
-              ? activeDatasets.map((d) => d.name).join(' · ')
-              : data?.pilot_enabled || 'MetroPT-3 APU'
+            activeCount === 0
+              ? 'No active profile'
+              : activeCount > 1
+                ? activeDatasets.map((d) => d.name).join(' · ')
+                : activeDatasets[0]?.name || data?.pilot_enabled || 'MetroPT-3 APU'
           }
           loading={loading}
         />
         <StatCard
           label="Channels schema"
-          value={activeProf?.channels.length ?? 15}
-          subtext={activeProf ? `${activeProf.window_config.window_duration_seconds}s eval window` : '5-min windows'}
+          value={selectedProfile?.channels.length ?? activeProf?.channels.length ?? 15}
+          subtext={
+            selectedProfile
+              ? `${selectedProfile.window_config.window_duration_seconds}s eval window`
+              : '5-min windows'
+          }
           loading={loading}
         />
         <StatCard label="Standby profiles" value={standbyCount} subtext="Ready to activate" loading={loading} />
       </div>
 
-      <SectionCard
-        title="Registered dataset profiles"
-        extra={<StatusTag label={activeProf?.provisional_status || 'PROVISIONAL_ILLUSTRATIVE'} tone="amber" />}
-      >
-        <DataTable
-          headers={['Dataset Profile', 'Tenant Scope', 'Format', 'Records', 'Status', 'Action']}
-          loading={loading}
-          rows={datasets.map((d) => {
-            const isActive = d.status === 'PILOT_ENABLED' || d.status === 'ACTIVE';
-            return [
-              d.name,
-              d.tenant,
-              d.format,
-              d.records,
-              <StatusTag
-                key={`st-${d.name}`}
-                label={isActive ? 'Active Profile' : d.status}
-                tone={isActive ? 'green' : ''}
-              />,
-              d.profile_id ? (
-                isActive ? (
-                  activeCount <= 1 ? (
-                    <button
-                      key={`btn-${d.profile_id}`}
-                      type="button"
-                      className="btn"
-                      style={{ whiteSpace: 'nowrap' }}
-                      disabled
-                      title="At least one dataset profile must remain active"
-                    >
-                      Active
-                    </button>
-                  ) : (
-                    <button
-                      key={`btn-${d.profile_id}`}
-                      type="button"
-                      className="btn"
-                      style={{ whiteSpace: 'nowrap' }}
-                      disabled={switching === d.profile_id}
-                      onClick={() => void handleDeactivate(d.profile_id!, d.name)}
-                    >
-                      {switching === d.profile_id ? 'Updating...' : 'Deactivate'}
-                    </button>
-                  )
+      <div className="datasets-split">
+        <SectionCard
+          title="Registered dataset profiles"
+          extra={
+            <StatusTag
+              label={selectedProfile?.provisional_status || activeProf?.provisional_status || 'PROVISIONAL_ILLUSTRATIVE'}
+              tone="amber"
+            />
+          }
+        >
+          <div className="tbl-wrap">
+            <table className="tbl">
+              <thead>
+                <tr>
+                  <th>Tenant Scope</th>
+                  <th>Dataset Profile</th>
+                  <th>Format</th>
+                  <th>Records</th>
+                  <th>Status</th>
+                  <th>Action</th>
+                  <th>Schema</th>
+                </tr>
+              </thead>
+              <tbody>
+                {loading ? (
+                  [0, 1].map((i) => (
+                    <tr key={`ds-sk-${i}`}>
+                      {[0, 1, 2, 3, 4, 5, 6].map((c) => (
+                        <td key={c}>
+                          <span className="shimmer-bar shimmer-cell" />
+                        </td>
+                      ))}
+                    </tr>
+                  ))
+                ) : datasets.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="small muted" style={{ padding: '18px 12px', textAlign: 'center' }}>
+                      No dataset profiles registered.
+                    </td>
+                  </tr>
                 ) : (
-                  <button
-                    key={`btn-${d.profile_id}`}
-                    type="button"
-                    className="btn primary"
-                    style={{ whiteSpace: 'nowrap' }}
-                    disabled={switching === d.profile_id}
-                    onClick={() => void handleActivate(d.profile_id!, d.name)}
-                  >
-                    {switching === d.profile_id ? 'Updating...' : 'Activate'}
-                  </button>
-                )
-              ) : (
-                '—'
-              ),
-            ];
-          })}
-        />
-      </SectionCard>
+                  datasets.map((d) => {
+                    const rowKey = d.profile_id || d.name;
+                    const isActive = d.status === 'PILOT_ENABLED' || d.status === 'ACTIVE';
+                    const isSelected = rowKey === effectiveSelectedId;
+                    return (
+                      <tr
+                        key={rowKey}
+                        className={isSelected ? 'dataset-row-selected' : 'dataset-row-dimmed'}
+                      >
+                        <td>{d.tenant}</td>
+                        <td>{d.name}</td>
+                        <td>{d.format}</td>
+                        <td>{d.records}</td>
+                        <td>
+                          <StatusTag
+                            label={isActive ? 'Active Profile' : d.status}
+                            tone={isActive ? 'green' : ''}
+                          />
+                        </td>
+                        <td>
+                          {d.profile_id ? (
+                            isActive ? (
+                              <button
+                                type="button"
+                                className="btn sm"
+                                style={{ whiteSpace: 'nowrap' }}
+                                disabled={switching === d.profile_id}
+                                onClick={() => void handleDeactivate(d.profile_id!, d.name)}
+                              >
+                                {switching === d.profile_id ? 'Updating...' : 'Deactivate'}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn sm primary"
+                                style={{ whiteSpace: 'nowrap' }}
+                                disabled={switching === d.profile_id}
+                                onClick={() => void handleActivate(d.profile_id!, d.name)}
+                              >
+                                {switching === d.profile_id ? 'Updating...' : 'Activate'}
+                              </button>
+                            )
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className={isSelected ? 'btn sm primary' : 'btn sm'}
+                            style={{ whiteSpace: 'nowrap' }}
+                            aria-pressed={isSelected}
+                            onClick={() => setSelectedProfileId(rowKey)}
+                          >
+                            View schema
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </SectionCard>
 
-      {activeProf ? (
-        <div style={{ display: 'grid', gap: 16 }}>
-          {/* <SectionCard title="Hybrid Window & Provisional Episodes">
-            <div className="split balanced">
-              <div>
-                <div className="kv">
-                  <span>Raw Sampling Cadence</span>
-                  <span>~{activeProf.window_config.sampling_interval_seconds}s native timestamps</span>
-                </div>
-                <div className="kv">
-                  <span>Evaluation Window</span>
-                  <span>{activeProf.window_config.window_duration_seconds}s operational blocks</span>
-                </div>
-                <div className="kv">
-                  <span>Sensor Gap Threshold</span>
-                  <span>&gt; {activeProf.window_config.gap_threshold_seconds}s marks SENSOR_GAP</span>
-                </div>
-                <div className="kv">
-                  <span>Provisional TTL Cap</span>
-                  <span>{activeProf.window_config.stale_ttl_seconds}s (15 min auto-expiry)</span>
-                </div>
-              </div>
-              <div>
-                {(data?.episodes || []).map((ep) => (
-                  <div className="row" key={ep.episode_id}>
-                    <div>
-                      <b>{ep.title}</b>
-                      <div className="small muted">{ep.start_utc.slice(0, 10)} · Baseline {ep.baseline_id}</div>
-                    </div>
-                    <StatusTag label={ep.provisional_status} tone="amber" />
-                  </div>
-                ))}
-              </div>
-            </div>
-          </SectionCard> */}
-
-          <SectionCard title={`Active Schema · ${activeProf.display_name}`}>
+        <SectionCard
+          title={`Active Schema · ${selectedDataset?.name || selectedProfile?.display_name || 'Select a dataset'}`}
+        >
+          {selectedProfile ? (
             <DataTable
-              headers={['Channel', 'Description', 'Unit', 'Role', 'Nominal / Limit']}
-              rows={activeProf.channels.map((ch) => [
-                ch.channel,
-                ch.label,
+              headers={['Sensor / Channel', 'Unit', 'Role', 'Nominal / Limit']}
+              rows={selectedProfile.channels.map((ch) => [
+                <div key={`${selectedProfile.profile_id}-${ch.channel}`}>
+                  <div style={{ fontWeight: 700, fontSize: 13 }}>{ch.channel}</div>
+                  <div className="small muted" style={{ fontWeight: 500 }}>
+                    {ch.label}
+                  </div>
+                </div>,
                 ch.unit,
                 ch.role,
                 ch.safe_loaded
@@ -217,9 +252,13 @@ export const DatasetsPage: React.FC = () => {
                       : 'Monitored',
               ])}
             />
-          </SectionCard>
-        </div>
-      ) : null}
+          ) : (
+            <div className="small muted" style={{ padding: '18px 12px', textAlign: 'center' }}>
+              Click &ldquo;View schema&rdquo; on a dataset profile to inspect its channels.
+            </div>
+          )}
+        </SectionCard>
+      </div>
 
       {wizardOpen ? (
         <DatasetOnboardingWizard

@@ -573,11 +573,16 @@ def list_datasets(
     ev_stats = store.sb.count_evidence_streams() if store.sb.connected else None
     ev_count = ev_stats["total"] if ev_stats else 0
 
+    tenants_by_id = {
+        str(t.get("id") or ""): str(t.get("name") or "")
+        for t in _list_tenants_raw(store)
+        if t.get("id") and t.get("name")
+    }
     tenant_map = {
-        "metropt3_air_compressor": "Metro do Porto — Fleet Engineering",
-        "uci_hydraulic_test_bench": "Hydraulic Demo Lab",
-        "scania_fleet": "SCANIA Commercial Fleet",
-        "petrobras_3w": "Petrobras Offshore Operations",
+        "metropt3_air_compressor": tenants_by_id.get("metro_porto", "Metro do Porto — Fleet Engineering"),
+        "uci_hydraulic_test_bench": tenants_by_id.get("hydraulic_lab", "Hydraulic Demo Lab"),
+        "scania_fleet": tenants_by_id.get("scania_fleet", "SCANIA Commercial Fleet"),
+        "petrobras_3w": tenants_by_id.get("petrobras_3w", "Petrobras Offshore Operations"),
     }
     format_map = {
         "metropt3_air_compressor": "CSV / ZSTD Parquet (~10s raw, 5m windows)",

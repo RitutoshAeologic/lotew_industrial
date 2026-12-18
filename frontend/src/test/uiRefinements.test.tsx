@@ -437,6 +437,54 @@ describe('Day 2 UI Refinements & Layout Guards', () => {
           status: 'DEFERRED',
         },
       ],
+      profiles: [
+        {
+          profile_id: 'metropt3_air_compressor',
+          display_name: 'MetroPT-3 Air Production Unit (APU)',
+          asset_class: 'AIR_COMPRESSOR',
+          adapter_key: 'metropt',
+          is_active: true,
+          status: 'PILOT_ENABLED',
+          provisional_status: 'PROVISIONAL_ILLUSTRATIVE',
+          channels: [
+            { channel: 'TP2', label: 'Compressor Outlet Pressure', component: 'AirCompressor', unit: 'bar', role: 'primary' },
+          ],
+          operating_modes: ['LOADED', 'UNLOADED'],
+          chart_primary_channels: ['TP2'],
+          default_thresholds: {},
+          window_config: {
+            sampling_interval_seconds: 10,
+            window_duration_seconds: 300,
+            gap_threshold_seconds: 60,
+            stale_ttl_seconds: 900,
+            replay_point_resolution_seconds: 50,
+          },
+          action_standard_ids: ['STD-COMP-INSP-v1'],
+        },
+        {
+          profile_id: 'scania_fleet',
+          display_name: 'SCANIA Component X Fleet',
+          asset_class: 'TRUCK_FLEET',
+          adapter_key: 'scania',
+          is_active: true,
+          status: 'ACTIVE',
+          provisional_status: 'PROVISIONAL_ILLUSTRATIVE',
+          channels: [
+            { channel: 'COOLANT_TEMP', label: 'Engine Coolant Temperature', component: 'Engine', unit: 'degC', role: 'primary' },
+          ],
+          operating_modes: ['LOADED'],
+          chart_primary_channels: ['COOLANT_TEMP'],
+          default_thresholds: {},
+          window_config: {
+            sampling_interval_seconds: 10,
+            window_duration_seconds: 300,
+            gap_threshold_seconds: 60,
+            stale_ttl_seconds: 900,
+            replay_point_resolution_seconds: 50,
+          },
+          action_standard_ids: ['STD-COMP-INSP-v1'],
+        },
+      ],
     });
     const actSpy = vi.spyOn(adminRepository, 'activateProfile').mockResolvedValue({
       status: 'ACTIVATED',
@@ -451,6 +499,12 @@ describe('Day 2 UI Refinements & Layout Guards', () => {
 
     render(<DatasetsPage />);
     await screen.findByText('MetroPT-3 Air Production Unit (APU)');
+
+    // Default active dataset schema is shown on the right; clicking View schema switches it
+    expect(screen.getByText('TP2')).toBeTruthy();
+    const viewSchemaBtns = screen.getAllByRole('button', { name: 'View schema' });
+    fireEvent.click(viewSchemaBtns[1]);
+    expect(await screen.findByText('COOLANT_TEMP')).toBeTruthy();
 
     // Two active profiles show two Deactivate buttons; inactive shows Activate
     const deactBtns = screen.getAllByRole('button', { name: 'Deactivate' });

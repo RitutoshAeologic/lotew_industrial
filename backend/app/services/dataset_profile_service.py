@@ -281,7 +281,7 @@ class DatasetProfileService:
     def __init__(self):
         self._profiles: Dict[str, DatasetProfile] = build_default_profiles()
         self._sync_lock = threading.Lock()
-        self._last_synced_at: float = 0.0
+        self._last_synced_at: Optional[float] = None
         self._sync_ttl_seconds: float = 60.0
         self._supabase = None
         settings = get_settings()
@@ -296,10 +296,14 @@ class DatasetProfileService:
         if not self._supabase:
             return
         now = time.monotonic()
-        if not force and (now - self._last_synced_at) < self._sync_ttl_seconds:
+        if not force and self._last_synced_at is not None and (now - self._last_synced_at) < self._sync_ttl_seconds:
             return
         with self._sync_lock:
-            if not force and (time.monotonic() - self._last_synced_at) < self._sync_ttl_seconds:
+            if (
+                not force
+                and self._last_synced_at is not None
+                and (time.monotonic() - self._last_synced_at) < self._sync_ttl_seconds
+            ):
                 return
             self._sync_from_supabase_unlocked()
             self._last_synced_at = time.monotonic()
@@ -461,9 +465,6 @@ class DatasetProfileService:
         if profile_id not in self._profiles:
             raise ValueError(f"Unknown dataset profile: {profile_id}")
         prof = self._profiles[profile_id]
-        active_count = sum(1 for p in self._profiles.values() if p.is_active)
-        if prof.is_active and active_count <= 1:
-            raise RuntimeError("At least one dataset profile must remain active.")
         deferred_ids = {"uci_hydraulic_test_bench", "scania_fleet", "petrobras_3w"}
         next_status = "DEFERRED" if profile_id in deferred_ids else "STANDBY"
         prof.is_active = False
