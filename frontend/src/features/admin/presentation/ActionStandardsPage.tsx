@@ -90,24 +90,24 @@ export const ActionStandardsPage: React.FC = () => {
                 </div>
               ) : null}
 
-              <div className="standard-detail-grid">
-                <div className="standard-detail-item">
+              <ul className="standard-detail-list">
+                <li className="standard-detail-item">
                   <span className="standard-detail-label">Required Evidence</span>
                   <span>{c.requiredEvidence}</span>
-                </div>
-                <div className="standard-detail-item">
+                </li>
+                <li className="standard-detail-item">
                   <span className="standard-detail-label">Alternatives</span>
                   <span>{c.alternatives}</span>
-                </div>
-                <div className="standard-detail-item">
+                </li>
+                <li className="standard-detail-item">
                   <span className="standard-detail-label">WAIT Condition</span>
                   <span>{c.waitCondition}</span>
-                </div>
-                <div className="standard-detail-item">
+                </li>
+                <li className="standard-detail-item">
                   <span className="standard-detail-label">Blocks ACT</span>
                   <span>{c.blocksAct}</span>
-                </div>
-              </div>
+                </li>
+              </ul>
             </div>
           ))}
         </div>
