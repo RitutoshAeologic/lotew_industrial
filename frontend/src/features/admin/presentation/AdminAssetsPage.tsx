@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type { AssetItem } from '../../../core/models/workspace';
 import { useUiStore } from '../../../core/store/useUiStore';
-import { DataTable } from '../../../shared/components/DataTable';
 import { ModalDialog } from '../../../shared/components/ModalDialog';
 import { PageHeader } from '../../../shared/components/PageHeader';
 import { SectionCard } from '../../../shared/components/SectionCard';
@@ -17,6 +16,7 @@ export const AdminAssetsPage: React.FC = () => {
   const [assets, setAssets] = useState<AssetItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
+  const [expandedAssetIds, setExpandedAssetIds] = useState<Record<string, boolean>>({});
 
   const [componentTarget, setComponentTarget] = useState<AssetItem | null>(null);
   const [newComponentsInput, setNewComponentsInput] = useState('');
@@ -119,6 +119,10 @@ export const AdminAssetsPage: React.FC = () => {
     }
   };
 
+  const toggleExpanded = (assetId: string) => {
+    setExpandedAssetIds((prev) => ({ ...prev, [assetId]: !prev[assetId] }));
+  };
+
   const statusTone = (status: string) =>
     status === 'Active' || status === 'OPERATIONAL'
       ? 'green'
@@ -181,40 +185,138 @@ export const AdminAssetsPage: React.FC = () => {
           </div>
         }
       >
-        <DataTable
-          headers={['Asset', 'Tenant', 'Type', 'Components', 'Last activity', 'Status', 'Actions']}
-          columnAlign={['left', 'left', 'left', 'left', 'left', 'center', 'center']}
-          loading={loading}
-          emptyMessage={
-            searchQuery.trim()
-              ? `No assets match "${searchQuery.trim()}".`
-              : 'No assets registered.'
-          }
-          rows={filteredAssets.map((a) => [
-            <div key={`${a.asset_id}-id`}>
-              <b>{a.asset_id}</b>
-              {a.asset_name && a.asset_name !== a.asset_id ? (
-                <div className="small muted">{a.asset_name}</div>
-              ) : null}
-            </div>,
-            a.tenant,
-            a.type,
-            a.components.join(', '),
-            <span key={`${a.asset_id}-last`} className="small muted">
-              {a.last || 'Synced'}
-            </span>,
-            <StatusTag key={a.asset_id} label={a.status} tone={statusTone(a.status)} />,
-            <button
-              key={`${a.asset_id}-addcomp`}
-              type="button"
-              className="btn sm"
-              style={{ whiteSpace: 'nowrap' }}
-              onClick={() => openComponentModal(a)}
-            >
-              ＋ Add component
-            </button>,
-          ])}
-        />
+        <div className="tbl-wrap">
+          <table className="tbl">
+            <thead>
+              <tr>
+                <th>Asset</th>
+                <th>Tenant</th>
+                <th>Type</th>
+                <th style={{ textAlign: 'center' }}>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading ? (
+                [0, 1, 2].map((i) => (
+                  <tr key={`sk-${i}`}>
+                    <td><span className="shimmer-bar shimmer-cell" /></td>
+                    <td><span className="shimmer-bar shimmer-cell" /></td>
+                    <td><span className="shimmer-bar shimmer-cell" /></td>
+                    <td><span className="shimmer-bar shimmer-cell" /></td>
+                  </tr>
+                ))
+              ) : filteredAssets.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="small muted" style={{ padding: '18px 12px', textAlign: 'center' }}>
+                    {searchQuery.trim()
+                      ? `No assets match "${searchQuery.trim()}".`
+                      : 'No assets registered.'}
+                  </td>
+                </tr>
+              ) : (
+                filteredAssets.map((a) => {
+                  const isExpanded = Boolean(expandedAssetIds[a.asset_id]);
+                  const comps = a.components || [];
+                  return (
+                    <React.Fragment key={a.asset_id}>
+                      <tr>
+                        <td>
+                          <b>{a.asset_id}</b>
+                          {a.asset_name && a.asset_name !== a.asset_id ? (
+                            <div className="small muted">{a.asset_name}</div>
+                          ) : null}
+                        </td>
+                        <td>{a.tenant}</td>
+                        <td>{a.type}</td>
+                        <td style={{ textAlign: 'center' }}>
+                          <div className="asset-row-actions">
+                            <button
+                              type="button"
+                              className="btn sm"
+                              style={{ whiteSpace: 'nowrap' }}
+                              onClick={() => openComponentModal(a)}
+                            >
+                              ＋ Add component
+                            </button>
+                            <button
+                              type="button"
+                              className="btn sm asset-expand-btn"
+                              aria-label={
+                                isExpanded
+                                  ? `Collapse components for ${a.asset_id}`
+                                  : `Expand components for ${a.asset_id}`
+                              }
+                              aria-expanded={isExpanded}
+                              onClick={() => toggleExpanded(a.asset_id)}
+                            >
+                              <svg
+                                aria-hidden="true"
+                                width="14"
+                                height="14"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="2.2"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                style={{
+                                  transform: isExpanded ? 'rotate(180deg)' : 'rotate(0deg)',
+                                  transition: 'transform 0.15s ease',
+                                }}
+                              >
+                                <polyline points="6 9 12 15 18 9" />
+                              </svg>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                      {isExpanded ? (
+                        <tr className="asset-expand-row">
+                          <td colSpan={4} className="asset-expand-cell">
+                            <div className="asset-components-panel">
+                              <table className="tbl asset-components-tbl">
+                                <thead>
+                                  <tr>
+                                    <th>Component</th>
+                                    <th>Last activity</th>
+                                    <th style={{ textAlign: 'center' }}>Status</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {comps.length > 0 ? (
+                                    comps.map((comp, compIdx) => (
+                                      <tr key={`${a.asset_id}-${comp}`}>
+                                        <td>
+                                          <b>{comp}</b>
+                                        </td>
+                                        <td className="small muted">
+                                          {compIdx === 0 && a.last ? a.last : 'No activity yet'}
+                                        </td>
+                                        <td style={{ textAlign: 'center' }}>
+                                          <StatusTag label={a.status} tone={statusTone(a.status)} />
+                                        </td>
+                                      </tr>
+                                    ))
+                                  ) : (
+                                    <tr>
+                                      <td colSpan={3} className="small muted" style={{ textAlign: 'center' }}>
+                                        No components assigned.
+                                      </td>
+                                    </tr>
+                                  )}
+                                </tbody>
+                              </table>
+                            </div>
+                          </td>
+                        </tr>
+                      ) : null}
+                    </React.Fragment>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
       </SectionCard>
 
       <ModalDialog

@@ -385,6 +385,12 @@ describe('Day 2 UI Refinements & Layout Guards', () => {
     expect(screen.queryByText('APU-TRN-01')).toBeNull();
     expect(screen.getByText('AST-005-AB12')).toBeTruthy();
 
+    // Expand components container below the asset row
+    expect(screen.queryByText('No activity yet')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Expand components for AST-005-AB12/i }));
+    expect(screen.getByText('Oil Cooler')).toBeTruthy();
+    expect(screen.getAllByText('No activity yet').length).toBeGreaterThan(0);
+
     // Append-only component modal shows locked existing components and no delete option
     fireEvent.click(screen.getByRole('button', { name: /Add component/i }));
     expect(screen.getByText('Existing Components')).toBeTruthy();
