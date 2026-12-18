@@ -24,25 +24,27 @@ export const ActionStandardsPage: React.FC = () => {
       });
   }, [showToast]);
 
-  const rows = ILLUSTRATIVE_STANDARD_ROWS.map((row, idx) => {
-    const keys: ProposedActionType[] = [
-      'INSPECT_COMPRESSOR',
-      'CONTINUE_OPERATION',
-      'POST_REPAIR_RESTART',
-      'ISOLATE_OR_REPAIR',
-    ];
+  const keys: ProposedActionType[] = [
+    'INSPECT_COMPRESSOR',
+    'CONTINUE_OPERATION',
+    'POST_REPAIR_RESTART',
+    'ISOLATE_OR_REPAIR',
+  ];
+
+  const cards = ILLUSTRATIVE_STANDARD_ROWS.map((row, idx) => {
     const rule = backendStandards?.[keys[idx]];
-    if (!rule) return row;
-    return [
-      row[0],
-      `${rule.standard_id} v${rule.version}`,
-      row[2],
-      row[3],
-      `Channels [${rule.required_channels.join(', ')}] · TTL ${rule.freshness_ttl_seconds}s`,
-      rule.requires_independent_inspection ? 'Mandatory distinct provenance_group' : 'Not required',
-      row[6],
-      row[7],
-    ];
+    const title = row[0].replace(/\s*\([^)]*\)\s*$/, '').trim();
+    return {
+      title,
+      standardId: rule ? `${rule.standard_id} · v${rule.version}` : row[1],
+      ttlLabel: rule ? `TTL ${rule.freshness_ttl_seconds}s` : row[4],
+      requiresInspection: rule ? rule.requires_independent_inspection : idx >= 2,
+      channels: rule?.required_channels || [],
+      requiredEvidence: row[2],
+      alternatives: row[3],
+      waitCondition: row[6],
+      blocksAct: row[7],
+    };
   });
 
   return (
@@ -56,33 +58,55 @@ export const ActionStandardsPage: React.FC = () => {
 
       <SectionCard
         title="Versioned action standards"
-        extra={<StatusTag label="PROVISIONAL_ILLUSTRATIVE" tone="amber" />}
+        extra={<StatusTag label="4 Active Rules" tone="green" />}
       >
         <div className="standards-grid">
-          {rows.map((r, idx) => (
+          {cards.map((c, idx) => (
             <div key={`std-card-${idx}`} className="standard-card">
               <div className="standard-card-head">
                 <div>
-                  <b style={{ fontSize: 15 }}>{r[0]}</b>
-                  <div className="small muted mono">{r[1]}</div>
+                  <b style={{ fontSize: 15, display: 'block' }}>{c.title}</b>
+                  <span className="small muted mono">{c.standardId}</span>
                 </div>
-                <StatusTag label="Active Rule" tone="amber" />
+                <div className="standard-meta-row">
+                  <StatusTag label={c.ttlLabel} tone="blue" />
+                  <StatusTag
+                    label={c.requiresInspection ? 'Inspection Required' : 'No Independent Inspection'}
+                    tone={c.requiresInspection ? 'amber' : ''}
+                  />
+                </div>
               </div>
-              <div className="small">
-                <b>Required Evidence:</b> {r[2]}
-              </div>
-              <div className="small">
-                <b>Acceptable Alternatives:</b> {r[3]}
-              </div>
-              <div className="standard-chips">
-                <span className="standard-chip">{r[4]}</span>
-                <span className="standard-chip">{r[5]}</span>
-              </div>
-              <div className="small muted">
-                <b>Timing / WAIT:</b> {r[6]}
-              </div>
-              <div className="small muted">
-                <b>Blocks ACT:</b> {r[7]}
+
+              {c.channels.length > 0 ? (
+                <div className="standard-chips">
+                  <span className="standard-detail-label" style={{ marginRight: 4 }}>
+                    Channels:
+                  </span>
+                  {c.channels.map((ch) => (
+                    <span key={ch} className="standard-chip">
+                      {ch}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+
+              <div className="standard-detail-grid">
+                <div className="standard-detail-item">
+                  <span className="standard-detail-label">Required Evidence</span>
+                  <span>{c.requiredEvidence}</span>
+                </div>
+                <div className="standard-detail-item">
+                  <span className="standard-detail-label">Alternatives</span>
+                  <span>{c.alternatives}</span>
+                </div>
+                <div className="standard-detail-item">
+                  <span className="standard-detail-label">WAIT Condition</span>
+                  <span>{c.waitCondition}</span>
+                </div>
+                <div className="standard-detail-item">
+                  <span className="standard-detail-label">Blocks ACT</span>
+                  <span>{c.blocksAct}</span>
+                </div>
               </div>
             </div>
           ))}

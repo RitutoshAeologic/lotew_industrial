@@ -166,7 +166,7 @@ export const DatasetsPage: React.FC = () => {
 
       {activeProf ? (
         <div style={{ display: 'grid', gap: 16 }}>
-          <SectionCard title="Hybrid Window & Provisional Episodes">
+          {/* <SectionCard title="Hybrid Window & Provisional Episodes">
             <div className="split balanced">
               <div>
                 <div className="kv">
@@ -198,7 +198,7 @@ export const DatasetsPage: React.FC = () => {
                 ))}
               </div>
             </div>
-          </SectionCard>
+          </SectionCard> */}
 
           <SectionCard title={`Active Schema · ${activeProf.display_name}`}>
             <DataTable
