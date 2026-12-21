@@ -13,6 +13,7 @@ import { Callout } from '../../../shared/components/Callout';
 import { OperatingContextBadge } from '../../../shared/components/OperatingContextBadge';
 import { PageHeader } from '../../../shared/components/PageHeader';
 import { SectionCard } from '../../../shared/components/SectionCard';
+import { SelectField } from '../../../shared/components/SelectField';
 import { StatCard } from '../../../shared/components/StatCard';
 import { StatusTag } from '../../../shared/components/StatusTag';
 import { TrendChartSvg } from '../../../shared/components/TrendChartSvg';
@@ -309,31 +310,30 @@ export const LiveFleetPage: React.FC = () => {
             <div className="stream-selector-bar" style={{ gap: '12px', flexWrap: 'wrap', alignItems: 'flex-end' }}>
               <div className="field" style={{ margin: 0, flex: '1 1 260px' }}>
                 <label htmlFor="waveformAssetSelect">COMPRESSOR ASSET</label>
-                <select
+                <SelectField
                   id="waveformAssetSelect"
                   value={liveSelectedAsset}
-                  onChange={(e) => setLiveSelectedAsset(e.target.value)}
-                >
-                  {assetOptions.map((opt) => (
-                    <option key={opt.asset_id} value={opt.asset_id}>
-                      {opt.asset_id} · {opt.type}
-                    </option>
-                  ))}
-                </select>
+                  options={assetOptions.map((opt) => ({
+                    value: opt.asset_id,
+                    label: `${opt.asset_id} · ${opt.type}`,
+                  }))}
+                  onChange={(val) => setLiveSelectedAsset(val)}
+                />
               </div>
               {isMetroProfile ? (
                 <div className="field" style={{ margin: 0, flex: '1 1 240px' }}>
                   <label htmlFor="episodeSelector">METROPT-3 EPISODE</label>
-                  <select
+                  <SelectField
                     id="episodeSelector"
                     value={selectedEpisode}
-                    onChange={(e) => setSelectedEpisode(e.target.value)}
-                  >
-                    <option value="APR_18">Apr 18 Episode (Air Leak)</option>
-                    <option value="JUN_05_08">Jun 5–8 Episode (Air Leak &amp; Maint. Jun 8 16:00)</option>
-                    <option value="JUL_15_16">Jul 15–16 Episode (Air Leak &amp; Maint. Jul 16 00:00)</option>
-                    <option value="FEB_HEALTHY">Feb 1 Normal Operating Period</option>
-                  </select>
+                    options={[
+                      { value: 'APR_18', label: 'Apr 18 Episode (Air Leak)' },
+                      { value: 'JUN_05_08', label: 'Jun 5–8 Episode (Air Leak & Maint. Jun 8 16:00)' },
+                      { value: 'JUL_15_16', label: 'Jul 15–16 Episode (Air Leak & Maint. Jul 16 00:00)' },
+                      { value: 'FEB_HEALTHY', label: 'Feb 1 Normal Operating Period' },
+                    ]}
+                    onChange={(val) => setSelectedEpisode(val)}
+                  />
                 </div>
               ) : null}
             </div>

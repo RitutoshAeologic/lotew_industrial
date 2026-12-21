@@ -129,7 +129,7 @@ export const ROLE_CONFIG: Partial<Record<RoleId, RoleMeta>> = {
     basePath: '/yard',
     nav: [
       { key: 'fleet', path: '/yard/fleet', icon: '▦', label: 'Fleet overview' },
-      { key: 'assets', path: '/yard/assets', icon: '⚙', label: 'My assets' },
+      // { key: 'assets', path: '/yard/assets', icon: '⚙', label: 'My assets' },
       { key: 'baseline', path: '/yard/baseline', icon: '◉', label: 'Commissioning Baseline' },
       { key: 'claims', path: '/yard/claims', icon: '▤', label: 'Incident & claims' },
       { key: 'records', path: '/yard/records', icon: '◷', label: 'Decision records' },
