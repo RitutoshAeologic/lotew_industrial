@@ -132,7 +132,7 @@ export const DatasetsPage: React.FC = () => {
           }
         >
           <div className="tbl-wrap">
-            <table className="tbl">
+            <table className="tbl entity-list-tbl">
               <thead>
                 <tr>
                   <th>Tenant Scope</th>
@@ -141,14 +141,13 @@ export const DatasetsPage: React.FC = () => {
                   <th>Records</th>
                   <th>Status</th>
                   <th>Action</th>
-                  <th>Schema</th>
                 </tr>
               </thead>
               <tbody>
                 {loading ? (
                   [0, 1].map((i) => (
                     <tr key={`ds-sk-${i}`}>
-                      {[0, 1, 2, 3, 4, 5, 6].map((c) => (
+                      {[0, 1, 2, 3, 4, 5].map((c) => (
                         <td key={c}>
                           <span className="shimmer-bar shimmer-cell" />
                         </td>
@@ -157,7 +156,7 @@ export const DatasetsPage: React.FC = () => {
                   ))
                 ) : datasets.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="small muted" style={{ padding: '18px 12px', textAlign: 'center' }}>
+                    <td colSpan={6} className="small muted" style={{ padding: '18px 12px', textAlign: 'center' }}>
                       No dataset profiles registered.
                     </td>
                   </tr>
@@ -169,7 +168,9 @@ export const DatasetsPage: React.FC = () => {
                     return (
                       <tr
                         key={rowKey}
-                        className={isSelected ? 'dataset-row-selected' : 'dataset-row-dimmed'}
+                        className={isSelected ? 'entity-row-selected' : 'entity-row-dimmed'}
+                        aria-selected={isSelected}
+                        onClick={() => setSelectedProfileId(rowKey)}
                       >
                         <td>{d.tenant}</td>
                         <td>{d.name}</td>
@@ -181,7 +182,7 @@ export const DatasetsPage: React.FC = () => {
                             tone={isActive ? 'green' : ''}
                           />
                         </td>
-                        <td>
+                        <td onClick={(e) => e.stopPropagation()}>
                           {d.profile_id ? (
                             isActive ? (
                               <button
@@ -208,17 +209,6 @@ export const DatasetsPage: React.FC = () => {
                             '—'
                           )}
                         </td>
-                        <td>
-                          <button
-                            type="button"
-                            className={isSelected ? 'btn sm primary' : 'btn sm'}
-                            style={{ whiteSpace: 'nowrap' }}
-                            aria-pressed={isSelected}
-                            onClick={() => setSelectedProfileId(rowKey)}
-                          >
-                            View schema
-                          </button>
-                        </td>
                       </tr>
                     );
                   })
@@ -229,32 +219,38 @@ export const DatasetsPage: React.FC = () => {
         </SectionCard>
 
         <SectionCard
-          title={`Active Schema · ${selectedDataset?.name || selectedProfile?.display_name || 'Select a dataset'}`}
+          title={`Active Schema · ${selectedDataset?.name || selectedProfile?.display_name || 'Loading...'}`}
         >
-          {selectedProfile ? (
+          {loading || selectedProfile ? (
             <DataTable
               headers={['Sensor / Channel', 'Unit', 'Role', 'Nominal / Limit']}
-              rows={selectedProfile.channels.map((ch) => [
-                <div key={`${selectedProfile.profile_id}-${ch.channel}`}>
-                  <div style={{ fontWeight: 700, fontSize: 13 }}>{ch.channel}</div>
-                  <div className="small muted" style={{ fontWeight: 500 }}>
-                    {ch.label}
-                  </div>
-                </div>,
-                ch.unit,
-                ch.role,
-                ch.safe_loaded
-                  ? `${ch.safe_loaded[0]}–${ch.safe_loaded[1]} ${ch.unit}`
-                  : ch.safe_max !== null && ch.safe_max !== undefined
-                    ? `<= ${ch.safe_max} ${ch.unit}`
-                    : ch.fault_value !== null && ch.fault_value !== undefined
-                      ? `Fault when == ${ch.fault_value}`
-                      : 'Monitored',
-              ])}
+              loading={loading}
+              skeletonRows={5}
+              rows={
+                selectedProfile
+                  ? selectedProfile.channels.map((ch) => [
+                      <div key={`${selectedProfile.profile_id}-${ch.channel}`}>
+                        <div style={{ fontWeight: 700, fontSize: 13 }}>{ch.channel}</div>
+                        <div className="small muted" style={{ fontWeight: 500 }}>
+                          {ch.label}
+                        </div>
+                      </div>,
+                      ch.unit,
+                      ch.role,
+                      ch.safe_loaded
+                        ? `${ch.safe_loaded[0]}–${ch.safe_loaded[1]} ${ch.unit}`
+                        : ch.safe_max !== null && ch.safe_max !== undefined
+                          ? `<= ${ch.safe_max} ${ch.unit}`
+                          : ch.fault_value !== null && ch.fault_value !== undefined
+                            ? `Fault when == ${ch.fault_value}`
+                            : 'Monitored',
+                    ])
+                  : []
+              }
             />
           ) : (
             <div className="small muted" style={{ padding: '18px 12px', textAlign: 'center' }}>
-              Click &ldquo;View schema&rdquo; on a dataset profile to inspect its channels.
+              Select a dataset profile to inspect its channels.
             </div>
           )}
         </SectionCard>

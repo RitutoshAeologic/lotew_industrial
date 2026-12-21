@@ -115,7 +115,6 @@ export const ROLE_CONFIG: Partial<Record<RoleId, RoleMeta>> = {
     basePath: '/admin',
     nav: [
       { key: 'overview', path: '/admin/overview', icon: '▦', label: 'Overview' },
-      { key: 'tenants', path: '/admin/tenants', icon: '▣', label: 'Tenant directory' },
       { key: 'datasets', path: '/admin/datasets', icon: '⇧', label: 'Datasets & imports' },
       { key: 'assets', path: '/admin/assets', icon: '⚙', label: 'Assets & components' },
       { key: 'standards', path: '/admin/standards', icon: '☷', label: 'Actions & standards' },

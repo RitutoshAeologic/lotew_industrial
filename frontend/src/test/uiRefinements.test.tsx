@@ -385,9 +385,7 @@ describe('Day 2 UI Refinements & Layout Guards', () => {
     expect(screen.queryByText('APU-TRN-01')).toBeNull();
     expect(screen.getByText('AST-005-AB12')).toBeTruthy();
 
-    // Expand components container below the asset row
-    expect(screen.queryByText('No activity yet')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /Expand components for AST-005-AB12/i }));
+    // Components panel on the right displays components for the selected asset
     expect(screen.getByText('Oil Cooler')).toBeTruthy();
     expect(screen.getAllByText('No activity yet').length).toBeGreaterThan(0);
 
@@ -500,10 +498,9 @@ describe('Day 2 UI Refinements & Layout Guards', () => {
     render(<DatasetsPage />);
     await screen.findByText('MetroPT-3 Air Production Unit (APU)');
 
-    // Default active dataset schema is shown on the right; clicking View schema switches it
+    // Default active dataset schema is shown on the right; clicking a row switches it
     expect(screen.getByText('TP2')).toBeTruthy();
-    const viewSchemaBtns = screen.getAllByRole('button', { name: 'View schema' });
-    fireEvent.click(viewSchemaBtns[1]);
+    fireEvent.click(screen.getByText('SCANIA Component X Fleet'));
     expect(await screen.findByText('COOLANT_TEMP')).toBeTruthy();
 
     // Two active profiles show two Deactivate buttons; inactive shows Activate
