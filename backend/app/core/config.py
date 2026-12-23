@@ -91,6 +91,10 @@ class Settings(BaseSettings):
         default="",
         validation_alias="METROPT_DATA_DIR",
     )
+    SEED_DEMO_DATA: bool = Field(
+        default=True,
+        validation_alias="SEED_DEMO_DATA",
+    )
 
     # ── Invite-Only JWT Authentication & Role Access ───────────────────────────
     JWT_SECRET_KEY: str = Field(

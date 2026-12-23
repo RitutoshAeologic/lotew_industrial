@@ -110,11 +110,11 @@ export const DatasetsPage: React.FC = () => {
         />
         <StatCard
           label="Channels schema"
-          value={selectedProfile?.channels.length ?? activeProf?.channels.length ?? 15}
+          value={selectedProfile?.channels.length ?? activeProf?.channels.length ?? 0}
           subtext={
             selectedProfile
               ? `${selectedProfile.window_config.window_duration_seconds}s eval window`
-              : '5-min windows'
+              : 'No active schema'
           }
           loading={loading}
         />
@@ -219,7 +219,13 @@ export const DatasetsPage: React.FC = () => {
         </SectionCard>
 
         <SectionCard
-          title={`Active Schema · ${selectedDataset?.name || selectedProfile?.display_name || 'Loading...'}`}
+          title={
+            loading
+              ? 'Active Schema · Loading...'
+              : selectedDataset?.name || selectedProfile?.display_name
+                ? `Active Schema · ${selectedDataset?.name || selectedProfile?.display_name}`
+                : 'Active Schema'
+          }
         >
           {loading || selectedProfile ? (
             <DataTable

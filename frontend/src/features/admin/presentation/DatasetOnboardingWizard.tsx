@@ -70,6 +70,9 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
   const [assetName, setAssetName] = useState('');
   const [activateProfile, setActivateProfile] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [ingestPhase, setIngestPhase] = useState<'idle' | 'profile' | 'uploading' | 'processing' | 'done'>('idle');
+  const [ingestProgress, setIngestProgress] = useState(0);
+  const [ingestStatusText, setIngestStatusText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [savedProfileId, setSavedProfileId] = useState<string | null>(null);
   const [createdAssetId, setCreatedAssetId] = useState<string | null>(null);
@@ -177,6 +180,10 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
 
     setBusy(true);
     setError(null);
+    setIngestPhase('profile');
+    setIngestProgress(6);
+    setIngestStatusText('Creating dataset profile & channel schema...');
+    let processingTimer: number | null = null;
     try {
       const { data: profRes } = await apiClient.post<{ profile: { profile_id: string } }>(
         API_ENDPOINTS.datasetCustomProfiles,
@@ -198,6 +205,9 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
 
       const profileId = profRes.profile.profile_id;
       setSavedProfileId(profileId);
+      setIngestPhase('uploading');
+      setIngestProgress(10);
+      setIngestStatusText('Uploading CSV telemetry to server...');
 
       const ingestForm = new FormData();
       ingestForm.append('file', file);
@@ -226,7 +236,35 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
       }>(API_ENDPOINTS.datasetIngestCsv(profileId), ingestForm, {
         headers: { 'Content-Type': 'multipart/form-data' },
         timeout: 300000,
+        onUploadProgress: (evt) => {
+          const total = evt.total || file.size || 0;
+          if (total > 0) {
+            const ratio = Math.min(1, evt.loaded / total);
+            const pct = Math.round(10 + ratio * 55);
+            setIngestProgress(pct);
+            const loadedMb = (evt.loaded / (1024 * 1024)).toFixed(1);
+            const totalMb = (total / (1024 * 1024)).toFixed(1);
+            if (ratio < 1) {
+              setIngestPhase('uploading');
+              setIngestStatusText(`Uploading CSV telemetry (${loadedMb} / ${totalMb} MB)...`);
+            } else if (processingTimer === null) {
+              setIngestPhase('processing');
+              setIngestStatusText('Parsing CSV & persisting operational windows to Supabase...');
+              processingTimer = window.setInterval(() => {
+                setIngestProgress((prev) => (prev < 94 ? prev + 1 : prev));
+              }, 700);
+            }
+          }
+        },
       });
+
+      if (processingTimer !== null) {
+        window.clearInterval(processingTimer);
+        processingTimer = null;
+      }
+      setIngestPhase('done');
+      setIngestProgress(100);
+      setIngestStatusText(`Completed: ${ingRes.rows_ingested.toLocaleString()} rows into ${ingRes.windows_created.toLocaleString()} windows.`);
 
       setCreatedAssetId(ingRes.asset_id);
       setCreatedAssetName(ingRes.asset_name || assetName.trim());
@@ -236,6 +274,11 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
       setStep(3);
       await onComplete();
     } catch (err) {
+      if (processingTimer !== null) {
+        window.clearInterval(processingTimer);
+      }
+      setIngestPhase('idle');
+      setIngestProgress(0);
       setError(getErrorMessage(err));
     } finally {
       setBusy(false);
@@ -243,8 +286,24 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
   };
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="csvWizardTitle">
-      <div className="modal-card wide">
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="csvWizardTitle"
+      onClick={(e) => {
+        if (!busy && e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
+      onKeyDown={(e) => {
+        if (busy && e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }}
+    >
+      <div className="modal-card wide" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <div>
             <h3 id="csvWizardTitle">Onboard New CSV Dataset &amp; Column Mapper</h3>
@@ -252,10 +311,56 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
               Step {step} of 3 · Parse CSV telemetry headers, configure operational windowing, and persist to Supabase.
             </p>
           </div>
-          <button type="button" className="btn sm" onClick={onClose}>
+          <button type="button" className="btn sm" disabled={busy} onClick={onClose}>
             Close
           </button>
         </div>
+
+        {busy && ingestPhase !== 'idle' ? (
+          <div
+            role="progressbar"
+            aria-valuenow={ingestProgress}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            style={{
+              padding: '12px 14px',
+              borderRadius: 10,
+              background: '#eff6ff',
+              border: '1px solid #bfdbfe',
+              display: 'grid',
+              gap: 8,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 13 }}>
+              <strong style={{ color: '#1e3a8a' }}>{ingestStatusText || 'Ingesting dataset...'}</strong>
+              <span className="mono" style={{ fontWeight: 700, color: '#1d4ed8' }}>
+                {ingestProgress}%
+              </span>
+            </div>
+            <div
+              style={{
+                width: '100%',
+                height: 8,
+                borderRadius: 999,
+                background: '#dbeafe',
+                overflow: 'hidden',
+              }}
+            >
+              <div
+                style={{
+                  width: `${ingestProgress}%`,
+                  height: '100%',
+                  borderRadius: 999,
+                  background: '#2563eb',
+                  transition: 'width 240ms ease',
+                }}
+              />
+            </div>
+            <div className="small muted">
+              Please wait — fields and modal close are locked until ingestion completes.
+            </div>
+          </div>
+        ) : null}
 
         {error ? (
           <div className="auth-alert err" role="alert">
@@ -264,11 +369,15 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
         ) : null}
 
         {step === 1 ? (
-          <div style={{ display: 'grid', gap: 12 }}>
+          <fieldset
+            disabled={busy}
+            style={{ border: 0, margin: 0, padding: 0, minWidth: 0, display: 'grid', gap: 12, opacity: busy ? 0.72 : 1 }}
+          >
             <div className="field">
               <label htmlFor="csvTenantStep1Select">Target tenant workspace *</label>
               <SelectField
                 id="csvTenantStep1Select"
+                disabled={busy}
                 value={tenantId}
                 options={
                   tenants.length > 0
@@ -301,18 +410,21 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
               modifying any UI code.
             </div>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button type="button" className="btn" onClick={onClose}>
+              <button type="button" className="btn" disabled={busy} onClick={onClose}>
                 Cancel
               </button>
               <button type="button" className="btn primary" disabled={busy || !file} onClick={handlePreview}>
                 {busy ? 'Inspecting CSV...' : 'Inspect CSV Columns →'}
               </button>
             </div>
-          </div>
+          </fieldset>
         ) : null}
 
         {step === 2 && preview ? (
-          <div style={{ display: 'grid', gap: 14 }}>
+          <fieldset
+            disabled={busy}
+            style={{ border: 0, margin: 0, padding: 0, minWidth: 0, display: 'grid', gap: 14, opacity: busy ? 0.72 : 1 }}
+          >
             <div className="form-grid-2">
               <div className="field">
                 <label htmlFor="profileDisplayName">Dataset profile name</label>
@@ -334,6 +446,7 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
                 <label htmlFor="csvTimestampCol">Timestamp column</label>
                 <SelectField
                   id="csvTimestampCol"
+                  disabled={busy}
                   value={timestampCol}
                   options={preview.columns.map((c) => ({
                     value: c,
@@ -360,6 +473,7 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
                 <label htmlFor="csvTenantId">Target tenant ID</label>
                 <SelectField
                   id="csvTenantId"
+                  disabled={busy}
                   value={tenantId}
                   options={
                     tenants.length > 0
@@ -441,6 +555,7 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
                       <td>
                         <SelectField
                           ariaLabel={`Role for ${m.csv_col}`}
+                          disabled={busy}
                           style={{ padding: '6px 28px 6px 8px', fontSize: '12px', minWidth: '105px' }}
                           value={m.role}
                           options={[
@@ -498,14 +613,14 @@ export const DatasetOnboardingWizard: React.FC<DatasetOnboardingWizardProps> = (
             </label>
 
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <button type="button" className="btn" onClick={() => setStep(1)}>
+              <button type="button" className="btn" disabled={busy} onClick={() => setStep(1)}>
                 ← Back
               </button>
               <button type="button" className="btn primary" disabled={busy} onClick={handleSaveAndIngest}>
                 {busy ? 'Saving & Ingesting Windows...' : 'Save Profile & Ingest CSV →'}
               </button>
             </div>
-          </div>
+          </fieldset>
         ) : null}
 
         {step === 3 ? (

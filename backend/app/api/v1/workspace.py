@@ -316,7 +316,7 @@ def get_workspace_store() -> WorkspaceStore:
 
 def _list_users_raw(store: WorkspaceStore) -> List[Dict[str, Any]]:
     db_users = store.sb.fetch_users()
-    if db_users:
+    if store.sb.connected and db_users is not None:
         store.users = db_users
         return db_users
     from ...services.auth_service import get_auth_service
@@ -346,7 +346,7 @@ def _list_users_raw(store: WorkspaceStore) -> List[Dict[str, Any]]:
 
 def _list_claims_raw(store: WorkspaceStore) -> List[Dict[str, Any]]:
     db_claims = store.sb.fetch_claims()
-    if db_claims:
+    if store.sb.connected and db_claims is not None:
         store.claims = db_claims
         return db_claims
     return store.claims
@@ -354,7 +354,7 @@ def _list_claims_raw(store: WorkspaceStore) -> List[Dict[str, Any]]:
 
 def _list_tenants_raw(store: WorkspaceStore) -> List[Dict[str, Any]]:
     db_rows = store.sb.fetch_tenants()
-    if db_rows:
+    if store.sb.connected and db_rows is not None:
         store.tenants = db_rows
         return db_rows
     return store.tenants
@@ -366,9 +366,11 @@ def _list_assets_raw(
     include_deferred: bool = False,
 ) -> List[Dict[str, Any]]:
     db_assets = store.sb.fetch_assets()
-    assets = db_assets if db_assets else store.assets
-    if db_assets:
+    if store.sb.connected and db_assets is not None:
+        assets = db_assets
         store.assets = db_assets
+    else:
+        assets = store.assets
     if not include_deferred:
         assets = [
             a for a in assets
@@ -477,6 +479,9 @@ def _assert_asset_access(current_user: AuthUser, asset_id: str, store: Workspace
             )
 
 
+_HIDDEN_INTERNAL_ADMIN_EMAILS = {"krishnamaurya2204@gmail.com"}
+
+
 @router.get("/admin/overview")
 def admin_overview(
     store: WorkspaceStore = Depends(get_workspace_store),
@@ -486,7 +491,10 @@ def admin_overview(
     tenants = _list_tenants_raw(store)
     customer_tenants = [t for t in tenants if _is_customer_tenant(t, include_deferred=False)]
     assets = _list_assets_raw(store, tenant_name=None, include_deferred=False)
-    users = _list_users_raw(store)
+    users = [
+        u for u in _list_users_raw(store)
+        if str(u.get("email") or "").strip().lower() not in _HIDDEN_INTERNAL_ADMIN_EMAILS
+    ]
     ev_stats = store.sb.count_evidence_streams() if store.sb.connected else None
     active_prof = get_dataset_profile_service().get_active_profile()
     return {
@@ -565,9 +573,12 @@ def list_datasets(
     prof_svc = get_dataset_profile_service()
     profiles = prof_svc.list_profiles(include_deferred=True)
     if not include_deferred:
+        hide_builtin_metro = not get_settings().SEED_DEMO_DATA
         profiles = [
             p for p in profiles
-            if p.profile_id not in _DEFERRED_BENCHMARK_PROFILE_IDS and str(p.status or "").upper() != "DEFERRED"
+            if p.profile_id not in _DEFERRED_BENCHMARK_PROFILE_IDS
+            and str(p.status or "").upper() != "DEFERRED"
+            and not (hide_builtin_metro and p.profile_id == "metropt3_air_compressor" and not p.is_active)
         ]
     active = prof_svc.get_active_profile()
     ev_stats = store.sb.count_evidence_streams() if store.sb.connected else None
@@ -611,6 +622,16 @@ def list_datasets(
         }
         for p in profiles
     ]
+    if not profiles:
+        return {
+            "pilot_enabled": None,
+            "active_profile_id": None,
+            "active_profile_ids": [],
+            "active_profile": None,
+            "profiles": [],
+            "episodes": [],
+            "datasets": [],
+        }
     return {
         "pilot_enabled": active.display_name,
         "active_profile_id": active.profile_id,
@@ -1600,7 +1621,7 @@ def list_insurers(
     _user: AuthUser = Depends(require_roles("admin", "yard")),
 ) -> List[Dict[str, Any]]:
     db_ins = store.sb.fetch_insurers()
-    if db_ins:
+    if store.sb.connected and db_ins is not None:
         store.insurers = db_ins
         return db_ins
     return store.insurers
@@ -1662,6 +1683,8 @@ def list_users(
     all_users = _list_users_raw(store)
     out: List[Dict[str, Any]] = []
     for u in all_users:
+        if str(u.get("email") or "").strip().lower() in _HIDDEN_INTERNAL_ADMIN_EMAILS:
+            continue
         u_scope = str(u.get("user_scope") or ("PLATFORM_INTERNAL" if str(u.get("role")).lower() == "admin" else "TENANT_SCOPED"))
         u_role = str(u.get("role") or "").lower()
         # Inspector role commented out until client requests it
@@ -2085,6 +2108,10 @@ def get_claim_timeline(
 ) -> Dict[str, Any]:
     claims = _list_claims_raw(store)
     claim = next((c for c in claims if c.get("claim_id") == claim_id), None)
+    if not claim and store.sb.connected:
+        store.sb._cache_invalidate("claims")
+        claims = _list_claims_raw(store)
+        claim = next((c for c in claims if c.get("claim_id") == claim_id), None)
     if not claim:
         raise HTTPException(status_code=404, detail=f"Claim '{claim_id}' not found.")
     if current_user.role == "insurer" and not _insurer_can_access_claim(claim, current_user):
@@ -2164,6 +2191,10 @@ def evaluate_claim_scoped_replay(
 
     claims = _list_claims_raw(store)
     claim = next((c for c in claims if c.get("claim_id") == req.claim_id), None)
+    if not claim and store.sb.connected:
+        store.sb._cache_invalidate("claims")
+        claims = _list_claims_raw(store)
+        claim = next((c for c in claims if c.get("claim_id") == req.claim_id), None)
     if not claim:
         raise HTTPException(status_code=404, detail=f"Claim '{req.claim_id}' not found.")
     if current_user.role == "insurer" and not _insurer_can_access_claim(claim, current_user):

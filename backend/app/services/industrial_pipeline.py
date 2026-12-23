@@ -17,6 +17,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
+from ..core.config import get_settings
 from ..core.database import DatabaseService
 from ..models.authority import (
     ActionEvaluationRequest,
@@ -151,7 +152,8 @@ class IndustrialPipelineService:
         self._seed_action_standards_db()
         self._last_block_hash: str = self.authority_engine.genesis_hash
         self._next_block_index: int = 1
-        self._seed_initial_records()
+        if get_settings().SEED_DEMO_DATA:
+            self._seed_initial_records()
         self.sync_from_database()
 
     def sync_from_database(self) -> None:

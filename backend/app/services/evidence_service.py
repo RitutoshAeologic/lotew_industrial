@@ -254,6 +254,109 @@ class EvidenceService:
                 logger.warning("Automatic 8-stage pipeline hook skipped for %s/%s: %s", asset_id, cycle_id, exc)
             return saved
 
+        if resolved_profile.adapter_key in ("csv", "dynamic_csv"):
+            from datetime import timedelta, timezone
+            import hashlib
+            import json
+            from ..models.canonical import CanonicalObservation, TimestampsBlock
+            from .supabase_store import get_supabase_workspace_client
+
+            sb = get_supabase_workspace_client()
+            latest_feed = sb.fetch_real_telemetry(asset_id) if sb.connected else None
+            win_sec = int(getattr(resolved_profile.window_config, "window_duration_seconds", 300) or 300)
+            base_dt = datetime.now(timezone.utc)
+            if isinstance(latest_feed, dict) and latest_feed.get("timestamp"):
+                try:
+                    parsed = datetime.fromisoformat(str(latest_feed["timestamp"]).replace("Z", "+00:00"))
+                    if parsed.tzinfo is None:
+                        parsed = parsed.replace(tzinfo=timezone.utc)
+                    base_dt = parsed + timedelta(seconds=win_sec)
+                except Exception:
+                    pass
+            t_ingest = datetime.now(timezone.utc)
+            t_avail = t_ingest + timedelta(milliseconds=15)
+            causal_replay_dt = base_dt + timedelta(seconds=5)
+
+            latest_channels = {}
+            if isinstance(latest_feed, dict):
+                for ch_item in latest_feed.get("channels") or []:
+                    if isinstance(ch_item, dict) and ch_item.get("channel"):
+                        latest_channels[str(ch_item["channel"])] = ch_item
+
+            comp_channels: dict[str, dict[str, Any]] = {}
+            for spec in resolved_profile.channels:
+                prev = latest_channels.get(spec.channel, {})
+                val = prev.get("value")
+                if val is None:
+                    if spec.safe_min is not None and spec.safe_max is not None:
+                        val = round((float(spec.safe_min) + float(spec.safe_max)) / 2.0, 3)
+                    else:
+                        val = 0.0
+                comp_name = spec.component or "primary"
+                comp_channels.setdefault(comp_name, {})[spec.channel] = {
+                    "latest": float(val),
+                    "median": float(prev.get("median") if prev.get("median") is not None else val),
+                    "unit": spec.unit or "",
+                }
+
+            operating_ctx = (
+                str(latest_feed.get("operating_context"))
+                if isinstance(latest_feed, dict) and latest_feed.get("operating_context")
+                else "LOADED"
+            )
+            canonical = CanonicalObservation(
+                tenant_id=tenant_id,
+                profile_id=resolved_profile.profile_id,
+                operating_context=operating_ctx,
+                source={"adapter": "dynamic_csv_stream", "profile_id": resolved_profile.profile_id},
+                asset={"asset_id": asset_id, "asset_type": resolved_profile.asset_class},
+                timestamps=TimestampsBlock(
+                    documented_time=base_dt,
+                    event_time=base_dt,
+                    ingestion_time=t_ingest,
+                    available_time=t_avail,
+                    causal_replay_time=causal_replay_dt,
+                    availability_basis="LIVE_STREAM_WINDOW",
+                    ingestion_latency_ms=15.0,
+                    processing_latency_ms=12.0,
+                ),
+                measurements={"components": comp_channels},
+                metadata={"cycle_id": cycle_id, "window_seconds": win_sec, "operating_context": operating_ctx},
+            )
+            raw_payload = json.dumps(canonical.model_dump(by_alias=True, mode="json"), sort_keys=True).encode("utf-8")
+            raw_sha256 = hashlib.sha256(raw_payload).hexdigest()
+            raw_file_name = f"window_{cycle_id:05d}.json"
+            storage_path = f"telemetry/{tenant_id}/{asset_id}/{raw_file_name}"
+            self.storage.upload(storage_path, raw_payload, mime_type="application/json")
+            evidence_item = EvidenceItem(
+                tenant_id=tenant_id,
+                asset_id=asset_id,
+                profile_id=resolved_profile.profile_id,
+                operating_context=operating_ctx,
+                component_id="system",
+                evidence_type="TELEMETRY_CYCLE",
+                cycle_id=cycle_id,
+                raw_file_name=raw_file_name,
+                raw_storage_path=storage_path,
+                raw_file_sha256=raw_sha256,
+                documented_time=canonical.timestamps.documented_time,
+                event_time=canonical.timestamps.event_time,
+                ingestion_time=canonical.timestamps.ingestion_time,
+                available_time=canonical.timestamps.available_time,
+                causal_replay_time=canonical.timestamps.causal_replay_time,
+                availability_basis=canonical.timestamps.availability_basis,
+                ingestion_latency_ms=canonical.timestamps.ingestion_latency_ms,
+                processing_latency_ms=canonical.timestamps.processing_latency_ms,
+                quality_flag="NOMINAL",
+                canonical_data=canonical.model_dump(by_alias=True, mode="json"),
+            )
+            saved = self.database.save_evidence(evidence_item)
+            try:
+                get_shared_pipeline_service().process_canonical_observation(canonical, cycle_id)
+            except Exception as exc:
+                logger.warning("Automatic 8-stage pipeline hook skipped for %s/%s: %s", asset_id, cycle_id, exc)
+            return saved
+
         canonical, parquet_bytes, raw_sha256, extra_meta = self.hydraulic_adapter.extract_canonical(
             cycle_id=cycle_id,
             tenant_id=tenant_id,

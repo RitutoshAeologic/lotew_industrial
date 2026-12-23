@@ -178,7 +178,7 @@ class AuthService:
         self._numeric_id_lock = threading.Lock()
         self._numeric_id_seq: int = 100
         settings = get_settings()
-        if settings.ENVIRONMENT.lower() != "production":
+        if settings.ENVIRONMENT.lower() != "production" and settings.SEED_DEMO_DATA:
             for row in get_seed_user_rows():
                 self._users[row["email"].lower()] = {
                     "id": str(uuid4()),

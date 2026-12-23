@@ -7,6 +7,7 @@ import type {
   DatasetProfile,
   ExpiryStatusResponse,
 } from '../../../core/models/workspace';
+import { useAuthStore } from '../../../core/store/useAuthStore';
 import { useOperatorStore } from '../../../core/store/useOperatorStore';
 import { useUiStore } from '../../../core/store/useUiStore';
 import { Callout } from '../../../shared/components/Callout';
@@ -24,6 +25,7 @@ let alertNotifiedOnEntry = false;
 
 export const LiveFleetPage: React.FC = () => {
   const navigate = useNavigate();
+  const authUser = useAuthStore((s) => s.user);
   const showToast = useUiStore((s) => s.showToast);
   const registryVersion = useUiStore((s) => s.registryVersion);
 
@@ -188,7 +190,11 @@ export const LiveFleetPage: React.FC = () => {
     setLoadingTelemetry(true);
     try {
       const nextWindow = Math.max(1, (feed.cycle || 4) + 1);
-      await operatorRepository.ingestCycle(nextWindow, 'metro_porto', liveSelectedAsset);
+      const targetTenantId =
+        (selectedMeta && 'tenant_id' in selectedMeta ? selectedMeta.tenant_id : undefined) ||
+        authUser?.tenant_id ||
+        'metro_porto';
+      await operatorRepository.ingestCycle(nextWindow, targetTenantId, liveSelectedAsset);
       const updated = await operatorRepository.getTelemetry(
         liveSelectedAsset,
         isMetroProfile ? selectedEpisode : undefined
