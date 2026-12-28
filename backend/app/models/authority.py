@@ -62,6 +62,7 @@ class BaselineRecord(BaseModel):
     signoff_at: Optional[datetime] = None
     signoff_is_simulated: bool = False
     maturation_stage: str = "NOT_STARTED"
+    reference_channels: Optional[Dict[str, float]] = None
     recorded_at: datetime = Field(default_factory=utc_now)
 
 

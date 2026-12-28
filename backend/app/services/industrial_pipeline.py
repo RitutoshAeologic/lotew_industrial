@@ -50,8 +50,33 @@ class CleanupAuditRecord(BaseModel):
     audit_id: str = Field(default_factory=lambda: f"CLN-{uuid4().hex[:8].upper()}")
     cycle_id: int
     clamped_channels: List[str] = Field(default_factory=list)
+    clamped_details: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
     raw_transition_preserved: bool = True
     raw_deltas: Dict[str, float] = Field(default_factory=dict)
+
+
+class SignalArtifactRecord(BaseModel):
+    artifact_id: str = Field(default_factory=lambda: f"SIG-{uuid4().hex[:8].upper()}")
+    tenant_id: str
+    asset_id: str
+    profile_id: Optional[str] = "metropt3_air_compressor"
+    cycle_id: int
+    operating_context: Optional[str] = None
+    event_time: datetime
+    ingestion_time: Optional[datetime] = None
+    available_time: datetime
+    measurements: Dict[str, float] = Field(default_factory=dict)
+    usable_channels: List[ChannelReading] = Field(default_factory=list)
+    fault_channels: List[str] = Field(default_factory=list)
+    cleanup_audit_ref: Optional[str] = None
+    cleanup_summary: Dict[str, Any] = Field(default_factory=dict)
+    raw_deltas: Dict[str, float] = Field(default_factory=dict)
+    raw_transition_preserved: bool = True
+    baseline_ref: Optional[str] = None
+    baseline_status: str = "UNVERIFIED_STABILITY"
+    baseline_context: Optional[Dict[str, float]] = None
+    quality_status: str = "ACCEPTED"
+    payload_sha256: str
 
 
 class BackboneEventRecord(BaseModel):
@@ -89,6 +114,7 @@ class IndustrialSpinResult(BaseModel):
 class EndToEndPipelineResponse(BaseModel):
     quality_gate: QualityGateResult
     cleanup_audit: Optional[CleanupAuditRecord] = None
+    signal_artifact: Optional[SignalArtifactRecord] = None
     backbone_event: Optional[BackboneEventRecord] = None
     transition_record: Optional[TransitionRecordModel] = None
     baseline: BaselineRecord
@@ -104,6 +130,7 @@ class IndustrialPipelineService:
         self._sb = DatabaseService()._supabase_client
         self.accepted_artifacts: Dict[str, QualityGateResult] = {}
         self.rejected_artifacts: List[Dict[str, Any]] = []
+        self.signal_artifacts: List[SignalArtifactRecord] = []
         self.backbone_events: List[BackboneEventRecord] = []
         self.isolated_outcomes: Dict[str, List[LaterOutcomeEvent]] = {}
         self.sealed_records: Dict[str, DecisionRecord8Field] = {}
@@ -570,8 +597,8 @@ class IndustrialPipelineService:
             return QualityGateResult(
                 status="CONFLICTING_DUPLICATE",
                 http_status=409,
-                db_table="rejected_artifacts",
-                reason="Conflicting payload received for already-processed cycle_id; flagged.",
+                db_table=None,
+                reason="Conflicting payload received for already-processed cycle_id; flagged at gateway with no DB write.",
                 payload_sha256=p_hash,
             )
 
@@ -752,6 +779,55 @@ class IndustrialPipelineService:
             evaluator_outputs=[integrity, trans_eval, temp_eval, cross_eval],
         )
 
+    def _compute_baseline_context(
+        self,
+        obs: CausalObservationInput,
+        curr_vals: Dict[str, float],
+        usable_channels: List[ChannelReading],
+        checked_baseline: BaselineRecord,
+    ) -> Optional[Dict[str, float]]:
+        """
+        Computes *_relative_to_baseline ratios as descriptive enrichment on SignalArtifact.
+        Guardrail 1 (Marcelo Point 4): Only computed when baseline is VERIFIED.
+        Guardrail 2: Skips boolean and near-zero (< 0.1) baseline channels.
+        """
+        if checked_baseline.validity_status != BaselineValidityStatus.VERIFIED:
+            return None
+
+        refs: Dict[str, float] = dict(checked_baseline.reference_channels or {})
+        if not refs:
+            sb = get_supabase_workspace_client()
+            if sb.connected:
+                db_bl = sb.fetch_baseline(obs.asset_id)
+                if isinstance(db_bl, dict):
+                    for ch_item in db_bl.get("channels") or []:
+                        if isinstance(ch_item, dict) and ch_item.get("channel") and ch_item.get("value") is not None:
+                            try:
+                                refs[str(ch_item["channel"])] = float(ch_item["value"])
+                            except (TypeError, ValueError):
+                                pass
+
+        from .dataset_profile_service import get_dataset_profile_service
+        prof = get_dataset_profile_service().get_profile_for_asset(obs.asset_id, profile_id=obs.profile_id)
+        for spec in prof.channels:
+            if spec.channel in refs or (spec.unit or "").lower() == "bool":
+                continue
+            if spec.safe_loaded and len(spec.safe_loaded) == 2:
+                refs[spec.channel] = (float(spec.safe_loaded[0]) + float(spec.safe_loaded[1])) / 2.0
+            elif spec.safe_min is not None and spec.safe_max is not None:
+                refs[spec.channel] = (float(spec.safe_min) + float(spec.safe_max)) / 2.0
+
+        units_by_ch = {c.channel: (c.unit or "").lower() for c in usable_channels}
+        ratios: Dict[str, float] = {}
+        for ch, val in curr_vals.items():
+            if units_by_ch.get(ch) == "bool":
+                continue
+            ref_val = refs.get(ch)
+            if ref_val is None or abs(float(ref_val)) < 0.1:
+                continue
+            ratios[f"{ch}_relative_to_baseline"] = round((float(val) - float(ref_val)) / float(ref_val), 4)
+        return ratios or None
+
     def execute_end_to_end(
         self,
         obs: CausalObservationInput,
@@ -771,21 +847,54 @@ class IndustrialPipelineService:
             last_event_time=prev_event.event_time if prev_event else None,
         )
 
-        # Compute deltas against previous BackboneEvent (guard division by zero)
-        curr_vals = {c.channel: c.value for c in qg.usable_channels if not c.is_fault and c.value is not None}
+        # Compute raw deltas against previous BackboneEvent (guard division by zero)
+        raw_vals = {c.channel: c.value for c in qg.usable_channels if not c.is_fault and c.value is not None}
         deltas: Dict[str, float] = {}
         slews: Dict[str, float] = {}
         if prev_event:
             dt_sec = max((obs.event_time - prev_event.event_time).total_seconds(), 1.0)
-            for k, v in curr_vals.items():
+            for k, v in raw_vals.items():
                 if k in prev_event.measurements:
                     d = round(v - prev_event.measurements[k], 4)
                     deltas[k] = d
                     slews[k] = round(d / dt_sec, 6)
 
+        # Rolling-median spike clamping on isolated transient spikes (when >=3 prior events exist for this asset)
+        asset_history = [
+            ev for ev in self.backbone_events
+            if ev.tenant_id == obs.tenant_id and ev.asset_id == obs.asset_id
+        ][-5:]
+        curr_vals = dict(raw_vals)
+        clamped_channels: List[str] = []
+        clamped_details: Dict[str, Dict[str, Any]] = {}
+        if len(asset_history) >= 3:
+            for ch, raw_v in raw_vals.items():
+                hist_vals = [float(ev.measurements[ch]) for ev in asset_history if ch in ev.measurements]
+                if len(hist_vals) < 3:
+                    continue
+                sorted_h = sorted(hist_vals)
+                mid = len(sorted_h) // 2
+                med = sorted_h[mid] if len(sorted_h) % 2 == 1 else (sorted_h[mid - 1] + sorted_h[mid]) / 2.0
+                hist_spread = max(sorted_h) - min(sorted_h)
+                spike_thresh = max(5.0, 0.15 * abs(med))
+                if hist_spread <= spike_thresh and abs(raw_v - med) > spike_thresh:
+                    cleaned_v = round(med, 4)
+                    adj_delta = round(cleaned_v - raw_v, 4)
+                    curr_vals[ch] = cleaned_v
+                    clamped_channels.append(ch)
+                    clamped_details[ch] = {
+                        "field": ch,
+                        "raw_value": raw_v,
+                        "cleaned_value": cleaned_v,
+                        "delta": adj_delta,
+                        "cleanup_method": "ROLLING_MEDIAN",
+                        "cleanup_reason": "SPIKE_VS_MEDIAN",
+                    }
+
         cleanup = CleanupAuditRecord(
             cycle_id=obs.cycle_id,
-            clamped_channels=[],
+            clamped_channels=clamped_channels,
+            clamped_details=clamped_details,
             raw_transition_preserved=True,
             raw_deltas=deltas,
         )
@@ -803,18 +912,87 @@ class IndustrialPipelineService:
             upsert=True,
         )
 
+        checked_baseline = evaluate_baseline_validity(baseline)
+        self._persist_baseline_record(
+            checked_baseline,
+            target_id=f"{checked_baseline.baseline_id}-{obs.cycle_id}",
+        )
+
+        signal_artifact = None
         bb_event = None
         transition = None
         if qg.http_status in (200,) and curr_vals:
+            baseline_context = self._compute_baseline_context(
+                obs=obs,
+                curr_vals=curr_vals,
+                usable_channels=qg.usable_channels,
+                checked_baseline=checked_baseline,
+            )
+            signal_artifact = SignalArtifactRecord(
+                tenant_id=obs.tenant_id,
+                asset_id=obs.asset_id,
+                profile_id=obs.profile_id or "metropt3_air_compressor",
+                cycle_id=obs.cycle_id,
+                operating_context=obs.operating_context,
+                event_time=obs.event_time,
+                ingestion_time=obs.ingestion_time,
+                available_time=obs.available_time,
+                measurements=curr_vals,
+                usable_channels=qg.usable_channels,
+                fault_channels=qg.fault_channels,
+                cleanup_audit_ref=cleanup.audit_id,
+                cleanup_summary={
+                    "cleanup_applied": bool(cleanup.clamped_channels),
+                    "clamped_channels": list(cleanup.clamped_channels),
+                    "clamped_details": cleanup.clamped_details,
+                    "raw_transition_preserved": cleanup.raw_transition_preserved,
+                    "cleanup_audit_ref": cleanup.audit_id,
+                },
+                raw_deltas=cleanup.raw_deltas,
+                raw_transition_preserved=cleanup.raw_transition_preserved,
+                baseline_ref=checked_baseline.baseline_id,
+                baseline_status=checked_baseline.validity_status.value,
+                baseline_context=baseline_context,
+                quality_status=qg.status,
+                payload_sha256=qg.payload_sha256,
+            )
+            self.signal_artifacts.append(signal_artifact)
+            self._sb_write(
+                "signal_artifacts",
+                {
+                    "artifact_id": signal_artifact.artifact_id,
+                    "tenant_id": signal_artifact.tenant_id,
+                    "asset_id": signal_artifact.asset_id,
+                    "profile_id": signal_artifact.profile_id,
+                    "cycle_id": signal_artifact.cycle_id,
+                    "operating_context": signal_artifact.operating_context,
+                    "event_time": signal_artifact.event_time.isoformat(),
+                    "ingestion_time": signal_artifact.ingestion_time.isoformat() if signal_artifact.ingestion_time else None,
+                    "available_time": signal_artifact.available_time.isoformat(),
+                    "measurements": signal_artifact.measurements,
+                    "usable_channels": [c.model_dump(mode="json") for c in signal_artifact.usable_channels],
+                    "fault_channels": signal_artifact.fault_channels,
+                    "cleanup_audit_ref": signal_artifact.cleanup_audit_ref,
+                    "cleanup_summary": signal_artifact.cleanup_summary,
+                    "raw_deltas": signal_artifact.raw_deltas,
+                    "raw_transition_preserved": signal_artifact.raw_transition_preserved,
+                    "baseline_ref": signal_artifact.baseline_ref,
+                    "baseline_status": signal_artifact.baseline_status,
+                    "baseline_context": signal_artifact.baseline_context,
+                    "quality_status": signal_artifact.quality_status,
+                    "payload_sha256": signal_artifact.payload_sha256,
+                },
+                upsert=True,
+            )
             bb_event = BackboneEventRecord(
                 event_id=f"BB-{obs.asset_id}-{obs.cycle_id}-{uuid4().hex[:6]}",
                 prev_event_id=prev_event.event_id if prev_event else None,
-                tenant_id=obs.tenant_id,
-                asset_id=obs.asset_id,
-                cycle_id=obs.cycle_id,
-                event_time=obs.event_time,
-                available_time=obs.available_time,
-                measurements=curr_vals,
+                tenant_id=signal_artifact.tenant_id,
+                asset_id=signal_artifact.asset_id,
+                cycle_id=signal_artifact.cycle_id,
+                event_time=signal_artifact.event_time,
+                available_time=signal_artifact.available_time,
+                measurements=signal_artifact.measurements,
             )
             self.backbone_events.append(bb_event)
             self._sb_write(
@@ -849,12 +1027,6 @@ class IndustrialPipelineService:
                 },
                 upsert=True,
             )
-
-        checked_baseline = evaluate_baseline_validity(baseline)
-        self._persist_baseline_record(
-            checked_baseline,
-            target_id=f"{checked_baseline.baseline_id}-{obs.cycle_id}",
-        )
         spin_res = self.run_spin(
             qg.usable_channels,
             qg.fault_channels,
@@ -896,6 +1068,7 @@ class IndustrialPipelineService:
         return EndToEndPipelineResponse(
             quality_gate=qg,
             cleanup_audit=cleanup,
+            signal_artifact=signal_artifact,
             backbone_event=bb_event,
             transition_record=transition,
             baseline=checked_baseline,

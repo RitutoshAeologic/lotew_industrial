@@ -425,4 +425,99 @@ def test_workspace_crud_and_scenarios_b_c(client: TestClient):
     assert "EXECUTION_CONFIRMED" in out_resp.json()["later_outcome"]
 
 
+def test_fusion_cleanup_spike_clamping_and_signal_artifact():
+    """Verify rolling-median spike clamping records clamped_channels & delta while preserving raw_deltas and SignalArtifact."""
+    from app.services.industrial_pipeline import IndustrialPipelineService
+
+    pipeline = IndustrialPipelineService()
+    t0 = datetime(2024, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+
+    # Seed 3 clean cycles (TS1: 81, 82, 82)
+    for idx, temp in enumerate((81.0, 82.0, 82.0)):
+        res = pipeline.execute_end_to_end(
+            obs=_obs(2000 + idx, t0 + timedelta(minutes=idx), ps1=155.0, fs1=19.2, ts1=temp),
+            proposed_action=ProposedActionType.INSPECT_PUMP,
+        )
+        assert res.cleanup_audit.clamped_channels == []
+        assert res.signal_artifact is not None
+
+    # 4th cycle has an isolated +18 spike on TS1 (100.0 vs median 82.0)
+    spike_res = pipeline.execute_end_to_end(
+        obs=_obs(2003, t0 + timedelta(minutes=3), ps1=155.0, fs1=19.2, ts1=100.0),
+        proposed_action=ProposedActionType.INSPECT_PUMP,
+    )
+    assert "TS1" in spike_res.cleanup_audit.clamped_channels
+    detail = spike_res.cleanup_audit.clamped_details["TS1"]
+    assert detail["raw_value"] == 100.0
+    assert detail["cleaned_value"] == 82.0
+    assert detail["delta"] == -18.0
+    assert detail["cleanup_method"] == "ROLLING_MEDIAN"
+    assert spike_res.cleanup_audit.raw_transition_preserved is True
+    assert spike_res.cleanup_audit.raw_deltas["TS1"] == 18.0
+
+    sig = spike_res.signal_artifact
+    assert sig is not None
+    assert sig.measurements["TS1"] == 82.0
+    assert sig.cleanup_summary["cleanup_applied"] is True
+    assert sig.cleanup_summary["clamped_channels"] == ["TS1"]
+    assert sig.raw_deltas["TS1"] == 18.0
+    assert spike_res.backbone_event.measurements["TS1"] == 82.0
+
+
+def test_signal_artifact_baseline_context_guardrails():
+    """Verify baseline_context computes % ratios only for VERIFIED baselines and skips near-zero/bool channels."""
+    from app.models.authority import BaselineRecord, BaselineValidityStatus, ChannelReading
+    from app.services.industrial_pipeline import IndustrialPipelineService
+
+    pipeline = IndustrialPipelineService()
+    t0 = datetime(2024, 1, 1, 14, 0, 0, tzinfo=timezone.utc)
+
+    unverified_bl = BaselineRecord(
+        baseline_id="BL-UNV",
+        asset_id="EX-204",
+        tenant_id="TEN-DEMO-YARD-01",
+        baseline_origin="Handover",
+        operating_regime="LOADED",
+        independently_verified=False,
+        reference_channels={"PS1": 150.0, "TS1": 40.0},
+    )
+    res_unv = pipeline.execute_end_to_end(
+        obs=_obs(3000, t0, ps1=165.0, fs1=19.2, ts1=36.0),
+        proposed_action=ProposedActionType.INSPECT_PUMP,
+        baseline=unverified_bl,
+    )
+    assert res_unv.signal_artifact is not None
+    assert res_unv.signal_artifact.baseline_status == BaselineValidityStatus.UNVERIFIED_STABILITY.value
+    assert res_unv.signal_artifact.baseline_context is None
+
+    verified_bl = BaselineRecord(
+        baseline_id="BL-VER",
+        asset_id="EX-204",
+        tenant_id="TEN-DEMO-YARD-01",
+        baseline_origin="Verified Handover",
+        operating_regime="LOADED",
+        independently_verified=True,
+        signoff_actor="chief.engineer@example.test",
+        reference_channels={"PS1": 150.0, "TS1": 40.0, "DV_pressure": -0.02, "COMP": 0.0},
+    )
+    obs_ver = _obs(3001, t0 + timedelta(minutes=1), ps1=165.0, fs1=19.2, ts1=36.0)
+    obs_ver.channels.extend([
+        ChannelReading(channel="DV_pressure", value=1.5, unit="bar", provenance_group="PLC_GATEWAY_01"),
+        ChannelReading(channel="COMP", value=1.0, unit="bool", provenance_group="PLC_GATEWAY_01"),
+    ])
+    res_ver = pipeline.execute_end_to_end(
+        obs=obs_ver,
+        proposed_action=ProposedActionType.INSPECT_PUMP,
+        baseline=verified_bl,
+    )
+    assert res_ver.signal_artifact is not None
+    assert res_ver.signal_artifact.baseline_status == BaselineValidityStatus.VERIFIED.value
+    ctx = res_ver.signal_artifact.baseline_context
+    assert ctx is not None
+    assert ctx["PS1_relative_to_baseline"] == 0.1
+    assert ctx["TS1_relative_to_baseline"] == -0.1
+    assert "DV_pressure_relative_to_baseline" not in ctx
+    assert "COMP_relative_to_baseline" not in ctx
+
+
 
