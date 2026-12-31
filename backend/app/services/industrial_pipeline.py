@@ -82,6 +82,8 @@ class SignalArtifactRecord(BaseModel):
 class BackboneEventRecord(BaseModel):
     event_id: str
     prev_event_id: Optional[str] = None
+    artifact_id: Optional[str] = None
+    baseline_ref: Optional[str] = None
     tenant_id: str
     asset_id: str
     cycle_id: int
@@ -96,6 +98,10 @@ class TransitionRecordModel(BaseModel):
     to_cycle: int
     delta_vs_previous: Dict[str, float]
     slew_rate_per_sec: Dict[str, float]
+    artifact_id: Optional[str] = None
+    prev_record_id: Optional[str] = None
+    tenant_id: Optional[str] = None
+    asset_id: Optional[str] = None
 
 
 class SpinEvaluatorOutput(BaseModel):
@@ -132,6 +138,7 @@ class IndustrialPipelineService:
         self.rejected_artifacts: List[Dict[str, Any]] = []
         self.signal_artifacts: List[SignalArtifactRecord] = []
         self.backbone_events: List[BackboneEventRecord] = []
+        self.transition_records: List[TransitionRecordModel] = []
         self.isolated_outcomes: Dict[str, List[LaterOutcomeEvent]] = {}
         self.sealed_records: Dict[str, DecisionRecord8Field] = {}
         self.baselines: Dict[str, BaselineRecord] = {
@@ -273,6 +280,57 @@ class IndustrialPipelineService:
                     )
                 except Exception:
                     continue
+            try:
+                bb_rows = sb._table("industrial", "backbone_events").select("*").order("created_at", desc=False).limit(500).execute().data or []
+                existing_bb_ids = {ev.event_id for ev in self.backbone_events}
+                for row in bb_rows:
+                    eid = str(row.get("event_id") or "")
+                    if not eid or eid in existing_bb_ids:
+                        continue
+                    ev_dt = datetime.fromisoformat(str(row["event_time"]).replace("Z", "+00:00"))
+                    av_dt = datetime.fromisoformat(str(row["available_time"]).replace("Z", "+00:00"))
+                    self.backbone_events.append(
+                        BackboneEventRecord(
+                            event_id=eid,
+                            prev_event_id=row.get("prev_event_id"),
+                            artifact_id=row.get("artifact_id"),
+                            baseline_ref=row.get("baseline_ref"),
+                            tenant_id=str(row.get("tenant_id") or ""),
+                            asset_id=str(row.get("asset_id") or ""),
+                            cycle_id=int(row.get("cycle_id") or 0),
+                            event_time=ev_dt,
+                            available_time=av_dt,
+                            measurements=dict(row.get("measurements") or {}),
+                        )
+                    )
+                    existing_bb_ids.add(eid)
+            except Exception:
+                pass
+            try:
+                bb_scope_by_id = {ev.event_id: (ev.tenant_id, ev.asset_id) for ev in self.backbone_events}
+                tr_rows = sb._table("industrial", "transition_records").select("*").order("created_at", desc=False).limit(500).execute().data or []
+                existing_tr_ids = {tr.transition_id for tr in self.transition_records}
+                for row in tr_rows:
+                    tid = str(row.get("transition_id") or "")
+                    if not tid or tid in existing_tr_ids:
+                        continue
+                    scope = bb_scope_by_id.get(str(row.get("backbone_event_id") or ""), (None, None))
+                    self.transition_records.append(
+                        TransitionRecordModel(
+                            transition_id=tid,
+                            from_cycle=row.get("from_cycle"),
+                            to_cycle=int(row.get("to_cycle") or 0),
+                            delta_vs_previous=dict(row.get("delta_vs_previous") or {}),
+                            slew_rate_per_sec=dict(row.get("slew_rate_per_sec") or {}),
+                            artifact_id=row.get("artifact_id"),
+                            prev_record_id=row.get("prev_record_id"),
+                            tenant_id=scope[0],
+                            asset_id=scope[1],
+                        )
+                    )
+                    existing_tr_ids.add(tid)
+            except Exception:
+                pass
         self._hydrate_linked_events_from_supabase()
 
     def _hydrate_linked_events_from_supabase(self) -> None:
@@ -828,6 +886,106 @@ class IndustrialPipelineService:
             ratios[f"{ch}_relative_to_baseline"] = round((float(val) - float(ref_val)) / float(ref_val), 4)
         return ratios or None
 
+    def _get_asset_backbone_history(
+        self,
+        tenant_id: str,
+        asset_id: str,
+        limit: int = 5,
+    ) -> List[BackboneEventRecord]:
+        """Returns up to `limit` recent BackboneEventRecords for (tenant_id, asset_id), falling back to Supabase for multi-worker consistency."""
+        mem_events = [
+            ev for ev in self.backbone_events
+            if ev.tenant_id == tenant_id and ev.asset_id == asset_id
+        ]
+        sb = get_supabase_workspace_client()
+        if sb.connected:
+            try:
+                rows = (
+                    sb._table("industrial", "backbone_events")
+                    .select("*")
+                    .eq("tenant_id", tenant_id)
+                    .eq("asset_id", asset_id)
+                    .order("cycle_id", desc=True)
+                    .order("created_at", desc=True)
+                    .limit(limit)
+                    .execute()
+                    .data
+                    or []
+                )
+                existing_ids = {ev.event_id for ev in self.backbone_events}
+                for row in reversed(rows):
+                    eid = str(row.get("event_id") or "")
+                    if not eid or eid in existing_ids:
+                        continue
+                    ev_dt = datetime.fromisoformat(str(row["event_time"]).replace("Z", "+00:00"))
+                    av_dt = datetime.fromisoformat(str(row["available_time"]).replace("Z", "+00:00"))
+                    rec = BackboneEventRecord(
+                        event_id=eid,
+                        prev_event_id=row.get("prev_event_id"),
+                        artifact_id=row.get("artifact_id"),
+                        baseline_ref=row.get("baseline_ref"),
+                        tenant_id=str(row.get("tenant_id") or tenant_id),
+                        asset_id=str(row.get("asset_id") or asset_id),
+                        cycle_id=int(row.get("cycle_id") or 0),
+                        event_time=ev_dt,
+                        available_time=av_dt,
+                        measurements=dict(row.get("measurements") or {}),
+                    )
+                    self.backbone_events.append(rec)
+                    mem_events.append(rec)
+                    existing_ids.add(eid)
+                mem_events.sort(key=lambda e: (e.event_time, e.cycle_id))
+            except Exception:
+                pass
+        return mem_events[-limit:]
+
+    def _get_latest_transition_record(
+        self,
+        tenant_id: str,
+        asset_id: str,
+        prev_event: Optional[BackboneEventRecord],
+    ) -> Optional[TransitionRecordModel]:
+        """Returns the latest TransitionRecordModel for (tenant_id, asset_id), hydrating from Supabase if another worker wrote it."""
+        mem_tr = next(
+            (
+                tr for tr in reversed(self.transition_records)
+                if tr.tenant_id == tenant_id and tr.asset_id == asset_id
+            ),
+            None,
+        )
+        sb = get_supabase_workspace_client()
+        if sb.connected and prev_event is not None and (mem_tr is None or mem_tr.to_cycle < prev_event.cycle_id):
+            try:
+                rows = (
+                    sb._table("industrial", "transition_records")
+                    .select("*")
+                    .eq("backbone_event_id", prev_event.event_id)
+                    .limit(1)
+                    .execute()
+                    .data
+                    or []
+                )
+                if rows:
+                    row = rows[0]
+                    tid = str(row.get("transition_id") or "")
+                    if tid and not any(tr.transition_id == tid for tr in self.transition_records):
+                        rec = TransitionRecordModel(
+                            transition_id=tid,
+                            from_cycle=row.get("from_cycle"),
+                            to_cycle=int(row.get("to_cycle") or 0),
+                            delta_vs_previous=dict(row.get("delta_vs_previous") or {}),
+                            slew_rate_per_sec=dict(row.get("slew_rate_per_sec") or {}),
+                            artifact_id=row.get("artifact_id"),
+                            prev_record_id=row.get("prev_record_id"),
+                            tenant_id=tenant_id,
+                            asset_id=asset_id,
+                        )
+                        self.transition_records.append(rec)
+                        return rec
+            except Exception:
+                pass
+        return mem_tr
+
     def execute_end_to_end(
         self,
         obs: CausalObservationInput,
@@ -837,7 +995,9 @@ class IndustrialPipelineService:
         history_observations: Optional[List[CausalObservationInput]] = None,
     ) -> EndToEndPipelineResponse:
         """Runs all 8 stages end-to-end and returns full traceable audit output."""
-        prev_event = self.backbone_events[-1] if self.backbone_events else None
+        asset_backbone = self._get_asset_backbone_history(obs.tenant_id, obs.asset_id, limit=5)
+        prev_event = asset_backbone[-1] if asset_backbone else None
+        prev_transition = self._get_latest_transition_record(obs.tenant_id, obs.asset_id, prev_event)
         qg = self.run_quality_gate(
             tenant_id=obs.tenant_id,
             asset_id=obs.asset_id,
@@ -860,10 +1020,7 @@ class IndustrialPipelineService:
                     slews[k] = round(d / dt_sec, 6)
 
         # Rolling-median spike clamping on isolated transient spikes (when >=3 prior events exist for this asset)
-        asset_history = [
-            ev for ev in self.backbone_events
-            if ev.tenant_id == obs.tenant_id and ev.asset_id == obs.asset_id
-        ][-5:]
+        asset_history = asset_backbone[-5:]
         curr_vals = dict(raw_vals)
         clamped_channels: List[str] = []
         clamped_details: Dict[str, Dict[str, Any]] = {}
@@ -913,10 +1070,6 @@ class IndustrialPipelineService:
         )
 
         checked_baseline = evaluate_baseline_validity(baseline)
-        self._persist_baseline_record(
-            checked_baseline,
-            target_id=f"{checked_baseline.baseline_id}-{obs.cycle_id}",
-        )
 
         signal_artifact = None
         bb_event = None
@@ -987,6 +1140,8 @@ class IndustrialPipelineService:
             bb_event = BackboneEventRecord(
                 event_id=f"BB-{obs.asset_id}-{obs.cycle_id}-{uuid4().hex[:6]}",
                 prev_event_id=prev_event.event_id if prev_event else None,
+                artifact_id=signal_artifact.artifact_id,
+                baseline_ref=signal_artifact.baseline_ref,
                 tenant_id=signal_artifact.tenant_id,
                 asset_id=signal_artifact.asset_id,
                 cycle_id=signal_artifact.cycle_id,
@@ -1000,6 +1155,8 @@ class IndustrialPipelineService:
                 {
                     "event_id": bb_event.event_id,
                     "prev_event_id": bb_event.prev_event_id,
+                    "artifact_id": bb_event.artifact_id,
+                    "baseline_ref": bb_event.baseline_ref,
                     "tenant_id": bb_event.tenant_id,
                     "asset_id": bb_event.asset_id,
                     "cycle_id": bb_event.cycle_id,
@@ -1014,12 +1171,19 @@ class IndustrialPipelineService:
                 to_cycle=obs.cycle_id,
                 delta_vs_previous=deltas,
                 slew_rate_per_sec=slews,
+                artifact_id=signal_artifact.artifact_id,
+                prev_record_id=prev_transition.transition_id if prev_transition else None,
+                tenant_id=signal_artifact.tenant_id,
+                asset_id=signal_artifact.asset_id,
             )
+            self.transition_records.append(transition)
             self._sb_write(
                 "transition_records",
                 {
                     "transition_id": transition.transition_id,
                     "backbone_event_id": bb_event.event_id,
+                    "artifact_id": transition.artifact_id,
+                    "prev_record_id": transition.prev_record_id,
                     "from_cycle": transition.from_cycle,
                     "to_cycle": transition.to_cycle,
                     "delta_vs_previous": transition.delta_vs_previous,
@@ -1027,6 +1191,10 @@ class IndustrialPipelineService:
                 },
                 upsert=True,
             )
+        self._persist_baseline_record(
+            checked_baseline,
+            target_id=f"{checked_baseline.baseline_id}-{obs.cycle_id}",
+        )
         spin_res = self.run_spin(
             qg.usable_channels,
             qg.fault_channels,
@@ -1158,15 +1326,21 @@ class IndustrialPipelineService:
         if not channels:
             return None
 
-        # Track genuine Stage-1 clean LOADED windows on BL-APU01-v2 without fabrication
+        # Track genuine Stage-1 clean LOADED windows dynamically for any asset's pending/maturing baseline
         ctx_block = (canonical.measurements or {}).get("operating_context") or {}
-        if profile_id == "metropt3_air_compressor" and ctx_block.get("is_healthy_for_maturation") and "BL-APU01-v2" in self.baselines:
-            bl_v2 = self.baselines["BL-APU01-v2"]
-            bl_v2.clean_active_windows += 1
-            bl_v2.stable_cycles_observed = bl_v2.clean_active_windows
-            updated_v2 = evaluate_baseline_validity(bl_v2)
-            self.baselines["BL-APU01-v2"] = updated_v2
-            self._persist_baseline_record(updated_v2)
+        if ctx_block.get("is_healthy_for_maturation"):
+            candidate_baselines = [
+                bl for bl in self.baselines.values()
+                if bl.tenant_id == tenant_id
+                and bl.asset_id == asset_id
+                and bl.validity_status != BaselineValidityStatus.VERIFIED
+            ]
+            for cand_bl in candidate_baselines:
+                cand_bl.clean_active_windows += 1
+                cand_bl.stable_cycles_observed = cand_bl.clean_active_windows
+                updated_bl = evaluate_baseline_validity(cand_bl)
+                self.baselines[cand_bl.baseline_id] = updated_bl
+                self._persist_baseline_record(updated_bl)
 
         ev_time = canonical.timestamps.event_time or canonical.timestamps.ingestion_time
         avail_time = canonical.timestamps.available_time or canonical.timestamps.ingestion_time
@@ -1188,7 +1362,19 @@ class IndustrialPipelineService:
             if profile_id == "metropt3_air_compressor"
             else ProposedActionType.INSPECT_PUMP
         )
-        baseline = self.baselines.get("BL-APU01-v1") if profile_id == "metropt3_air_compressor" else None
+        asset_baselines = [
+            bl for bl in self.baselines.values()
+            if bl.tenant_id == tenant_id and bl.asset_id == asset_id
+        ]
+        verified_baselines = [
+            bl for bl in asset_baselines
+            if bl.validity_status == BaselineValidityStatus.VERIFIED
+        ]
+        baseline = (
+            verified_baselines[-1]
+            if verified_baselines
+            else (asset_baselines[-1] if asset_baselines else None)
+        )
         return self.execute_end_to_end(
             obs=obs_input,
             proposed_action=default_action,

@@ -520,4 +520,46 @@ def test_signal_artifact_baseline_context_guardrails():
     assert "COMP_relative_to_baseline" not in ctx
 
 
+def test_backbone_multi_asset_isolation_and_artifact_links():
+    """Verify Backbone events & transitions are scoped per (tenant_id, asset_id) and linked to SignalArtifact."""
+    from app.models.authority import CausalObservationInput, ChannelReading
+    from app.services.industrial_pipeline import IndustrialPipelineService
+
+    pipeline = IndustrialPipelineService()
+    t0 = datetime(2024, 2, 1, 10, 0, 0, tzinfo=timezone.utc)
+
+    def _make(tid: str, aid: str, cyc: int, ts: datetime, ps1: float):
+        return CausalObservationInput(
+            tenant_id=tid,
+            asset_id=aid,
+            cycle_id=cyc,
+            event_time=ts,
+            ingestion_time=ts,
+            available_time=ts,
+            channels=[ChannelReading(channel="PS1", value=ps1, unit="bar", provenance_group="PLC_GATEWAY_01")],
+        )
+
+    # Asset A cycle 1 (PS1=150)
+    r_a1 = pipeline.execute_end_to_end(_make("TEN-A", "AST-A", 1, t0, 150.0), ProposedActionType.INSPECT_PUMP)
+    assert r_a1.backbone_event.prev_event_id is None
+    assert r_a1.backbone_event.artifact_id == r_a1.signal_artifact.artifact_id
+    assert r_a1.transition_record.prev_record_id is None
+    assert r_a1.transition_record.artifact_id == r_a1.signal_artifact.artifact_id
+
+    # Asset B cycle 1 (interleaved at earlier timestamp — must NOT be dropped by Asset A's timestamp!)
+    r_b1 = pipeline.execute_end_to_end(_make("TEN-B", "AST-B", 1, t0 - timedelta(minutes=5), 200.0), ProposedActionType.INSPECT_PUMP)
+    assert r_b1.backbone_event is not None
+    assert r_b1.backbone_event.prev_event_id is None
+    assert r_b1.transition_record.prev_record_id is None
+    assert r_b1.transition_record.delta_vs_previous == {}
+
+    # Asset A cycle 2 (PS1=140, 300s after Asset A cycle 1 -> delta=-10, prev=r_a1, NOT r_b1!)
+    r_a2 = pipeline.execute_end_to_end(_make("TEN-A", "AST-A", 2, t0 + timedelta(minutes=5), 140.0), ProposedActionType.INSPECT_PUMP)
+    assert r_a2.backbone_event.prev_event_id == r_a1.backbone_event.event_id
+    assert r_a2.transition_record.prev_record_id == r_a1.transition_record.transition_id
+    assert r_a2.transition_record.from_cycle == 1
+    assert r_a2.transition_record.delta_vs_previous["PS1"] == -10.0
+    assert r_a2.transition_record.slew_rate_per_sec["PS1"] == round(-10.0 / 300.0, 6)
+
+
 
